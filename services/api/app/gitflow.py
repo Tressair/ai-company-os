@@ -99,11 +99,27 @@ def publish(workspace: Path, prep: Prepared, title: str, git: Git | None = None)
     return git(workspace, "rev-parse", "--short", "HEAD")
 
 
+def branch_files(workspace: Path, prep: Prepared, git: Git | None = None) -> list[str]:
+    """Files the agent branch changes compared with the base branch (existing files only)."""
+    git = git or Git()
+    out = git(workspace, "diff", "--name-only", f"origin/{prep.base}...HEAD", check=False)
+    return [p for p in out.splitlines() if p and (workspace / p).is_file()]
+
+
+def gh_env() -> dict:
+    """gh shells out to git itself; make sure git's folder is on its PATH."""
+    env = dict(os.environ)
+    git_dir = os.path.dirname(GIT)
+    if git_dir and git_dir.lower() not in env.get("PATH", "").lower():
+        env["PATH"] = git_dir + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def open_draft_pr(workspace: Path, prep: Prepared, title: str, body: str, run=subprocess.run) -> str:
     """Open a draft pull request agent-branch -> base (or return the existing one's URL)."""
     def gh(*args: str) -> subprocess.CompletedProcess:
         return run([GH, *args], cwd=str(workspace), capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=120)
+                   errors="replace", timeout=120, env=gh_env())
     found = gh("pr", "list", "--head", prep.branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
     if found.returncode == 0 and found.stdout.strip():
         return found.stdout.strip()

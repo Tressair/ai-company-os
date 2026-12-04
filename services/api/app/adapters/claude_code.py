@@ -142,6 +142,8 @@ class ClaudeCodeRunner:
             raise AdapterError(f"Claude Code reported an error: {str(out.get('result', ''))[:300]}")
         result = str(out.get("result", "")).strip()
         changed = changed_files(before, snapshot(cwd))
+        if prep is not None and prep.continued:  # rework round: QA must see the whole branch, not just this round
+            changed = sorted(set(changed) | set(gitflow.branch_files(cwd, prep, git=self._git)))
         tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
         status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"
         body = result + files_section(cwd, changed) + tests.report()

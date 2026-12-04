@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-05 — Step 2 (GitHub) done: first real draft pull request
+- Founder chose to keep the main repository private on the free plan (no GitHub branch protection) — docs/DECISION_LOG.md.
+- New private sandbox repository `Tressair/ai-company-demo`, linked to new project `demo`.
+- Request #23 (slugify tool): Director (GPT-6.2 Sol) planned → Developer (Claude Code) wrote `slugify.py` + tests on branch `agent/req-23-implement` → pushed → first attempt to open the pull request failed (`gh` could not find git; fixed by giving `gh` git's folder) → resumed → 12 tests PASSED in the container → QA PASS → **draft pull request #1** opened. `main` untouched. API cost $0.016.
+- Fixed: in a rework round with no new edits, QA now gets every file the branch changed (QA had flagged it could not see the code).
+- Tests: 59/59 on PostgreSQL.
+
 ## 2026-12-04 — Step 2 (GitHub), part 1: Developer works on branches with draft pull requests
 - New `app/gitflow.py`: when a project has a repository, the Developer's workspace is a clone; each request step gets branch `agent/req-<request>-<step>` (rework continues on it); after Claude Code finishes the system commits, pushes only that branch and opens a draft pull request (or reuses the open one). The pull request link is added to the report. Pushing anything but `agent/*` is refused in code; merging stays with the founder.
 - Projects: new columns `repo`, `default_branch` (migration 0003, applied after a backup); `PATCH /projects/{key}` to link or unlink a repository (audited).

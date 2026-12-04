@@ -40,6 +40,7 @@ class FakeGh:
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd[1:])
+        assert gitflow.os.path.dirname(GIT).lower() in kw["env"]["PATH"].lower()  # gh can find git
         out = "" if cmd[1:3] == ["pr", "list"] else "https://github.com/me/demo/pull/1\n"
         return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
@@ -78,6 +79,14 @@ def test_developer_work_goes_to_an_agent_branch_and_draft_pr(db, origin, monkeyp
         DEV, task(origin, "build#2"), [])
     assert git(origin, "rev-list", "--count", branch) == "3"
     assert git(origin, "show", f"{branch}:tool.py") == "x = 2"
+
+    # Round with no new edits: QA still gets the branch's code
+    def claude_idle(cmd, **kw):
+        body = {"is_error": False, "result": "Nothing to change", "usage": {}}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(body), stderr="")
+    out = ClaudeCodeRunner(Meter(db), run=claude_idle, run_gh=gh).execute(DEV, task(origin, "build#3"), [])
+    assert "tool.py" in out["body"].split("## Files changed")[1]
+    assert "(no new commit)" in out["body"]
 
 
 def test_refuses_dirty_or_foreign_workspace_and_non_agent_push(origin, tmp_path):
