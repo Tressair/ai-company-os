@@ -18,6 +18,8 @@ from .config import settings
 from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
 
 ROOT_STOPPED = {"review", "done", "failed", "blocked"}
+CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
+CONTEXT_RESULT_CHARS = 24000  # all earlier-step results together (keeps prompts and cost bounded)
 
 
 class OrchestratorError(Exception):
@@ -305,20 +307,43 @@ class Orchestrator:
         return False
 
     def _context(self, task: Task, by_key: dict[str, Task]) -> list[dict]:
+        """Full results of the steps this task depends on. A review step brings along the work it
+        reviewed, so the next agent sees the deliverable, not only 'PASS'."""
         ctx: list[dict] = []
+        seen: set[str] = set()
+        budget = CONTEXT_RESULT_CHARS
+
+        def add(dep: Task) -> None:
+            nonlocal budget
+            if dep.step_key in seen:
+                return
+            seen.add(dep.step_key)
+            if dep.kind == "review" and dep.reviews_key in by_key:
+                add(by_key[dep.reviews_key])  # the reviewed work first, then the verdict
+            item = {"step": dep.step_key, "agent": dep.assignee_key, "title": dep.title,
+                    "summary": dep.result_summary}
+            if dep.kind != "review":
+                result = self._latest_report(dep)
+                if result and result != dep.result_summary and budget > 0:
+                    item["result"] = result[:min(budget, CONTEXT_ITEM_CHARS)]
+                    budget -= len(item["result"])
+            ctx.append(item)
+
         for k in task.depends_on:
-            dep = by_key.get(k)
-            if dep is not None:
-                ctx.append({"step": k, "agent": dep.assignee_key, "summary": dep.result_summary})
+            if k in by_key:
+                add(by_key[k])
         docs = self.db.scalars(select(KnowledgeDoc).where(
             or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == task.project_id)))
         ctx += [{"knowledge": d.title, "body": d.body[:2000]} for d in docs]
         return ctx
 
+    def _latest_report(self, task: Task) -> str:
+        return self.db.scalar(select(Message.body).where(
+            Message.task_id == task.id, Message.type == "report").order_by(Message.id.desc()).limit(1)) or ""
+
     def _work_of(self, target: Task) -> dict:
         arts = self.db.scalars(select(Artifact.uri).where(Artifact.task_id == target.id))
-        report = self.db.scalar(select(Message.body).where(
-            Message.task_id == target.id, Message.type == "report").order_by(Message.id.desc()).limit(1))
+        report = self._latest_report(target)
         return {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
                 "artifacts": list(arts)}
 

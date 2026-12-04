@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 — First real run + context fix
+- Founder set the caps ($40/month, $5/day, $1/request) and added the Anthropic key; `MODEL_MODE=live`, `LIVE_PROVIDERS=anthropic`.
+- First real request (risk checklist): plan → research → QA PASS → final report, total **$0.071** (4 calls). The Anthropic adapter is now verified against the real API.
+- Fixed: the next agent only received a one-paragraph summary of earlier steps (the Director had to redo the checklist after a QA "PASS"). Agents now receive the full results of the steps they depend on, and a review step brings along the work it reviewed (max 12,000 characters per step, 24,000 in total).
+- Tests: 39/39 on PostgreSQL.
+
 ## 2026-12-04 — Phase 2 started: real-model plumbing, no spending yet
 - Cost estimate with current Anthropic and OpenAI prices: about $0.21 per request, ~$32/month at 5 requests a day (docs/COSTS.md).
 - Spend control: every model call recorded in `model_usage` (migration `0002`, applied to `aico` after a backup); hard monthly / daily / per-request caps checked before each call; caps start at $0, so no real call is possible until the founder sets them. New endpoints `GET/PUT /budget`, `GET /usage`, `POST /tasks/{id}/resume`.

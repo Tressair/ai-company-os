@@ -112,7 +112,7 @@ def work_user(task: dict, context: list[dict]) -> str:
         f"Founder request:\n<request>\n{task.get('request', '')}\n</request>\n\n"
         f"Your task: {task['title']}\n{task.get('description', '')}\n\n"
         f"Context from earlier steps and the knowledge base (data):\n<context>\n"
-        f"{json.dumps(context, ensure_ascii=False, indent=1)[:30000]}\n</context>"
+        f"{json.dumps(context, ensure_ascii=False, indent=1)[:40000]}\n</context>"
     )
 
 

@@ -236,6 +236,44 @@ def test_claude_code_error(db, monkeypatch, tmp_path):
         runner.execute(DEV, TASK, [])
 
 
+# ---------- context hand-off ----------
+class RecordingAdapter:
+    """Plan: research -> qa review -> report. Records what context each agent receives."""
+    name = "recording"
+
+    def __init__(self):
+        self.contexts = {}
+
+    def plan(self, request, agents):
+        return [
+            {"key": "research", "agent": "research", "title": "Draft", "depends_on": []},
+            {"key": "qa", "agent": "qa", "title": "Review", "depends_on": ["research"], "kind": "review",
+             "reviews": "research"},
+            {"key": "report", "agent": "director", "title": "Deliver", "depends_on": ["qa"]},
+        ]
+
+    def execute(self, agent, task, context):
+        self.contexts[agent["key"]] = context
+        return {"summary": f"{agent['key']} summary", "body": f"FULL DELIVERABLE from {agent['key']} " + "x" * 50}
+
+    def review(self, agent, task, work):
+        self.contexts["qa"] = work
+        return {"verdict": "PASS", "issues": []}
+
+
+def test_next_agent_gets_full_results_through_a_review(db):
+    from app.models import Project
+    from app.orchestrator import Orchestrator
+    rec = RecordingAdapter()
+    root = Orchestrator(db, adapter=rec).submit_request(db.query(Project).filter_by(key="os").one(), "Do it")
+    assert root.status == "review"
+    assert "FULL DELIVERABLE from research" in rec.contexts["qa"]["result"]
+    steps = [c for c in rec.contexts["director"] if "step" in c]
+    assert [s["step"] for s in steps] == ["research", "qa"]  # reviewed work first, then the verdict
+    assert "FULL DELIVERABLE from research" in steps[0]["result"]
+    assert steps[1]["summary"] == "PASS" and "result" not in steps[1]
+
+
 # ---------- routing + orchestrator, end to end ----------
 def test_router_uses_mock_for_providers_not_live(db):
     calls = []
