@@ -37,7 +37,8 @@ An approval shows: who asks, the exact action, target, cost estimate, and whethe
 - Records founder actions, agent actions, approvals, permission changes, logins.
 
 ## 7. Backup and recovery
-- Phase 1: nightly `pg_dump` to a local folder, 14 days kept.
+- Phase 1 (live since 2026-12-04): Windows Task Scheduler task "AI Company OS - nightly DB backup" runs `infra\backup.ps1` daily at 03:00 → `backups\aico_<date>.dump` (custom format, 14 days kept), log in `backups\backup-task.log`. Runs as the founder's Windows user, only while logged in; if the PC is off at 03:00 it runs at the next start. **Docker must be running** (Docker Desktop auto-start is off), otherwise that night's backup fails and the log says so. Restore: `infra\restore.ps1 -File <dump>`.
+- Backups are on the same disk as the database until Phase 4 (off-site copy).
 - Phase 4: encrypted off-site copy (e.g. object storage), restore test once per month, documented restore procedure.
 
 ## 8. Agent safety

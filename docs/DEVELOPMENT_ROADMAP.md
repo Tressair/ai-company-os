@@ -18,9 +18,9 @@ Legend: [x] done · [ ] open · (A) needs founder approval first
 - [x] QA FAIL → rework loop (max 2 rounds, then escalate); retries on errors (max 2, then escalate)
 - [x] Automated tests: 20/20 pass on PostgreSQL (separate `aico_test` database), 19 + 1 skipped on SQLite
 - [x] Backup / restore scripts (`infra/`): backup run, restore verified into a scratch database (agents, audit log, guard triggers intact)
-- [ ] (A) Schedule the nightly backup in Windows Task Scheduler — standing system change, waiting for the founder's OK
+- [x] Nightly backup scheduled (founder approved 2026-12-04): Windows task "AI Company OS - nightly DB backup", daily 03:00, test run succeeded
 
-**Phase 1 is done when:** a request posted to the API produces a planned task tree, mock agents hand off and review, one step pauses for approval, and the full history is in the audit log — all verified by tests. _Status 2026-12-04: **met** — on PostgreSQL (tests) and with the live server (smoke test). Only the backup schedule is open._
+**Phase 1 is done when:** a request posted to the API produces a planned task tree, mock agents hand off and review, one step pauses for approval, and the full history is in the audit log — all verified by tests. _Status 2026-12-04: **met** — on PostgreSQL (tests) and with the live server (smoke test). Nothing open._
 
 ## Phase 2 — Multi-agent intelligence
 - [ ] (A) Anthropic API key + monthly budget cap → real Director/Research/QA

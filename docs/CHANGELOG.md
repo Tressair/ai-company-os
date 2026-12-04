@@ -6,7 +6,7 @@
 - Verified on the real database that the audit log rejects UPDATE ("audit_log is append-only").
 - Test suite: 20/20 passed on PostgreSQL using a separate `aico_test` database (the real `aico` data is never touched by tests).
 - First backup written (`backups/`, git-ignored) and restore verified into a scratch database, then dropped.
-- Open: nightly backup schedule (needs founder OK).
+- Nightly backup scheduled (founder approved): task "AI Company OS - nightly DB backup", daily 03:00; test run through the scheduler succeeded (result 0, backup written). Requires Docker to be running.
 
 ## 2026-12-04 — Phase 1 build (founder approved Phase 1)
 - Installed Git 2.56.1 and GitHub CLI 2.106.1 (winget). Initialised the git repository (`main`).
