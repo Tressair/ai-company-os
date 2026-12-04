@@ -16,6 +16,9 @@ node_modules/
 .next/
 
 # Local data
+.cache/
 backups/
+Company-Brain/.obsidian/workspace*.json
+Company-Brain/.trash/
 workspaces/
 *.log

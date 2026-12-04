@@ -1,0 +1,248 @@
+"""Second brain: the Company-Brain Obsidian vault + semantic index (milestone 3).
+
+Layers of memory (docs/MEMORY_ARCHITECTURE.md):
+  1. short-term  - the current request: results of earlier steps (orchestrator._context)
+  2. working     - recent results of the same project (knowledge.select_context)
+  3. long-term   - vault notes + project docs, found by meaning (search() below)
+
+Rules:
+- the system writes notes only inside settings.brain_dir (path check; Tressair is refused);
+- every note is labelled `verified` or `assumption`; only the founder, a passed test or a QA check
+  can make something verified - anything else is stored as an assumption;
+- a note that looks like it contains a credential is refused;
+- the vault is the human-readable source; the database copy (knowledge_docs + knowledge_chunks)
+  is rebuilt from it by sync_vault(), so the founder's edits in Obsidian flow back to the agents.
+"""
+import json
+import re
+from pathlib import Path
+
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from . import embeddings
+from .audit import looks_secret, record
+from .config import settings
+from .models import KnowledgeChunk, KnowledgeDoc, Project, utcnow
+
+FOLDERS = {"decision": "Decisions", "lesson": "Lessons-Learned", "project": "Projects", "agent": "Agents",
+           "daily": "Daily", "note": "Notes"}
+VERIFIERS = {"founder", "qa", "test"}
+STATUSES = {"verified", "assumption"}
+CHUNK_CHARS = 1500
+MIN_SCORE = 0.5  # cosine similarity below this is treated as "not related"
+BRAIN_TAG = "brain"
+
+
+class BrainError(ValueError):
+    pass
+
+
+# ---------- vault files ----------
+def vault() -> Path:
+    return Path(settings.brain_dir).resolve()
+
+
+def safe_path(rel: str | Path) -> Path:
+    """Resolve a vault-relative path; refuse anything outside the vault or not a Markdown note."""
+    root = vault()
+    p = (root / rel).resolve()
+    if not p.is_relative_to(root):
+        raise BrainError(f"refusing to write outside the Company-Brain vault: {rel}")
+    if p.suffix.lower() != ".md":
+        raise BrainError("vault notes must be .md files")
+    return p
+
+
+def slug(text: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9 _-]+", "", text).strip()
+    return re.sub(r"\s+", " ", s)[:80] or "note"
+
+
+def render(meta: dict, body: str) -> str:
+    lines = ["---"] + [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in meta.items() if v is not None]
+    return "\n".join(lines) + "\n---\n\n" + body.strip() + "\n"
+
+
+def parse(text: str) -> tuple[dict, str]:
+    m = re.match(r"(?s)^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", text)
+    if not m:
+        return {}, text
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip()
+        try:
+            meta[k.strip()] = json.loads(v)
+        except ValueError:
+            meta[k.strip()] = v
+    return meta, m.group(2).strip()
+
+
+def _clean_status(status: str | None, verified_by: str | None) -> tuple[str, str | None]:
+    if status == "verified" and verified_by in VERIFIERS:
+        return "verified", verified_by
+    return "assumption", None
+
+
+# ---------- index ----------
+def _chunks(body: str) -> list[tuple[str, str]]:
+    out = []
+    for part in re.split(r"(?m)^(?=#{1,3} )", body):
+        part = part.strip()
+        if not part:
+            continue
+        heading = part.splitlines()[0].lstrip("# ").strip()[:300] if part.startswith("#") else ""
+        for i in range(0, len(part), CHUNK_CHARS):
+            out.append((heading, part[i:i + CHUNK_CHARS]))
+    return out or [("", body[:CHUNK_CHARS])]
+
+
+def index_doc(db: Session, doc: KnowledgeDoc) -> int:
+    """(Re)build the searchable chunks of one doc. Embeddings only if the local model is available."""
+    if doc.id is None:
+        db.flush()
+    db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
+    parts = _chunks(doc.body or "")
+    emb = embeddings.get_embedder()
+    vectors = emb.embed([f"{doc.title}\n{h}\n{t}" for h, t in parts]) if emb else [None] * len(parts)
+    for i, ((heading, text), vec) in enumerate(zip(parts, vectors)):
+        db.add(KnowledgeChunk(doc_id=doc.id, idx=i, heading=heading, text=text, embedding=vec))
+    return len(parts)
+
+
+def reindex_all(db: Session) -> int:
+    n = 0
+    for doc in db.scalars(select(KnowledgeDoc)):
+        n += index_doc(db, doc)
+    db.commit()
+    return n
+
+
+def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
+           min_score: float | None = None) -> list[dict] | None:
+    """Chunks most similar in meaning to `query`. None if the embedding model is unavailable."""
+    emb = embeddings.get_embedder()
+    if emb is None or not query.strip():
+        return None
+    min_score = MIN_SCORE if min_score is None else min_score
+    qv = emb.embed([query])[0]
+    scope = or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+    base = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id) \
+        .where(scope, KnowledgeChunk.embedding.is_not(None))
+    if db.bind.dialect.name == "postgresql":
+        dist = KnowledgeChunk.embedding.cosine_distance(qv)
+        rows = [(c, d, 1.0 - float(s)) for c, d, s in db.execute(
+            base.add_columns(dist).order_by(dist).limit(k * 4))]
+    else:  # SQLite: small data sets in tests / dev, compute in Python
+        rows = [(c, d, embeddings.cosine(qv, c.embedding)) for c, d in db.execute(base)]
+        rows.sort(key=lambda r: -r[2])
+    out, per_doc = [], {}
+    for chunk, doc, score in rows:
+        if score < min_score or per_doc.get(doc.id, 0) >= 2:
+            continue
+        per_doc[doc.id] = per_doc.get(doc.id, 0) + 1
+        out.append({"doc": doc, "chunk": chunk, "score": round(score, 3)})
+        if len(out) >= k:
+            break
+    return out
+
+
+# ---------- notes ----------
+def _upsert(db: Session, rel: str, meta: dict, body: str) -> tuple[KnowledgeDoc, bool]:
+    doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.source_path == rel))
+    status, verified_by = _clean_status(meta.get("status"), meta.get("verified_by"))
+    project_id = None
+    if meta.get("project"):
+        project_id = db.scalar(select(Project.id).where(Project.key == str(meta["project"])))
+    fields = dict(title=str(meta.get("title") or Path(rel).stem)[:300], body=body,
+                  kind=str(meta.get("kind") or "note")[:30], status=status, verified_by=verified_by,
+                  scope="project" if project_id else "global", project_id=project_id,
+                  tags=[BRAIN_TAG] + [str(t) for t in (meta.get("tags") or []) if str(t) != BRAIN_TAG])
+    if doc is None:
+        doc = KnowledgeDoc(source_path=rel, **fields)
+        db.add(doc)
+        db.flush()
+        index_doc(db, doc)
+        return doc, True
+    changed = any(getattr(doc, k) != v for k, v in fields.items())
+    if changed:
+        body_changed = doc.body != body or doc.title != fields["title"]
+        for k, v in fields.items():
+            setattr(doc, k, v)
+        doc.version, doc.updated_at = doc.version + 1, utcnow()
+        if body_changed:
+            index_doc(db, doc)
+    return doc, changed
+
+
+def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "assumption",
+               verified_by: str | None = None, project: str | None = None, request_id: int | None = None,
+               tags: list[str] | None = None, actor: str = "system") -> KnowledgeDoc:
+    """Write a new note into the vault and the index. The caller commits."""
+    if looks_secret(title) or looks_secret(body):
+        raise BrainError("refused: the note looks like it contains a credential")
+    status, verified_by = _clean_status(status, verified_by)
+    folder = FOLDERS.get(kind, FOLDERS["note"])
+    stem = f"{utcnow().date().isoformat()} {slug(title)}"
+    rel, n = f"{folder}/{stem}.md", 2
+    while safe_path(rel).exists():
+        rel, n = f"{folder}/{stem} ({n}).md", n + 1
+    path = safe_path(rel)
+    meta = {"title": title[:300], "kind": kind, "status": status, "verified_by": verified_by,
+            "project": project, "request": request_id, "created": utcnow().isoformat(timespec="seconds"),
+            "author": actor, "tags": tags or []}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render(meta, body), encoding="utf-8")
+    doc, _ = _upsert(db, rel, meta, body.strip())
+    record(db, actor, "brain.note_written", f"knowledge:{doc.id}",
+           {"path": rel, "kind": kind, "status": status, "request": request_id})
+    return doc
+
+
+def set_status(db: Session, doc: KnowledgeDoc, status: str, actor: str = "founder") -> KnowledgeDoc:
+    """The founder marks a note verified (or back to assumption). Updates the vault file too."""
+    if status not in STATUSES:
+        raise BrainError(f"status must be one of {sorted(STATUSES)}")
+    old = doc.status
+    doc.status, doc.verified_by = (status, "founder") if status == "verified" else ("assumption", None)
+    doc.version, doc.updated_at = doc.version + 1, utcnow()
+    if doc.source_path:
+        path = safe_path(doc.source_path)
+        if path.is_file():
+            meta, body = parse(path.read_text(encoding="utf-8"))
+            meta["status"], meta["verified_by"] = doc.status, doc.verified_by
+            path.write_text(render(meta, body), encoding="utf-8")
+    record(db, actor, "knowledge.status_changed", f"knowledge:{doc.id}", {"old": old, "new": doc.status})
+    return doc
+
+
+def sync_vault(db: Session, actor: str = "system") -> dict:
+    """Bring the database in line with the vault files (founder edits in Obsidian, new / deleted notes)."""
+    root = vault()
+    result = {"added": [], "updated": [], "removed": [], "refused": []}
+    seen = set()
+    if root.is_dir():
+        for path in sorted(root.rglob("*.md")):
+            rel = path.relative_to(root).as_posix()
+            if rel.startswith((".", "_", "Templates/")) or "/." in rel or path.name.lower() == "readme.md":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if looks_secret(text):
+                result["refused"].append(rel)
+                continue
+            seen.add(rel)
+            meta, body = parse(text)
+            doc, changed = _upsert(db, rel, meta, body)
+            if changed:
+                result["added" if doc.version == 1 else "updated"].append(rel)
+    for doc in db.scalars(select(KnowledgeDoc).where(KnowledgeDoc.source_path.is_not(None))):
+        if doc.source_path not in seen:
+            result["removed"].append(doc.source_path)
+            db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
+            db.delete(doc)
+    record(db, actor, "brain.synced", "brain", {k: len(v) for k, v in result.items()})
+    db.commit()
+    return result

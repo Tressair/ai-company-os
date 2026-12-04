@@ -142,6 +142,33 @@ class KnowledgeOut(ORM):
     tags: list
     version: int
     updated_at: datetime
+    kind: str
+    status: str
+    verified_by: str | None
+    source_path: str | None
+
+
+class NoteIn(BaseModel):
+    kind: Literal["decision", "lesson", "project", "agent", "daily", "note"] = "note"
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=50000)
+    project_key: str | None = None
+    status: Literal["verified", "assumption"] = "verified"  # written by the founder: verified by default
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+class StatusIn(BaseModel):
+    status: Literal["verified", "assumption"]
+
+
+class SearchHit(BaseModel):
+    doc_id: int
+    title: str
+    kind: str
+    status: str
+    heading: str
+    text: str
+    score: float
 
 
 class PauseIn(BaseModel):

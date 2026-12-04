@@ -89,7 +89,8 @@ def seed(db: Session) -> dict:
             db.add(Integration(**i))
             created["integrations"] += 1
     if db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.title == "Founder rules")) is None:
-        db.add(KnowledgeDoc(scope="global", title="Founder rules", body=FOUNDER_RULES, tags=["rules"]))
+        db.add(KnowledgeDoc(scope="global", title="Founder rules", body=FOUNDER_RULES, tags=["rules"],
+                            kind="rule", status="verified", verified_by="founder"))
         created["knowledge"] += 1
     if any(created.values()):
         record(db, "system", "seed.applied", "", created)

@@ -2,9 +2,10 @@
 
 - load_docs(): copies the project's Markdown docs into knowledge_docs (one row per file, version
   bumped when a file changes). A file that looks like it contains a credential is refused.
-- select_context(): short notes (e.g. "Founder rules") always go to every agent; from the project
-  docs only the sections that match the task are included, up to a fixed size, so prompts and
-  cost stay small however many documents there are.
+- select_context(): what each agent sees. Founder rules always; layer 2 (working memory: the latest
+  finished requests of the project); layer 3 (long-term: vault notes + docs found by meaning via
+  brain.search, keyword matching as fallback). Every item carries its VERIFIED / ASSUMPTION label.
+  Fixed size limits keep prompts and cost small however much the company remembers.
 """
 import re
 from pathlib import Path
@@ -12,28 +13,26 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .audit import _SECRET_VALUE, record
+from . import brain
+from .audit import looks_secret, record
 from .config import PROJECT_ROOT
-from .models import KnowledgeDoc, utcnow
+from .models import KnowledgeDoc, Message, Task, utcnow
 
 DOC_TAG = "project-doc"
 NOTE_CHARS = 2000  # per always-included note
 SECTION_CHARS = 4000  # per selected doc section
 DOCS_CHARS = 9000  # all selected doc sections together
+WORKING_ITEMS = 3  # layer 2: latest finished requests of the same project
+WORKING_CHARS = 1500  # per earlier request
 _WORD = re.compile(r"[a-z0-9][a-z0-9_\-]{3,}")
 _STOP = {"this", "that", "with", "from", "have", "will", "your", "into", "about", "what", "when", "which",
          "each", "only", "them", "they", "then", "than", "there", "their", "would", "should", "could",
          "make", "more", "most", "also", "does", "done", "step", "task", "plan", "keep", "write", "under",
          "founder", "request", "agent", "agents", "part", "short", "based", "page", "guide"}
-_ASSIGNMENT = re.compile(r"(?im)^[ \t]*[A-Z][A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*\S")
 
 
 def default_doc_paths() -> list[Path]:
     return sorted((PROJECT_ROOT / "docs").glob("*.md")) + [PROJECT_ROOT / "README.md"]
-
-
-def looks_secret(text: str) -> bool:
-    return bool(_SECRET_VALUE.search(text) or _ASSIGNMENT.search(text))
 
 
 def load_docs(db: Session, paths: list[Path] | None = None, actor: str = "system") -> dict:
@@ -48,10 +47,15 @@ def load_docs(db: Session, paths: list[Path] | None = None, actor: str = "system
             continue
         doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.title == title, KnowledgeDoc.scope == "global"))
         if doc is None:
-            db.add(KnowledgeDoc(scope="global", title=title, body=body, tags=[DOC_TAG]))
+            doc = KnowledgeDoc(scope="global", title=title, body=body, tags=[DOC_TAG], kind="doc",
+                               status="verified", verified_by="founder")
+            db.add(doc)
+            db.flush()
+            brain.index_doc(db, doc)
             result["added"].append(path.name)
         elif doc.body != body:
             doc.body, doc.version, doc.updated_at = body, doc.version + 1, utcnow()
+            brain.index_doc(db, doc)
             result["updated"].append(path.name)
         else:
             result["unchanged"].append(path.name)
@@ -76,16 +80,54 @@ def _sections(doc: KnowledgeDoc) -> list[tuple[str, str]]:
     return out
 
 
-def select_context(db: Session, project_id: int | None, query: str) -> list[dict]:
+def _label(doc: KnowledgeDoc) -> str:
+    return "VERIFIED" if doc.status == "verified" else "ASSUMPTION (not verified)"
+
+
+def working_memory(db: Session, project_id: int | None, exclude_root: int | None) -> list[dict]:
+    """Layer 2: the latest finished requests of the same project (what was done recently)."""
+    if project_id is None:
+        return []
+    roots = db.scalars(select(Task).where(
+        Task.project_id == project_id, Task.kind == "root", Task.status.in_(("review", "done")),
+        Task.id != (exclude_root or 0)).order_by(Task.id.desc()).limit(WORKING_ITEMS))
+    out = []
+    for r in roots:
+        report = db.scalar(select(Message.body).where(Message.task_id == r.id, Message.type == "report")
+                           .order_by(Message.id.desc()).limit(1)) or r.result_summary
+        state = "accepted by the founder" if r.status == "done" else "waiting for founder acceptance"
+        out.append({"memory": "working", "knowledge": f"Earlier request #{r.id} ({state}): {r.title[:120]}",
+                    "body": report[:WORKING_CHARS]})
+    return out
+
+
+def select_context(db: Session, project_id: int | None, query: str, exclude_root: int | None = None) -> list[dict]:
+    """Founder rules always; then working memory (layer 2); then long-term memory (layer 3):
+    semantic search over vault notes + docs, or keyword matching if the local model is unavailable."""
     docs = list(db.scalars(select(KnowledgeDoc).where(
         or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)).order_by(KnowledgeDoc.id)))
-    ctx = [{"knowledge": d.title, "body": d.body[:NOTE_CHARS]} for d in docs if DOC_TAG not in (d.tags or [])]
+    ctx = [{"memory": "rules", "knowledge": d.title, "status": _label(d), "body": d.body[:NOTE_CHARS]}
+           for d in docs if d.kind == "rule"]
+    ctx += working_memory(db, project_id, exclude_root)
+    found = brain.search(db, query, project_id) if query.strip() else []
+    if found is not None:  # semantic search available
+        budget = DOCS_CHARS
+        for hit in found:
+            doc, chunk = hit["doc"], hit["chunk"]
+            if doc.kind == "rule" or budget <= 200:
+                continue
+            text = chunk.text[:min(SECTION_CHARS, budget)]
+            name = doc.title.removeprefix("doc:") + (f" — {chunk.heading}" if chunk.heading else "")
+            ctx.append({"memory": "long-term", "knowledge": name, "status": _label(doc),
+                        "relevance": hit["score"], "body": text})
+            budget -= len(text)
+        return ctx
     q = _words(query)
     if not q:
         return ctx
     scored = []
     for d in docs:
-        if DOC_TAG not in (d.tags or []):
+        if d.kind == "rule":
             continue
         name = d.title.removeprefix("doc:")
         for heading, text in _sections(d):
@@ -93,13 +135,13 @@ def select_context(db: Session, project_id: int | None, query: str) -> list[dict
             if not hits:
                 continue
             score = len(hits) + 2 * len(q & _words(heading + " " + name))
-            scored.append((score, name, heading, text))
-    scored.sort(key=lambda s: -s[0])
+            scored.append((score, name, heading, text, d))
+    scored.sort(key=lambda s: -s[0])  # (score, name, heading, text, doc)
     budget = DOCS_CHARS
-    for score, name, heading, text in scored:
+    for score, name, heading, text, doc in scored:
         if budget <= 200:
             break
         chunk = text[:min(SECTION_CHARS, budget)]
-        ctx.append({"knowledge": f"{name} — {heading}", "body": chunk})
+        ctx.append({"memory": "long-term", "knowledge": f"{name} — {heading}", "status": _label(doc), "body": chunk})
         budget -= len(chunk)
     return ctx

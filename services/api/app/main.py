@@ -5,7 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from . import budget, control, pricing, schemas
+from . import brain, budget, control, pricing, schemas
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -259,11 +259,59 @@ def create_knowledge(body: schemas.KnowledgeIn, db: Session = Depends(get_db), a
         if not body.project_key:
             raise HTTPException(422, "project_key is required for project knowledge")
         project_id = _project(db, body.project_key).id
-    doc = KnowledgeDoc(scope=body.scope, project_id=project_id, title=body.title, body=body.body, tags=body.tags)
+    doc = KnowledgeDoc(scope=body.scope, project_id=project_id, title=body.title, body=body.body, tags=body.tags,
+                       kind="rule", status="verified", verified_by="founder")  # standing note: every agent sees it
     db.add(doc)
+    db.flush()
+    brain.index_doc(db, doc)
     record(db, actor, "knowledge.created", f"knowledge:{body.title[:80]}", {"scope": body.scope})
     db.commit()
     return doc
+
+
+@app.post("/knowledge/{doc_id}/status", response_model=schemas.KnowledgeOut)
+def set_knowledge_status(doc_id: int, body: schemas.StatusIn, db: Session = Depends(get_db),
+                         actor: str = Depends(require_founder)):
+    """The founder confirms a note (verified) or downgrades it (assumption). Vault file updated too."""
+    doc = db.get(KnowledgeDoc, doc_id)
+    if doc is None:
+        raise HTTPException(404, "knowledge not found")
+    brain.set_status(db, doc, body.status, actor)
+    db.commit()
+    return doc
+
+
+# ---------- second brain ----------
+@app.post("/brain/notes", response_model=schemas.KnowledgeOut, status_code=201)
+def write_brain_note(body: schemas.NoteIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    if body.project_key:
+        _project(db, body.project_key)
+    try:
+        doc = brain.write_note(db, body.kind, body.title, body.body, status=body.status,
+                               verified_by="founder" if body.status == "verified" else None,
+                               project=body.project_key, tags=body.tags, actor=actor)
+    except brain.BrainError as e:
+        raise HTTPException(422, str(e))
+    db.commit()
+    return doc
+
+
+@app.post("/brain/sync")
+def sync_brain(db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    """Read the vault again (after editing notes in Obsidian)."""
+    return brain.sync_vault(db, actor)
+
+
+@app.get("/brain/search", response_model=list[schemas.SearchHit])
+def search_brain(q: str = Query(min_length=2, max_length=500), project_key: str | None = None,
+                 k: int = Query(6, ge=1, le=20), db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    pid = _project(db, project_key).id if project_key else None
+    hits = brain.search(db, q, pid, k=k, min_score=0.0)
+    if hits is None:
+        raise HTTPException(503, "semantic search unavailable (local embedding model not loaded)")
+    return [schemas.SearchHit(doc_id=h["doc"].id, title=h["doc"].title, kind=h["doc"].kind,
+                              status=h["doc"].status, heading=h["chunk"].heading, text=h["chunk"].text[:1500],
+                              score=h["score"]) for h in hits]
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

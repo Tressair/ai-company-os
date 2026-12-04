@@ -3,11 +3,14 @@
   uv run python -m app.cli seed      add the founding agents, projects, integrations (idempotent)
   uv run python -m app.cli check     show database type and row counts
   uv run python -m app.cli load-docs copy docs/*.md + README.md into the knowledge base (re-run after edits)
+  uv run python -m app.cli brain-sync read the Company-Brain vault again (after editing notes in Obsidian)
+  uv run python -m app.cli reindex   rebuild all search chunks + embeddings (e.g. after changing the model)
 """
 import sys
 
 from sqlalchemy import func, select
 
+from . import brain
 from .db import SessionLocal
 from .knowledge import load_docs
 from .models import Agent, AuditLog, Project, Task
@@ -22,6 +25,12 @@ def main(argv: list[str]) -> int:
             return 0
         if cmd == "load-docs":
             print("knowledge docs:", load_docs(db, actor="founder:cli"))
+            return 0
+        if cmd == "brain-sync":
+            print("vault:", brain.sync_vault(db, actor="founder:cli"))
+            return 0
+        if cmd == "reindex":
+            print("chunks indexed:", brain.reindex_all(db))
             return 0
         if cmd == "check":
             print("database:", db.bind.dialect.name)
