@@ -34,7 +34,12 @@ class _JSONAdapter:
     def _run(self, agent: dict, system: str, user: str, schema: dict, max_tokens: int) -> dict:
         model = self._model(agent)
         self.meter.guard(model, len(system) + len(user), max_tokens)
-        return self._call(agent["key"], model, system, user, schema, max_tokens)
+        try:
+            return self._call(agent["key"], model, system, user, schema, max_tokens)
+        except AdapterError:
+            raise
+        except Exception as e:  # noqa: BLE001 - classify provider errors
+            raise classify_provider_error(self.provider, e) from e
 
     def plan(self, request: str, agents: list[dict]) -> list[dict]:
         director = next((a for a in agents if a["key"] == "director"), None)
@@ -132,6 +137,22 @@ class OpenAIAdapter(_JSONAdapter):
             reason = getattr(getattr(resp, "incomplete_details", None), "reason", "unknown")
             raise AdapterError(f"{model} response incomplete ({reason})")
         return _parse(resp.output_text, model)
+
+
+_ACCOUNT_PROBLEM = ("no credits", "insufficient_quota", "credit balance", "billing", "exceeded your current quota")
+
+
+def classify_provider_error(provider: str, e: Exception) -> Exception:
+    """Account problems (no credit, bad key, no access) stop the request at once: retrying cannot
+    fix them and the founder has to act. Everything else (overload, network) stays retryable."""
+    status = getattr(e, "status_code", None)
+    text = str(e).lower()
+    if status in (401, 403):
+        return NotConfigured(f"{provider}: the API key was rejected or has no access ({status})")
+    if any(s in text for s in _ACCOUNT_PROBLEM):
+        return NotConfigured(f"{provider}: the account has no credit left — add credit in the provider's "
+                             "billing page, then resume the request")
+    return AdapterError(f"{provider} error{f' {status}' if status else ''}: {str(e)[:300]}")
 
 
 def _parse(text: str, model: str) -> dict:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Step 1, part 2
+- Founder logged in the Claude Code CLI (Pro subscription) and added `OPENAI_API_KEY` (OpenAI-side hard limit $5/month).
+- **First real Claude Code run verified:** the developer runner created `greet.py` + `test_greet.py` in `workspaces/sandbox` in 19 s ($0 API cost); the generated test passes. It cannot run tests itself (no shell, by design).
+- Director switched to OpenAI GPT-6.2 Sol (`PATCH /agents/director`); `LIVE_PROVIDERS=anthropic,openai,claude-code`.
+- First OpenAI call refused by OpenAI: "no credits remaining" (the account has no prepaid balance). Nothing charged; request #14 blocked and resumable.
+- Fixed: provider account errors (no credit, rejected key, 401/403) now stop the request at once with a clear message instead of being retried.
+
 ## 2026-12-04 — Step 1 (first working agents), part 1
 - Founder approved the revised plan (docs/CURRENT_STATUS.md) and started step 1.
 - Global pause switch: `POST /system/pause` (`{"paused": true, "reason": ...}`), `GET /system`. While paused nothing new starts and no model call is sent; new requests wait; unpausing continues them. Audited.

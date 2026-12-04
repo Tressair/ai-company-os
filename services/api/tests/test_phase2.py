@@ -191,6 +191,34 @@ def test_openai_refusal_and_incomplete(db):
         OpenAIAdapter(Meter(db), client=FakeOpenAI(status="incomplete")).execute(agent, TASK, [])
 
 
+class _ProviderError(Exception):
+    def __init__(self, msg, status_code):
+        super().__init__(msg)
+        self.status_code = status_code
+
+
+def _raising_client(exc):
+    def create(**kw):
+        raise exc
+    return NS(responses=NS(create=create), messages=NS(create=create))
+
+
+@pytest.mark.parametrize("exc,expected", [
+    (_ProviderError("Error code: 429 - You have no credits remaining.", 429), NotConfigured),
+    (_ProviderError("Your credit balance is too low", 400), NotConfigured),
+    (_ProviderError("invalid x-api-key", 401), NotConfigured),
+    (_ProviderError("Overloaded", 529), AdapterError),
+])
+def test_provider_account_errors_are_not_retried(db, exc, expected):
+    set_caps(db)
+    agent = {**SONNET, "model_provider": "openai", "model_id": "gpt-6.2-sol"}
+    with pytest.raises(AdapterError) as info:
+        OpenAIAdapter(Meter(db), client=_raising_client(exc)).execute(agent, TASK, [])
+    assert type(info.value) is expected
+    with pytest.raises(expected):
+        AnthropicAdapter(Meter(db), client=_raising_client(exc)).execute(SONNET, TASK, [])
+
+
 # ---------- Claude Code runner ----------
 DEV = {"key": "developer", "name": "Developer Agent", "role": "code", "model_provider": "claude-code",
        "model_id": "local"}
