@@ -15,6 +15,16 @@ from sqlalchemy.orm import sessionmaker
 TOKEN = "test-founder-token"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_settings(monkeypatch):
+    """Tests never see real keys or budgets from .env, so they can never spend money."""
+    from pydantic import SecretStr
+    monkeypatch.setattr(settings, "anthropic_api_key", SecretStr(""))
+    monkeypatch.setattr(settings, "openai_api_key", SecretStr(""))
+    for k in ("budget_monthly_usd", "budget_daily_usd", "budget_per_request_usd"):
+        monkeypatch.setattr(settings, k, 0.0)
+
+
 @pytest.fixture()
 def engine(tmp_path):
     url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"

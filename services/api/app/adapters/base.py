@@ -1,6 +1,26 @@
 from typing import Protocol
 
 
+class AdapterError(RuntimeError):
+    """A model call failed; the orchestrator retries it (max_task_retries)."""
+
+
+class NonRetryableError(AdapterError):
+    """Retrying would not help or would waste money: the request is blocked for the founder."""
+
+
+class BudgetExceeded(NonRetryableError):
+    pass
+
+
+class ModelRefusal(NonRetryableError):
+    pass
+
+
+class NotConfigured(NonRetryableError):
+    """A key, model or tool needed for a live call is missing."""
+
+
 class ModelAdapter(Protocol):
     """What every model provider (Anthropic, OpenAI, Claude Code runner, mock) must offer.
 

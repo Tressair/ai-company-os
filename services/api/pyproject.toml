@@ -12,6 +12,8 @@ dependencies = [
     "pydantic-settings>=2.4",
     # fastapi 0.165 telemetry calls opentelemetry's get_logger with the pre-1.46 signature
     "opentelemetry-api<1.46",
+    "anthropic>=2.17.0",
+    "openai>=3.63.0",
 ]
 
 [dependency-groups]

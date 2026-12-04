@@ -11,8 +11,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import policy
-from .adapters import ModelAdapter, get_adapter
+from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
+from .budget import Meter
 from .config import settings
 from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
 
@@ -55,7 +56,8 @@ def validate_plan(steps: list[dict], agent_keys: set[str]) -> None:
 class Orchestrator:
     def __init__(self, db: Session, adapter: ModelAdapter | None = None):
         self.db = db
-        self.adapter = adapter or get_adapter()
+        self.meter = Meter(db)
+        self.adapter = adapter or get_adapter(self.meter)
 
     # ---------- helpers ----------
     def _agent(self, key: str) -> Agent:
@@ -152,6 +154,27 @@ class Orchestrator:
         self.db.commit()
         return count
 
+    def resume(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
+        """Founder retries a blocked request (e.g. after raising the budget or adding a key).
+        Failed steps get a fresh set of attempts; finished steps are kept."""
+        root = self.db.get(Task, root_id)
+        if root is None or root.kind != "root":
+            raise OrchestratorError("request not found")
+        if root.status != "blocked":
+            raise ConflictError(f"request is '{root.status}', only 'blocked' can be resumed")
+        children = self._children(root_id)
+        retried = []
+        for t in children:
+            if t.status in ("failed", "in_progress"):
+                t.status, t.attempts = "todo", 0
+                retried.append(t.id)
+        root.status = "in_progress" if children else "todo"
+        self._msg(root, actor, "instruction", f"Resumed by founder. {note}".strip(), to_agent="director")
+        record(self.db, actor, "request.resumed", f"task:{root.id}", {"retried_tasks": retried, "note": note})
+        self.db.commit()
+        self.run(root.id)
+        return root
+
     def accept(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
         root = self.db.get(Task, root_id)
         if root is None or root.kind != "root":
@@ -185,8 +208,10 @@ class Orchestrator:
         return False  # waiting for approvals (or nothing runnable)
 
     def _plan(self, root: Task) -> None:
-        agents = [{"key": a.key, "name": a.name, "role": a.role}
+        agents = [{"key": a.key, "name": a.name, "role": a.role, "model_provider": a.model_provider,
+                   "model_id": a.model_id}
                   for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
+        self.meter.bind(root.id, root.id)
         try:
             steps = self.adapter.plan(root.description, agents)
             validate_plan(steps, {a["key"] for a in agents})
@@ -216,9 +241,11 @@ class Orchestrator:
             return
         task.status = "in_progress"
         info = {"id": task.id, "title": task.title, "description": task.description, "round": task.round,
-                "attempts": task.attempts, "request": root.description, "action": task.action}
+                "attempts": task.attempts, "request": root.description, "action": task.action,
+                "project": root.project.key, "project_kind": root.project.kind}
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
                       "model_provider": agent.model_provider, "model_id": agent.model_id}
+        self.meter.bind(task.id, root.id)
         try:
             if task.kind == "review":
                 target = by_key[task.reviews_key]
@@ -228,6 +255,13 @@ class Orchestrator:
                     raise ValueError(f"invalid review verdict {result.get('verdict')!r}")
             else:
                 result = self.adapter.execute(agent_info, info, self._context(task, by_key))
+        except NonRetryableError as e:  # budget, refusal, missing key: retrying would not help
+            task.status = "todo"  # left runnable: POST /tasks/{root}/resume continues after the fix
+            self._msg(task, "system", "error", f"{type(e).__name__}: {str(e)[:500]}", to_agent="founder")
+            record(self.db, "system", "task.stopped", f"task:{task.id}", {"error": type(e).__name__,
+                                                                           "detail": str(e)[:300]})
+            self._block_root(root, f"'{task.title}' stopped: {e}")
+            return
         except Exception as e:  # noqa: BLE001 - adapter errors are recorded and retried
             self._handle_error(task, root, e)
             return
@@ -283,7 +317,10 @@ class Orchestrator:
 
     def _work_of(self, target: Task) -> dict:
         arts = self.db.scalars(select(Artifact.uri).where(Artifact.task_id == target.id))
-        return {"title": target.title, "summary": target.result_summary, "artifacts": list(arts)}
+        report = self.db.scalar(select(Message.body).where(
+            Message.task_id == target.id, Message.type == "report").order_by(Message.id.desc()).limit(1))
+        return {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
+                "artifacts": list(arts)}
 
     def _apply_work(self, task: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
         summary = str(result.get("summary", "")).strip() or "(no summary)"

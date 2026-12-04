@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-04 — Phase 2 started: real-model plumbing, no spending yet
+- Cost estimate with current Anthropic and OpenAI prices: about $0.21 per request, ~$32/month at 5 requests a day (docs/COSTS.md).
+- Spend control: every model call recorded in `model_usage` (migration `0002`, applied to `aico` after a backup); hard monthly / daily / per-request caps checked before each call; caps start at $0, so no real call is possible until the founder sets them. New endpoints `GET/PUT /budget`, `GET /usage`, `POST /tasks/{id}/resume`.
+- Live adapters: Anthropic (Director Opus 5.5, Research and QA Sonnet 5.5), OpenAI (Strategy, default GPT-6.2 Sol), Claude Code local runner (Developer). Providers switch on one at a time (`MODEL_MODE=live`, `LIVE_PROVIDERS`); the rest stay simulated.
+- Budget stop, refusal, missing key: the request is blocked with the reason (no wasteful retries) and can be resumed.
+- QA now reviews the developer's full report, not only the summary.
+- Dependencies added: `anthropic` 2.17, `openai` 3.63.
+- Tests: 38/38 on PostgreSQL (37 + 1 skipped on SQLite). All provider calls in tests use fakes: **the adapters have not yet been run against the real APIs** (needs keys + budget approval).
+
 ## 2026-12-04 — PostgreSQL running, Phase 1 verified
 - Docker Desktop switched from the failing docker-vmm engine to WSL 2 (founder approved; settings backup kept, see INTEGRATIONS.md).
 - PostgreSQL 16 container `ai-company-postgres` running on 127.0.0.1:5433; migration `0001` and seed applied to `aico`.

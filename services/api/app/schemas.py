@@ -130,6 +130,28 @@ class KnowledgeOut(ORM):
     updated_at: datetime
 
 
+class BudgetIn(BaseModel):
+    monthly_usd: float | None = Field(default=None, ge=0, le=10000)
+    daily_usd: float | None = Field(default=None, ge=0, le=10000)
+    per_request_usd: float | None = Field(default=None, ge=0, le=10000)
+
+
+class UsageOut(ORM):
+    id: int
+    ts: datetime
+    task_id: int | None
+    root_id: int | None
+    agent_key: str
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    cost_usd: float
+    note: str
+
+
 class IntegrationOut(ORM):
     id: int
     kind: str

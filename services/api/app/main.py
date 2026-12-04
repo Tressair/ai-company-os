@@ -5,11 +5,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from . import schemas
+from . import budget, schemas
 from .audit import record
 from .config import settings
 from .db import get_db
-from .models import Agent, Approval, AuditLog, Integration, KnowledgeDoc, Message, Project, Task
+from .models import Agent, Approval, AuditLog, Integration, KnowledgeDoc, Message, ModelUsage, Project, Task
 from .orchestrator import ConflictError, Orchestrator, OrchestratorError
 
 app = FastAPI(title="AI Company OS — Core API", version="0.1.0")
@@ -120,6 +120,41 @@ def accept_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_
     except OrchestratorError as e:
         raise HTTPException(404, str(e))
     return _task_detail(db, root)
+
+
+@app.post("/tasks/{task_id}/resume", response_model=schemas.TaskDetail)
+def resume_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+                actor: str = Depends(require_founder)):
+    try:
+        root = _orchestrator(db).resume(task_id, actor=actor, note=body.note)
+    except ConflictError as e:
+        raise HTTPException(409, str(e))
+    except OrchestratorError as e:
+        raise HTTPException(404, str(e))
+    db.refresh(root)
+    return _task_detail(db, root)
+
+
+@app.get("/budget")
+def get_budget(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return {**budget.summary(db), "model_mode": settings.model_mode,
+            "live_providers": sorted(settings.live_provider_set())}
+
+
+@app.put("/budget")
+def put_budget(body: schemas.BudgetIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    budget.set_caps(db, body.model_dump(exclude_none=True), actor)
+    db.commit()
+    return budget.summary(db)
+
+
+@app.get("/usage", response_model=list[schemas.UsageOut])
+def list_usage(limit: int = Query(100, ge=1, le=1000), root_id: int | None = None,
+               db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    q = select(ModelUsage).order_by(ModelUsage.id.desc()).limit(limit)
+    if root_id is not None:
+        q = q.where(ModelUsage.root_id == root_id)
+    return db.scalars(q).all()
 
 
 @app.get("/approvals", response_model=list[schemas.ApprovalOut])

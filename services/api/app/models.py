@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -153,6 +153,25 @@ class Integration(Base):
     status: Mapped[str] = mapped_column(String(20), default="planned")  # planned | available | connected | error
     config: Mapped[dict] = mapped_column(JSON, default=dict)  # non-secret settings only
     secret_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)  # env var NAME, never the value
+
+
+class ModelUsage(Base):
+    """One row per real (or simulated) model call: tokens and cost, for the budget and reports."""
+    __tablename__ = "model_usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True, index=True)
+    root_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    agent_key: Mapped[str] = mapped_column(String(64), default="")
+    provider: Mapped[str] = mapped_column(String(50))
+    model: Mapped[str] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Numeric(12, 6, asdecimal=False), default=0.0)
+    note: Mapped[str] = mapped_column(String(200), default="")
 
 
 class Setting(Base):

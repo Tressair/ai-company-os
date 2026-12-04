@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # services/api/app/config.py -> project root is three levels up from app/
@@ -11,11 +12,32 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./dev.db"
     founder_token: str = ""
+    # mock = free simulated agents everywhere; live = real models for the providers in live_providers
     model_mode: str = "mock"
+    live_providers: str = "anthropic,openai,claude-code"
 
     max_task_retries: int = 2  # extra attempts after the first failure
     max_rework_rounds: int = 2  # QA FAIL -> rework loops before escalating to the founder
     approval_ttl_hours: int = 72
+
+    # Spend caps in USD. 0 means "no real spending allowed". The founder sets them (PUT /budget
+    # overrides these defaults); a call that could cross a cap is refused before it is sent.
+    budget_monthly_usd: float = 0.0
+    budget_daily_usd: float = 0.0
+    budget_per_request_usd: float = 0.0
+
+    # Provider keys: read from .env only, never logged, never stored in the database.
+    anthropic_api_key: SecretStr = SecretStr("")
+    openai_api_key: SecretStr = SecretStr("")
+    openai_default_model: str = "gpt-6.2-sol"  # used when an OpenAI agent has no model set
+
+    # Claude Code local runner (Developer agent). Uses the founder's Claude subscription login.
+    claude_code_exe: str = "claude"
+    claude_code_timeout_s: int = 900
+    workspaces_dir: Path = PROJECT_ROOT / "workspaces"
+
+    def live_provider_set(self) -> set[str]:
+        return {p.strip() for p in self.live_providers.split(",") if p.strip()}
 
 
 settings = Settings()

@@ -1,0 +1,88 @@
+"""Local runner for the Developer agent: Claude Code in headless mode (`claude -p`).
+
+Safety:
+- runs only inside workspaces/<project_key>; connected projects (e.g. Tressair) are refused;
+- file tools only (Read, Edit, Write, Glob, Grep): no shell, no web, no MCP servers;
+- provider keys and app secrets are removed from its environment, so it uses the founder's
+  Claude subscription login and can never bill the API key by accident;
+- prompt passed on stdin, hard timeout, JSON result parsed.
+"""
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from ..config import settings
+from . import prompts
+from .base import AdapterError, NotConfigured
+
+ALLOWED_TOOLS = "Read,Edit,Write,Glob,Grep"
+STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "N8N_API_KEY", "DATABASE_URL",
+             "FOUNDER_TOKEN", "POSTGRES_PASSWORD", "TEST_DATABASE_URL")
+SAFE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+class ClaudeCodeRunner:
+    name = "claude-code"
+
+    def __init__(self, meter, run=subprocess.run):
+        self.meter = meter
+        self._run = run
+
+    def workspace(self, task: dict) -> Path:
+        key = str(task.get("project", ""))
+        if task.get("project_kind") == "connected":
+            raise NotConfigured(f"project '{key}' is a connected system: the developer agent may not edit it")
+        if not SAFE_KEY.match(key):
+            raise NotConfigured(f"invalid project key for a workspace: {key!r}")
+        root = Path(settings.workspaces_dir).resolve()
+        path = (root / key).resolve()
+        if root not in path.parents:
+            raise NotConfigured("workspace path escapes the workspaces folder")
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def execute(self, agent: dict, task: dict, context: list[dict]) -> dict:
+        cwd = self.workspace(task)
+        prompt = (
+            prompts.work_system(agent)
+            + "\n\nWork only inside the current folder. When done, reply with a short summary of what "
+              "you changed and why.\n\n"
+            + prompts.work_user(task, context)
+        )
+        env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+        cmd = [settings.claude_code_exe, "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
+               "--allowedTools", ALLOWED_TOOLS, "--no-session-persistence"]
+        if agent.get("model_id") and agent["model_id"] != "local":
+            cmd += ["--model", agent["model_id"]]
+        try:
+            proc = self._run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                             cwd=str(cwd), env=env, timeout=settings.claude_code_timeout_s)
+        except FileNotFoundError:
+            raise NotConfigured(f"Claude Code CLI '{settings.claude_code_exe}' was not found") from None
+        except subprocess.TimeoutExpired:
+            raise AdapterError(f"Claude Code timed out after {settings.claude_code_timeout_s}s") from None
+        try:
+            out = json.loads(proc.stdout)
+        except (TypeError, json.JSONDecodeError):
+            raise AdapterError(f"Claude Code exit {proc.returncode}: {(proc.stderr or proc.stdout or '')[:300]}") \
+                from None
+        u = out.get("usage") or {}
+        usage = {
+            "input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
+            "cache_read_tokens": u.get("cache_read_input_tokens", 0),
+            "cache_write_tokens": u.get("cache_creation_input_tokens", 0),
+        }
+        # Subscription usage: no API bill, so cost 0; the list-price equivalent is kept as a note.
+        self.meter.record(agent["key"], self.name, agent.get("model_id") or "local", usage, cost=0.0,
+                          note=f"subscription; list-price equivalent ${float(out.get('total_cost_usd') or 0):.4f}")
+        if proc.returncode != 0 or out.get("is_error"):
+            raise AdapterError(f"Claude Code reported an error: {str(out.get('result', ''))[:300]}")
+        result = str(out.get("result", "")).strip()
+        return {
+            "summary": result[:1500] or "(no summary)",
+            "body": result,
+            "artifacts": [{"kind": "workspace", "uri": cwd.as_uri()}],
+            "simulated": False,
+        }

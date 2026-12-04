@@ -2,7 +2,7 @@
 
 Legend: [x] done · [ ] open · (A) needs founder approval first
 
-## Phase 1 — Foundation  ← current
+## Phase 1 — Foundation  (done)
 - [x] Inspect environment (tools, Claude Code, MCP, connectors, existing Tressair system)
 - [x] Identify reuse and gaps (INTEGRATIONS.md)
 - [x] Propose architecture, structure, stack and costs (ARCHITECTURE.md)
@@ -22,11 +22,18 @@ Legend: [x] done · [ ] open · (A) needs founder approval first
 
 **Phase 1 is done when:** a request posted to the API produces a planned task tree, mock agents hand off and review, one step pauses for approval, and the full history is in the audit log — all verified by tests. _Status 2026-12-04: **met** — on PostgreSQL (tests) and with the live server (smoke test). Nothing open._
 
-## Phase 2 — Multi-agent intelligence
-- [ ] (A) Anthropic API key + monthly budget cap → real Director/Research/QA
-- [ ] (A) OpenAI API key → Strategy agent
+## Phase 2 — Multi-agent intelligence  ← current
+- [x] Cost estimate with current prices (docs/COSTS.md)
+- [x] Spend tracking (`model_usage`, migration `0002`) + hard caps (monthly / daily / per request), checked before every real call; caps start at $0; `GET/PUT /budget`, `GET /usage`
+- [x] Anthropic adapter (Director / Research / QA): structured JSON output, prompt caching, refusal + truncation handling — tested with a fake client only
+- [x] OpenAI adapter (Strategy, Responses API, strict JSON) — tested with a fake client only
+- [x] Claude Code local runner (Developer): `claude -p` in `workspaces/<project>`, file tools only, API keys stripped (subscription only), connected projects refused — tested with a fake process only
+- [x] Provider-by-provider switch (`MODEL_MODE=live`, `LIVE_PROVIDERS`), `POST /tasks/{id}/resume` for blocked requests
+- [ ] (A) Founder sets the budget caps
+- [ ] (A) Anthropic API key in `.env` → first real run (verifies the adapter against the real API)
+- [ ] (A) OpenAI API key in `.env` + Strategy model choice → first real run
+- [ ] First real Claude Code run in a scratch workspace
 - [ ] LangGraph Director graph with Postgres checkpoints
-- [ ] Local Runner + Claude Code headless integration
 - [ ] n8n adapter (read Tressair status; trigger approved workflows)
 - [ ] Knowledge system: global vs project docs, auto-summaries after each task
 
