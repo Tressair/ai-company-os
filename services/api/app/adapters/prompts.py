@@ -110,7 +110,8 @@ def work_system(agent: dict) -> str:
     return (
         f"{COMMON}\n\nYou are the {agent['name']}. Role: {agent.get('role', '')}\n"
         "Do the task you are given. Return a one-paragraph summary for the next agent and the full "
-        "result in body (Markdown)."
+        "result in body (Markdown). Be concise: keep body under about 1,200 words, use short lists, "
+        "and cover only what the task asks."
     )
 
 
@@ -127,7 +128,10 @@ def review_system(agent: dict) -> str:
     return (
         f"{COMMON}\n\nYou are the {agent['name']}. Role: {agent.get('role', '')}\n"
         "Review the work against the founder's request. Verdict PASS only if it is correct, "
-        "complete and safe to hand over; otherwise FAIL with concrete, fixable issues."
+        "complete and safe to hand over; otherwise FAIL with concrete, fixable issues (at most 8, "
+        "one sentence each). Judge the evidence you were given (code, test output, results). Things "
+        "that cannot be checked in this environment are not a reason to FAIL: list them as issues "
+        "starting with 'Non-blocking:' and still PASS if everything that can be checked is right."
     )
 
 

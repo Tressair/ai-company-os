@@ -151,8 +151,28 @@ def test_anthropic_refusal_is_recorded_and_not_retryable(db):
 def test_anthropic_truncated_output(db):
     set_caps(db)
     a = AnthropicAdapter(Meter(db), client=FakeAnthropic(stop_reason="max_tokens"))
-    with pytest.raises(AdapterError, match="cut off"):
+    from app.adapters import NonRetryableError
+    with pytest.raises(NonRetryableError, match="cut off"):  # an identical retry would be cut off again
         a.review(SONNET, TASK, {"title": "x"})
+
+
+def test_truncated_step_is_not_retried(client, monkeypatch):
+    fake = FakeAnthropic()
+    original = fake.create
+
+    def create(**kw):
+        resp = original(**kw)
+        if "steps" not in kw["output_config"]["format"]["schema"]["properties"]:
+            resp.stop_reason = "max_tokens"
+        return resp
+    fake.create = create
+    monkeypatch.setattr(settings, "model_mode", "live")
+    monkeypatch.setattr(settings, "live_providers", "anthropic")
+    monkeypatch.setattr(AnthropicAdapter, "client", lambda self: fake)
+    client.put("/budget", json={"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1})
+    root = client.post("/requests", json={"text": "Build a small tool"}).json()
+    assert root["status"] == "blocked"
+    assert len(fake.calls) == 2  # plan + one research call, no repeats
 
 
 def test_anthropic_without_key(db, monkeypatch):
@@ -250,6 +270,24 @@ def test_claude_code_runs_sandboxed(db, monkeypatch, tmp_path):
     assert "Build a thing" in cap["input"]  # prompt goes on stdin
     row = db.query(ModelUsage).one()
     assert row.cost_usd == 0 and "0.1200" in row.note
+
+
+def test_claude_code_report_contains_changed_files(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "workspaces_dir", tmp_path / "ws")
+    old = tmp_path / "ws" / "os" / "old.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("untouched = True\n")
+
+    def run(cmd, **kw):
+        from pathlib import Path
+        Path(kw["cwd"], "tool.py").write_text("def tool():\n    return 42\n")
+        body = {"is_error": False, "result": "Wrote tool.py", "usage": {}}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(body), stderr="")
+
+    out = ClaudeCodeRunner(Meter(db), run=run).execute(DEV, TASK, [])
+    assert "### tool.py" in out["body"] and "return 42" in out["body"]
+    assert "old.py" not in out["body"]  # only files changed in this run
+    assert any(a["uri"].endswith("/tool.py") for a in out["artifacts"])
 
 
 def test_claude_code_refuses_connected_projects(db, monkeypatch, tmp_path):

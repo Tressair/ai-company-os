@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-04 — Step 1, part 3: first run with all four real agents
+- Founder added OpenAI credit. Request #14 (csv2md tool) resumed: **OpenAI Director planned it ($0.006), Claude Research, Claude Code Developer and Claude QA all ran for real.** Code written: `workspaces/os/csv2md.py`, `test_csv2md.py`, `EDGE_CASES.md`.
+- Result: blocked after 3 QA rounds. QA was right: (1) it never saw the code, only the developer's description; (2) no one ran the tests — neither Claude Code (no shell, by design) nor QA can execute anything.
+- Earlier attempt: Research was cut off at 8,000 output tokens three times (identical retries, $0.27 wasted).
+- Fixed: output limits raised (work 16,000, review 8,000 tokens); agents asked to be concise; a cut-off answer is no longer retried.
+- Fixed: the developer's report now includes the files it changed in that run (max 16,000 characters), so QA reviews the real code.
+- QA instructions: things that cannot be checked in this environment are "Non-blocking" notes, not a reason to FAIL.
+- Cost of request #14: $0.40 API (of which $0.27 the cut-off retries); Claude Code used the Pro subscription (list-price equivalent ≈ $3.38 over three rounds — counts against the subscription's usage limits).
+- **Open:** an isolated test runner, so code is actually executed before QA (proposal: Docker container without network).
+
 ## 2026-12-04 — Step 1, part 2
 - Founder logged in the Claude Code CLI (Pro subscription) and added `OPENAI_API_KEY` (OpenAI-side hard limit $5/month).
 - **First real Claude Code run verified:** the developer runner created `greet.py` + `test_greet.py` in `workspaces/sandbox` in 19 s ($0 API cost); the generated test passes. It cannot run tests itself (no shell, by design).

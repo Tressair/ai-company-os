@@ -17,6 +17,10 @@ class ModelRefusal(NonRetryableError):
     pass
 
 
+class OutputTruncated(NonRetryableError):
+    """The answer hit the output limit: an identical retry would be cut off again and cost the same."""
+
+
 class NotConfigured(NonRetryableError):
     """A key, model or tool needed for a live call is missing."""
 

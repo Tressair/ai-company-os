@@ -27,6 +27,43 @@ STRIP_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK_", "CLAUDECODE", "CLAUDE_PID
 SAFE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
+FILES_CHARS = 16000  # all changed-file contents passed on to the reviewer
+SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
+
+
+def snapshot(root: Path) -> dict[str, tuple[float, int]]:
+    out = {}
+    for p in root.rglob("*"):
+        if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(root).parts):
+            st = p.stat()
+            out[p.relative_to(root).as_posix()] = (st.st_mtime, st.st_size)
+    return out
+
+
+def changed_files(before: dict, after: dict) -> list[str]:
+    return sorted(p for p, sig in after.items() if before.get(p) != sig)
+
+
+def files_section(root: Path, paths: list[str]) -> str:
+    if not paths:
+        return "\n\n## Files changed\n(none)"
+    parts, budget = ["\n\n## Files changed"], FILES_CHARS
+    for rel in paths:
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            parts.append(f"\n### {rel}\n(binary or unreadable file)")
+            continue
+        if budget <= 0:
+            parts.append(f"\n### {rel}\n(not included: size limit reached)")
+            continue
+        shown = text[:budget]
+        budget -= len(shown)
+        cut = "" if len(shown) == len(text) else f"\n… ({len(text) - len(shown)} more characters not shown)"
+        parts.append(f"\n### {rel}\n```\n{shown}\n```{cut}")
+    return "\n".join(parts)
+
+
 def clean_env(environ) -> dict:
     return {k: v for k, v in environ.items()
             if k not in STRIP_ENV and not k.upper().startswith(STRIP_PREFIXES)}
@@ -61,6 +98,7 @@ class ClaudeCodeRunner:
             + prompts.work_user(task, context)
         )
         env = clean_env(os.environ)
+        before = snapshot(cwd)
         cmd = [settings.claude_code_exe, "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
                "--allowedTools", ALLOWED_TOOLS, "--no-session-persistence"]
         if agent.get("model_id") and agent["model_id"] != "local":
@@ -89,9 +127,12 @@ class ClaudeCodeRunner:
         if proc.returncode != 0 or out.get("is_error"):
             raise AdapterError(f"Claude Code reported an error: {str(out.get('result', ''))[:300]}")
         result = str(out.get("result", "")).strip()
+        changed = changed_files(before, snapshot(cwd))
         return {
             "summary": result[:1500] or "(no summary)",
-            "body": result,
-            "artifacts": [{"kind": "workspace", "uri": cwd.as_uri()}],
+            # The reviewer must see the real code, not only the developer's description of it.
+            "body": result + files_section(cwd, changed),
+            "artifacts": [{"kind": "workspace", "uri": cwd.as_uri()}]
+                         + [{"kind": "file", "uri": (cwd / p).as_uri()} for p in changed],
             "simulated": False,
         }

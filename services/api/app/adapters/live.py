@@ -8,11 +8,11 @@ import json
 
 from ..config import settings
 from . import prompts
-from .base import AdapterError, ModelRefusal, NotConfigured
+from .base import AdapterError, ModelRefusal, NotConfigured, OutputTruncated
 
 PLAN_MAX_TOKENS = 12000  # Opus 5.5 always thinks; thinking tokens count as output
-WORK_MAX_TOKENS = 8000
-REVIEW_MAX_TOKENS = 4000
+WORK_MAX_TOKENS = 16000  # includes any thinking; below the SDK's non-streaming limit
+REVIEW_MAX_TOKENS = 8000
 
 
 class _JSONAdapter:
@@ -93,7 +93,7 @@ class AnthropicAdapter(_JSONAdapter):
             details = getattr(resp, "stop_details", None)
             raise ModelRefusal(f"{model} declined the task" + (f": {details.explanation}" if details else ""))
         if resp.stop_reason == "max_tokens":
-            raise AdapterError(f"{model} output was cut off at {max_tokens} tokens")
+            raise OutputTruncated(f"{model} output was cut off at {max_tokens} tokens")
         text = next((b.text for b in resp.content if b.type == "text"), "")
         return _parse(text, model)
 
@@ -135,7 +135,7 @@ class OpenAIAdapter(_JSONAdapter):
                     raise ModelRefusal(f"{model} declined the task: {getattr(part, 'refusal', '')[:300]}")
         if resp.status == "incomplete":
             reason = getattr(getattr(resp, "incomplete_details", None), "reason", "unknown")
-            raise AdapterError(f"{model} response incomplete ({reason})")
+            raise OutputTruncated(f"{model} response incomplete ({reason})")
         return _parse(resp.output_text, model)
 
 
