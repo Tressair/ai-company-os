@@ -2,6 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Make the repository public (replaces "stay private" below)
+- **Decision:** make `Tressair/ai-company-os` public so GitHub branch protection works on the free plan.
+- **Before publishing:** full history rewritten (backup bundle kept locally in `backups/`): author set to the GitHub no-reply address; founder's name, local folder paths, the n8n instance address and Tressair operational details removed; history re-checked for keys (none).
+- **Consequence:** `main` protected by ruleset `protect-main`: changes only through pull requests, no force-push, no deletion; the founder merges (no second approver needed). Everything committed from now on is public: never commit secrets, personal data or client data.
+
 ## 2026-12-05 — Stay on the free GitHub plan (no branch protection on `main`)
 - **Decision:** keep the free plan; do not buy GitHub Pro; do not make the repository public.
 - **Reason:** avoid a recurring cost; only the founder and this system push to the repository.

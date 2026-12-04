@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Repository public, `main` protected
+- Founder decided to make `Tressair/ai-company-os` public so branch protection works on the free plan.
+- History rewritten before publishing: commits now use the GitHub no-reply address; the founder's name, local paths, the n8n instance address and Tressair operational details removed from every commit; no keys found anywhere. Backup of the old history kept locally (`backups/`, not uploaded).
+- Ruleset `protect-main`: pull requests only, no force-push, no deletion. From now on, doc and code changes reach `main` only through pull requests the founder merges.
+
 ## 2026-12-05 — Step 2 (GitHub) done: first real draft pull request
 - Founder chose to keep the main repository private on the free plan (no GitHub branch protection) — docs/DECISION_LOG.md.
 - New private sandbox repository `Tressair/ai-company-demo`, linked to new project `demo`.
