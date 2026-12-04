@@ -120,10 +120,10 @@ The approved architecture stays (database = shared brain; agents communicate onl
 - [x] Projects can be linked to a repository: `PATCH /projects/{key}` (`repo`, `default_branch`); connected projects (Tressair) refused
 - [x] Founder logged in the GitHub CLI (account Tressair; git uses the same login)
 - [x] Private repository `Tressair/ai-company-os` created; `main` pushed (commit 0cb2386)
-- [ ] Branch protection on `main`: **refused by GitHub on the free plan** ("Upgrade to GitHub Pro or make this repository public"). Until decided, `main` is protected only by the code rule (the system pushes nothing but `agent/*` branches). Options: GitHub Pro (paid, founder decision) or stay as is. **Founder decided 2026-12-05: stay on free** (see docs/DECISION_LOG.md).
+- [x] Branch protection on `main`: repository made public on 2026-12-05 (history cleaned of personal data first); ruleset `protect-main` active: pull requests only, no force-push, no deletion.
 - [x] One real Developer run that opens a draft pull request: request #23 in the private sandbox repository `Tressair/ai-company-demo` → branch `agent/req-23-implement` → 12 tests PASSED in the container → QA PASS → draft pull request #1 (waiting for the founder; merging is the founder's decision). Cost $0.016 API.
 
-**Milestone 2 is met** (branch protection skipped by founder decision). Next: milestone 3 (second brain).
+**Milestone 2 is met**, including branch protection on `main`. Next: milestone 3 (second brain).
 
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
