@@ -104,6 +104,13 @@ The approved architecture stays (database = shared brain; agents communicate onl
 | Observability tools receiving prompts | Langfuse only after a separate decision; self-hosted preferred |
 | Spending | Hard caps already enforced before every call |
 
+## Progress on milestone 1 (approved 2026-12-04)
+- [x] Global pause switch
+- [x] Director model swappable via `PATCH /agents/director` (ready for OpenAI)
+- [ ] Founder: `claude auth login` in a terminal (stand-alone CLI is not logged in) → first real Claude Code run
+- [ ] Founder: `OPENAI_API_KEY` in `.env` → Director on GPT-6.2 Sol
+- [ ] One real task through Director → Research → Developer → QA
+
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.

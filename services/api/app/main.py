@@ -5,7 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from . import budget, schemas
+from . import budget, control, pricing, schemas
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -57,6 +57,44 @@ def health(db: Session = Depends(get_db)):
 @app.get("/agents", response_model=list[schemas.AgentOut])
 def list_agents(db: Session = Depends(get_db), _: str = Depends(require_founder)):
     return db.scalars(select(Agent).order_by(Agent.id)).all()
+
+
+@app.patch("/agents/{key}", response_model=schemas.AgentOut)
+def update_agent(key: str, body: schemas.AgentPatch, db: Session = Depends(get_db),
+                 actor: str = Depends(require_founder)):
+    """Swap an agent's provider / model (e.g. Director -> OpenAI) without code changes."""
+    agent = db.scalar(select(Agent).where(Agent.key == key))
+    if agent is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    changes = body.model_dump(exclude_none=True)
+    provider = changes.get("model_provider", agent.model_provider)
+    model = changes.get("model_id", agent.model_id)
+    if provider in ("anthropic", "openai") and model:
+        try:
+            pricing.price_of(model)
+        except pricing.UnknownModelPrice as e:
+            raise HTTPException(422, str(e))
+    if key == "director" and changes.get("status") == "inactive":
+        raise HTTPException(422, "the director cannot be deactivated")
+    old = {k: getattr(agent, k) for k in changes}
+    for k, v in changes.items():
+        setattr(agent, k, v)
+    record(db, actor, "agent.updated", f"agent:{key}", {"old": old, "new": changes})
+    db.commit()
+    return agent
+
+
+@app.get("/system")
+def system_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return {"pause": control.pause_state(db), "model_mode": settings.model_mode,
+            "live_providers": sorted(settings.live_provider_set())}
+
+
+@app.post("/system/pause")
+def pause(body: schemas.PauseIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    state = control.set_pause(db, body.paused, body.reason, actor)
+    continued = [] if body.paused else _orchestrator(db).continue_all()
+    return {"pause": state, "continued_requests": continued}
 
 
 @app.get("/projects", response_model=list[schemas.ProjectOut])

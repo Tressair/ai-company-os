@@ -130,6 +130,17 @@ class KnowledgeOut(ORM):
     updated_at: datetime
 
 
+class PauseIn(BaseModel):
+    paused: bool
+    reason: str = Field(default="", max_length=500)
+
+
+class AgentPatch(BaseModel):
+    model_provider: Literal["anthropic", "openai", "claude-code", "n8n", "mock"] | None = None
+    model_id: str | None = Field(default=None, max_length=100)
+    status: Literal["active", "inactive"] | None = None
+
+
 class BudgetIn(BaseModel):
     monthly_usd: float | None = Field(default=None, ge=0, le=10000)
     daily_usd: float | None = Field(default=None, ge=0, le=10000)

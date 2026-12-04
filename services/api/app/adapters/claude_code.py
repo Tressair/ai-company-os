@@ -20,7 +20,16 @@ from .base import AdapterError, NotConfigured
 ALLOWED_TOOLS = "Read,Edit,Write,Glob,Grep"
 STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "N8N_API_KEY", "DATABASE_URL",
              "FOUNDER_TOKEN", "POSTGRES_PASSWORD", "TEST_DATABASE_URL")
+# Variables of a parent Claude session (desktop app / SDK): they would make the child think it is
+# a sub-session using the parent's login, and some carry session tokens.
+STRIP_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK_", "CLAUDECODE", "CLAUDE_PID", "USE_LOCAL_OAUTH",
+                  "USE_STAGING_OAUTH")
 SAFE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def clean_env(environ) -> dict:
+    return {k: v for k, v in environ.items()
+            if k not in STRIP_ENV and not k.upper().startswith(STRIP_PREFIXES)}
 
 
 class ClaudeCodeRunner:
@@ -51,7 +60,7 @@ class ClaudeCodeRunner:
               "you changed and why.\n\n"
             + prompts.work_user(task, context)
         )
-        env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+        env = clean_env(os.environ)
         cmd = [settings.claude_code_exe, "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
                "--allowedTools", ALLOWED_TOOLS, "--no-session-persistence"]
         if agent.get("model_id") and agent["model_id"] != "local":

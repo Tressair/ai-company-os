@@ -10,7 +10,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import knowledge, policy
+from . import control, knowledge, policy
 from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
@@ -191,7 +191,17 @@ class Orchestrator:
         return root
 
     # ---------- the loop ----------
+    def continue_all(self) -> list[int]:
+        """Run every request that is waiting to run (used after unpausing)."""
+        roots = list(self.db.scalars(select(Task.id).where(
+            Task.kind == "root", Task.status.in_(("todo", "in_progress")))))
+        for rid in roots:
+            self.run(rid)
+        return roots
+
     def _step(self, root_id: int) -> bool:
+        if control.is_paused(self.db):
+            return False  # global pause: nothing new starts, no model call is sent
         root = self.db.get(Task, root_id)
         if root is None or root.status in ROOT_STOPPED:
             return False

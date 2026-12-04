@@ -209,11 +209,15 @@ def test_claude_code_runs_sandboxed(db, monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "workspaces_dir", tmp_path / "ws")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-leak")
     monkeypatch.setenv("FOUNDER_TOKEN", "secret")
+    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_TOKEN", "parent-session-token")
+    monkeypatch.setenv("CLAUDECODE", "1")
     cap: dict = {}
     out = ClaudeCodeRunner(Meter(db), run=fake_run(cap)).execute(DEV, TASK, [])
     assert out["summary"] == "Added hello.py" and out["simulated"] is False
     assert cap["cwd"] == str((tmp_path / "ws" / "os").resolve())
     assert "ANTHROPIC_API_KEY" not in cap["env"] and "FOUNDER_TOKEN" not in cap["env"]
+    assert "CLAUDE_CODE_MESSAGING_TOKEN" not in cap["env"] and "CLAUDECODE" not in cap["env"]
+    assert "PATH" in cap["env"] or "Path" in cap["env"]  # normal variables are kept
     assert "Bash" not in cap["cmd"][cap["cmd"].index("--allowedTools") + 1]
     assert "Build a thing" in cap["input"]  # prompt goes on stdin
     row = db.query(ModelUsage).one()
@@ -272,6 +276,39 @@ def test_next_agent_gets_full_results_through_a_review(db):
     assert [s["step"] for s in steps] == ["research", "qa"]  # reviewed work first, then the verdict
     assert "FULL DELIVERABLE from research" in steps[0]["result"]
     assert steps[1]["summary"] == "PASS" and "result" not in steps[1]
+
+
+# ---------- global pause ----------
+def test_global_pause_holds_requests_and_unpause_continues(client):
+    r = client.post("/system/pause", json={"paused": True, "reason": "maintenance"})
+    assert r.json()["pause"]["paused"] is True
+    root = client.post("/requests", json={"text": "Build a small tool"}).json()
+    assert root["status"] == "todo" and root["subtasks"] == []  # accepted, nothing ran
+    assert client.get("/system").json()["pause"]["reason"] == "maintenance"
+    r = client.post("/system/pause", json={"paused": False})
+    assert r.json()["continued_requests"] == [root["id"]]
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "review"
+    actions = [a["action"] for a in client.get("/audit").json()]
+    assert "system.paused" in actions and "system.unpaused" in actions
+
+
+# ---------- swapping an agent's model ----------
+def test_director_can_be_switched_to_openai(client):
+    r = client.patch("/agents/director", json={"model_provider": "openai", "model_id": "gpt-6.2-sol"})
+    assert r.status_code == 200 and r.json()["model_provider"] == "openai"
+    assert client.patch("/agents/director", json={"model_id": "gpt-unknown"}).status_code == 422
+    assert client.patch("/agents/director", json={"status": "inactive"}).status_code == 422
+    assert client.patch("/agents/nobody", json={"status": "active"}).status_code == 404
+    entry = client.get("/audit", params={"action": "agent.updated"}).json()[0]
+    assert entry["details"]["old"]["model_provider"] == "anthropic"
+
+
+def test_router_sends_openai_director_plan_to_openai(db):
+    calls = []
+    openai_fake = NS(plan=lambda req, agents: calls.append("openai") or [])
+    r = RoutedAdapter(Meter(db), {"anthropic", "openai"}, providers={"openai": openai_fake})
+    r.plan("x", [{"key": "director", "model_provider": "openai", "model_id": "gpt-6.2-sol"}])
+    assert calls == ["openai"]
 
 
 # ---------- simulated agents are labelled for the Director ----------

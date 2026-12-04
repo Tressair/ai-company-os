@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 — Step 1 (first working agents), part 1
+- Founder approved the revised plan (docs/CURRENT_STATUS.md) and started step 1.
+- Global pause switch: `POST /system/pause` (`{"paused": true, "reason": ...}`), `GET /system`. While paused nothing new starts and no model call is sent; new requests wait; unpausing continues them. Audited.
+- Agent models swappable without code: `PATCH /agents/{key}` (provider / model / status, audited; unknown-price models refused; the Director cannot be deactivated). The Director can move to OpenAI as soon as `OPENAI_API_KEY` is in `.env`.
+- Claude Code runner: first real run attempted. Fixed: the child process inherited the desktop app's session variables (`CLAUDE_CODE_*`, including a messaging token) — now stripped. **Open:** the stand-alone Claude Code CLI on this PC is not logged in (the desktop app uses its own login); the founder must run `claude auth login` once.
+
 ## 2026-12-04 — Second real run: two fixes
 - Second real request (restore guide, $0.045) was correctly stopped by the system: the Director gave the writing to the still-simulated Developer and real QA rejected the placeholder three times.
 - Fixed: the Director is now told which agents are simulated and must give real work to a real agent.
