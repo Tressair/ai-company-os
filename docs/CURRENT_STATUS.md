@@ -120,7 +120,7 @@ The approved architecture stays (database = shared brain; agents communicate onl
 - [x] Projects can be linked to a repository: `PATCH /projects/{key}` (`repo`, `default_branch`); connected projects (Tressair) refused
 - [x] Founder logged in the GitHub CLI (account Tressair; git uses the same login)
 - [x] Private repository `Tressair/ai-company-os` created; `main` pushed (commit 0cb2386)
-- [ ] Branch protection on `main`: **refused by GitHub on the free plan** ("Upgrade to GitHub Pro or make this repository public"). Until decided, `main` is protected only by the code rule (the system pushes nothing but `agent/*` branches). Options: GitHub Pro (paid, founder decision) or stay as is.
+- [ ] Branch protection on `main`: **refused by GitHub on the free plan** ("Upgrade to GitHub Pro or make this repository public"). Until decided, `main` is protected only by the code rule (the system pushes nothing but `agent/*` branches). Options: GitHub Pro (paid, founder decision) or stay as is. **Founder decided 2026-12-05: stay on free** (see docs/DECISION_LOG.md).
 - [ ] One real Developer run that opens a draft pull request
 
 ## Open founder decisions
