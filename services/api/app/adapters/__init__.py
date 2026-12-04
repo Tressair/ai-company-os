@@ -29,6 +29,8 @@ class RoutedAdapter:
         return self.mock
 
     def plan(self, request: str, agents: list[dict]) -> list[dict]:
+        # The Director must know which agents only produce placeholders right now.
+        agents = [{**a, "simulated": self._for(a) is self.mock} for a in agents]
         director = next((a for a in agents if a["key"] == "director"), {})
         return self._for(director).plan(request, agents)
 

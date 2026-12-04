@@ -7,15 +7,15 @@ LangGraph graph with checkpoints behind the same public methods.
 """
 from datetime import timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import policy
+from . import knowledge, policy
 from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
 from .config import settings
-from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
+from .models import Agent, Approval, Artifact, Message, Project, Task, as_utc, utcnow
 
 ROOT_STOPPED = {"review", "done", "failed", "blocked"}
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
@@ -332,9 +332,9 @@ class Orchestrator:
         for k in task.depends_on:
             if k in by_key:
                 add(by_key[k])
-        docs = self.db.scalars(select(KnowledgeDoc).where(
-            or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == task.project_id)))
-        ctx += [{"knowledge": d.title, "body": d.body[:2000]} for d in docs]
+        root = self.db.get(Task, task.root_id)
+        query = f"{task.title}\n{task.description}\n{root.description if root else ''}"
+        ctx += knowledge.select_context(self.db, task.project_id, query)
         return ctx
 
     def _latest_report(self, task: Task) -> str:

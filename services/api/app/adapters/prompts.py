@@ -61,12 +61,19 @@ COMMON = (
 
 
 def plan_system(agents: list[dict]) -> str:
-    roster = "\n".join(f"- {a['key']}: {a.get('role', '')}" for a in agents)
+    roster = "\n".join(
+        f"- {a['key']}: {a.get('role', '')}" + (" [SIMULATED: produces only a placeholder right now]"
+                                                 if a.get("simulated") else "")
+        for a in agents)
     actions = ", ".join(sorted(policy.ACTION_RISK))
     return (
         f"{COMMON}\n\nYou are the Central AI Director. Turn the founder's request into a short plan "
         f"of steps for these agents:\n{roster}\n\n"
         "Rules:\n"
+        "- Never give real work to an agent marked SIMULATED: give it to a real agent that can do it "
+        "(writing, analysis and documents can be done by research). Use a simulated agent only for a "
+        "step no real agent can do (e.g. editing code files or running an automation), and say so in "
+        "that step's description.\n"
         "- 2 to 8 steps. Each step key is short, lowercase, unique, without '#'.\n"
         "- depends_on may only name EARLIER steps.\n"
         "- Every step that produces code or a deliverable for others gets a following 'review' step "

@@ -29,8 +29,10 @@ Legend: [x] done · [ ] open · (A) needs founder approval first
 - [x] OpenAI adapter (Strategy, Responses API, strict JSON) — tested with a fake client only
 - [x] Claude Code local runner (Developer): `claude -p` in `workspaces/<project>`, file tools only, API keys stripped (subscription only), connected projects refused — tested with a fake process only
 - [x] Provider-by-provider switch (`MODEL_MODE=live`, `LIVE_PROVIDERS`), `POST /tasks/{id}/resume` for blocked requests
-- [ ] (A) Founder sets the budget caps
-- [ ] (A) Anthropic API key in `.env` → first real run (verifies the adapter against the real API)
+- [x] (A) Founder sets the budget caps ($40 / $5 / $1)
+- [x] (A) Anthropic API key in `.env` → first real run (verified, $0.071)
+- [x] Full results of earlier steps passed to the next agent; Director told which agents are simulated
+- [x] Project docs loaded into the knowledge base; per-task section selection (bounded size)
 - [ ] (A) OpenAI API key in `.env` + Strategy model choice → first real run
 - [ ] First real Claude Code run in a scratch workspace
 - [ ] LangGraph Director graph with Postgres checkpoints

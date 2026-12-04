@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 — Second real run: two fixes
+- Second real request (restore guide, $0.045) was correctly stopped by the system: the Director gave the writing to the still-simulated Developer and real QA rejected the placeholder three times.
+- Fixed: the Director is now told which agents are simulated and must give real work to a real agent.
+- Fixed: the knowledge base held only "Founder rules". The project docs (`docs/*.md`, `README.md`) are now loaded into it (`uv run python -m app.cli load-docs`, re-run after editing docs; files that look like they contain a credential are refused). Each agent gets the short notes plus only the doc sections that match its task (max ~9,000 characters), so cost does not grow with the number of docs.
+- Tests: 42/42 on PostgreSQL.
+
 ## 2026-12-04 — First real run + context fix
 - Founder set the caps ($40/month, $5/day, $1/request) and added the Anthropic key; `MODEL_MODE=live`, `LIVE_PROVIDERS=anthropic`.
 - First real request (risk checklist): plan → research → QA PASS → final report, total **$0.071** (4 calls). The Anthropic adapter is now verified against the real API.

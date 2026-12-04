@@ -274,6 +274,54 @@ def test_next_agent_gets_full_results_through_a_review(db):
     assert steps[1]["summary"] == "PASS" and "result" not in steps[1]
 
 
+# ---------- simulated agents are labelled for the Director ----------
+def test_director_is_told_which_agents_are_simulated(db):
+    set_caps(db)
+    fake = FakeAnthropic()
+    agents = [{**SONNET, "key": "director", "model_id": "claude-opus-5-5"}, SONNET,
+              {**DEV, "role": "writes code"}]
+    r = RoutedAdapter(Meter(db), {"anthropic"}, providers={"anthropic": AnthropicAdapter(Meter(db), client=fake)})
+    r.plan("Write a guide", agents)
+    system = fake.calls[0]["system"][0]["text"]
+    assert "- developer: writes code [SIMULATED" in system
+    assert "- research: research\n" in system  # live agents are not labelled
+    assert "Never give real work to an agent marked SIMULATED" in system
+
+
+# ---------- knowledge base ----------
+def write_docs(tmp_path):
+    (tmp_path / "SECURITY.md").write_text(
+        "# Security\n\n## 7. Backup and recovery\nNightly backup with pg_dump; restore with "
+        "infra\\restore.ps1 -File <dump>.\n\n## 5. Network\nTailscale later.\n", encoding="utf-8")
+    (tmp_path / "COSTS.md").write_text("# Costs\n\n## Prices\nOpus costs $4 per million input tokens.\n",
+                                       encoding="utf-8")
+    (tmp_path / "LEAK.md").write_text("ANTHROPIC_API_KEY=sk-ant-abcdefgh12345678\n", encoding="utf-8")
+    return sorted(tmp_path.glob("*.md"))
+
+
+def test_load_docs_is_idempotent_and_refuses_secrets(db, tmp_path):
+    from app.knowledge import load_docs
+    paths = write_docs(tmp_path)
+    r = load_docs(db, paths)
+    assert sorted(r["added"]) == ["COSTS.md", "SECURITY.md"] and r["refused"] == ["LEAK.md"]
+    assert load_docs(db, paths)["unchanged"] == ["COSTS.md", "SECURITY.md"]
+    (tmp_path / "COSTS.md").write_text("# Costs\n\nchanged\n", encoding="utf-8")
+    assert load_docs(db, paths)["updated"] == ["COSTS.md"]
+    from app.models import KnowledgeDoc
+    assert db.query(KnowledgeDoc).filter_by(title="doc:COSTS.md").one().version == 2
+
+
+def test_context_picks_matching_sections_only(db, tmp_path):
+    from app.knowledge import load_docs, select_context
+    load_docs(db, write_docs(tmp_path))
+    ctx = select_context(db, None, "How do I restore the database from a backup?")
+    titles = [c["knowledge"] for c in ctx]
+    assert "Founder rules" in " ".join(titles)  # short notes always included
+    assert "SECURITY.md — 7. Backup and recovery" in titles
+    assert not any("Network" in t or "COSTS" in t for t in titles)  # unrelated sections left out
+    assert sum(len(c["body"]) for c in ctx) < 15000  # bounded however many docs exist
+
+
 # ---------- routing + orchestrator, end to end ----------
 def test_router_uses_mock_for_providers_not_live(db):
     calls = []

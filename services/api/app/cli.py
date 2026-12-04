@@ -2,12 +2,14 @@
 
   uv run python -m app.cli seed      add the founding agents, projects, integrations (idempotent)
   uv run python -m app.cli check     show database type and row counts
+  uv run python -m app.cli load-docs copy docs/*.md + README.md into the knowledge base (re-run after edits)
 """
 import sys
 
 from sqlalchemy import func, select
 
 from .db import SessionLocal
+from .knowledge import load_docs
 from .models import Agent, AuditLog, Project, Task
 from .seed import seed
 
@@ -17,6 +19,9 @@ def main(argv: list[str]) -> int:
     with SessionLocal() as db:
         if cmd == "seed":
             print("seeded:", seed(db))
+            return 0
+        if cmd == "load-docs":
+            print("knowledge docs:", load_docs(db, actor="founder:cli"))
             return 0
         if cmd == "check":
             print("database:", db.bind.dialect.name)
