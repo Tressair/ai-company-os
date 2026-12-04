@@ -3,7 +3,7 @@
 Central multi-agent operating system for the founder's AI company.
 Start with [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md). Progress: [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
-**Status:** Phase 1 — core API, orchestrator and approvals working with a free mock model. PostgreSQL waits for a Docker fix.
+**Status:** Phase 1 complete — core API, orchestrator and approvals working on PostgreSQL with a free mock model.
 
 ## Run it (Windows PowerShell)
 
@@ -24,9 +24,14 @@ Start the API on http://127.0.0.1:8100 (interactive docs at `/docs`; click **Aut
 cd services\api; uv run uvicorn app.main:app --host 127.0.0.1 --port 8100
 ```
 
-Run the tests:
+Run the tests (SQLite, fast):
 ```powershell
 cd services\api; uv run pytest -q
+```
+
+Run the tests on PostgreSQL. Always use the separate `aico_test` database, because the tests drop all tables:
+```powershell
+cd services\api; $env:TEST_DATABASE_URL = ((Select-String ..\..\.env -Pattern '^DATABASE_URL=(.+)$').Matches[0].Groups[1].Value -replace '/aico$','/aico_test'); uv run pytest -q; Remove-Item Env:TEST_DATABASE_URL
 ```
 
 Back up the database:

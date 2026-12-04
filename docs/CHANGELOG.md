@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 — PostgreSQL running, Phase 1 verified
+- Docker Desktop switched from the failing docker-vmm engine to WSL 2 (founder approved; settings backup kept, see INTEGRATIONS.md).
+- PostgreSQL 16 container `ai-company-postgres` running on 127.0.0.1:5433; migration `0001` and seed applied to `aico`.
+- Verified on the real database that the audit log rejects UPDATE ("audit_log is append-only").
+- Test suite: 20/20 passed on PostgreSQL using a separate `aico_test` database (the real `aico` data is never touched by tests).
+- First backup written (`backups/`, git-ignored) and restore verified into a scratch database, then dropped.
+- Open: nightly backup schedule (needs founder OK).
+
 ## 2026-12-04 — Phase 1 build (founder approved Phase 1)
 - Installed Git 2.56.1 and GitHub CLI 2.106.1 (winget). Initialised the git repository (`main`).
 - Added `docker-compose.yml` (PostgreSQL 16, bound to 127.0.0.1:5433), `.env.example`, `.gitignore`. Generated a local `.env` with random database password and founder token (git-ignored, values never printed).

@@ -10,12 +10,13 @@ _Inspected 2026-12-04._
 | Node.js / npm | 26.13.1 / 11.20.0 | Next.js dashboard |
 | Python | 3.15.2 (system) | Too new for some libraries → use `uv` with Python 3.12 |
 | uv | 0.13.9 | Python environments and packages |
-| Docker Desktop | 4.99.0 / engine 29.9.3, **engine does not start** (2026-12-04) | Local PostgreSQL, later containers |
-| WSL 2 | Ubuntu + docker-desktop, stopped | Fallback engine for Docker |
+| Docker Desktop | 4.99.0 / engine 29.9.3, **WSL 2 engine** (since 2026-12-04) | Local PostgreSQL (`ai-company-postgres`), later containers |
+| WSL 2 | `docker-desktop` distro running; Ubuntu stopped | Docker's engine |
 | Git | 2.56.1 (installed 2026-12-04) | Version control; repo initialised on `main` |
 | GitHub CLI (gh) | 2.106.1 (installed 2026-12-04), not logged in | GitHub repo / PRs (Phase 2–3) |
 
-**Docker problem (2026-12-04):** Docker Desktop is configured with the `docker-vmm` engine. Its VM starts, but the host cannot connect to the VM socket (`monitor.log`: "failed to connect … os error 10022 An invalid argument was supplied", repeated many times per second; backend: "still waiting for docker daemon to be ready"). A full restart of Docker Desktop and `wsl --shutdown` did not help. Usual fix: Docker Desktop → Settings → General → use the **WSL 2 based engine**, then restart Docker.
+**Docker problem (2026-12-04):** Docker Desktop is configured with the `docker-vmm` engine. Its VM starts, but the host cannot connect to the VM socket (`monitor.log`: "failed to connect … os error 10022 An invalid argument was supplied", repeated many times per second; backend: "still waiting for docker daemon to be ready"). A full restart of Docker Desktop and `wsl --shutdown` did not help.
+**Fixed 2026-12-04 (founder approved):** in `%APPDATA%\Docker\settings-store.json` removed `EngineTypeWindows: docker-vmm` and set `wslEngineEnabled: true`; Docker migrated it to `EngineTypeWindows: wsl2` and the engine started in ~18 s. The previous file is kept as `settings-store.backup-2026-12-04-docker-vmm.json` in the same folder (to undo: stop Docker, copy it back over `settings-store.json`, start Docker). This affects every Docker project on this PC (e.g. openshorts), which now also runs on WSL 2.
 | PostgreSQL client | missing | Not needed; Postgres runs in Docker |
 | VS Code | not on PATH | optional |
 

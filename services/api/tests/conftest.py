@@ -19,6 +19,9 @@ TOKEN = "test-founder-token"
 def engine(tmp_path):
     url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
     eng = make_engine(url)
+    if eng.dialect.name != "sqlite" and "test" not in (eng.url.database or ""):
+        # Safety: the suite drops every table, so never run it against a real database.
+        raise RuntimeError(f"refusing to run tests on database {eng.url.database!r}: name must contain 'test'")
     Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
     with eng.begin() as conn:
