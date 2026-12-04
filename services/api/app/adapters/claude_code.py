@@ -13,6 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .. import testrunner
 from ..config import settings
 from . import prompts
 from .base import AdapterError, NotConfigured
@@ -72,9 +73,10 @@ def clean_env(environ) -> dict:
 class ClaudeCodeRunner:
     name = "claude-code"
 
-    def __init__(self, meter, run=subprocess.run):
+    def __init__(self, meter, run=subprocess.run, run_tests=testrunner.run_tests):
         self.meter = meter
         self._run = run
+        self._run_tests = run_tests
 
     def workspace(self, task: dict) -> Path:
         key = str(task.get("project", ""))
@@ -93,8 +95,12 @@ class ClaudeCodeRunner:
         cwd = self.workspace(task)
         prompt = (
             prompts.work_system(agent)
-            + "\n\nWork only inside the current folder. When done, reply with a short summary of what "
-              "you changed and why.\n\n"
+            + "\n\nWork only inside the current folder. Put tests in test_*.py files (pytest). After you "
+              "finish, every test in this folder is run automatically in an isolated container (Python "
+              "3.12 + pytest only, no network, no extra packages, read-only folder), and QA sees the real "
+              "output, so use only the standard library unless the task says otherwise and do not write "
+              "files from tests outside a temporary directory. When done, reply with a short summary of "
+              "what you changed and why.\n\n"
             + prompts.work_user(task, context)
         )
         env = clean_env(os.environ)
@@ -128,10 +134,12 @@ class ClaudeCodeRunner:
             raise AdapterError(f"Claude Code reported an error: {str(out.get('result', ''))[:300]}")
         result = str(out.get("result", "")).strip()
         changed = changed_files(before, snapshot(cwd))
+        tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
+        status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"
         return {
-            "summary": result[:1500] or "(no summary)",
-            # The reviewer must see the real code, not only the developer's description of it.
-            "body": result + files_section(cwd, changed),
+            "summary": f"[{status}] " + (result[:1500] or "(no summary)"),
+            # The reviewer must see the real code and real test output, not only a description.
+            "body": result + files_section(cwd, changed) + tests.report(),
             "artifacts": [{"kind": "workspace", "uri": cwd.as_uri()}]
                          + [{"kind": "file", "uri": (cwd / p).as_uri()} for p in changed],
             "simulated": False,

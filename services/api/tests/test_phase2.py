@@ -261,7 +261,7 @@ def test_claude_code_runs_sandboxed(db, monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDECODE", "1")
     cap: dict = {}
     out = ClaudeCodeRunner(Meter(db), run=fake_run(cap)).execute(DEV, TASK, [])
-    assert out["summary"] == "Added hello.py" and out["simulated"] is False
+    assert out["summary"] == "[tests not run] Added hello.py" and out["simulated"] is False
     assert cap["cwd"] == str((tmp_path / "ws" / "os").resolve())
     assert "ANTHROPIC_API_KEY" not in cap["env"] and "FOUNDER_TOKEN" not in cap["env"]
     assert "CLAUDE_CODE_MESSAGING_TOKEN" not in cap["env"] and "CLAUDECODE" not in cap["env"]
@@ -288,6 +288,47 @@ def test_claude_code_report_contains_changed_files(db, monkeypatch, tmp_path):
     assert "### tool.py" in out["body"] and "return 42" in out["body"]
     assert "old.py" not in out["body"]  # only files changed in this run
     assert any(a["uri"].endswith("/tool.py") for a in out["artifacts"])
+
+
+def test_claude_code_report_includes_isolated_test_run(db, monkeypatch, tmp_path):
+    from app.testrunner import TestRun
+    monkeypatch.setattr(settings, "workspaces_dir", tmp_path / "ws")
+    seen = []
+    fake_tests = lambda ws: seen.append(ws) or TestRun(True, False, 1, "1 failed, 2 passed")  # noqa: E731
+    out = ClaudeCodeRunner(Meter(db), run=fake_run({}), run_tests=fake_tests).execute(DEV, TASK, [])
+    assert seen == [(tmp_path / "ws" / "os").resolve()]
+    assert out["summary"].startswith("[tests FAILED]")
+    assert "## Test run (isolated container, no network)" in out["body"] and "1 failed, 2 passed" in out["body"]
+
+
+def test_testrunner_command_is_isolated(monkeypatch, tmp_path):
+    from app import testrunner
+    monkeypatch.setattr(settings, "testrunner_enabled", True)
+    (tmp_path / "test_x.py").write_text("def test_x():\n    assert True\n")
+    cap = {}
+
+    def run(cmd, **kw):
+        cap["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="1 passed", stderr="")
+    r = testrunner.run_tests(tmp_path, run=run)
+    assert r.ran and r.passed and "1 passed" in r.output
+    cmd = cap["cmd"]
+    for flag in (["--network", "none"], ["--cap-drop", "ALL"], ["--memory", "512m"]):
+        i = cmd.index(flag[0])
+        assert cmd[i + 1] == flag[1]
+    assert "--read-only" in cmd and any(a.endswith(":/work:ro") for a in cmd)
+
+
+def test_testrunner_skips_without_tests_or_docker(monkeypatch, tmp_path):
+    from app import testrunner
+    monkeypatch.setattr(settings, "testrunner_enabled", True)
+    assert "no test files" in testrunner.run_tests(tmp_path).reason
+    (tmp_path / "test_y.py").write_text("")
+
+    def no_docker(cmd, **kw):
+        raise FileNotFoundError
+    r = testrunner.run_tests(tmp_path, run=no_docker)
+    assert not r.ran and "Docker" in r.reason and "Not run" in r.report()
 
 
 def test_claude_code_refuses_connected_projects(db, monkeypatch, tmp_path):
@@ -471,3 +512,13 @@ def test_live_budget_stop_mid_run_keeps_finished_work(client, db, monkeypatch):
     assert any("per-request budget" in m["body"] for m in root["messages"])
     client.put("/budget", json={"per_request_usd": 2})
     assert client.post(f"/tasks/{root['id']}/resume", json={}).json()["status"] == "review"
+
+
+def test_resume_can_redo_finished_steps(client):
+    root = client.post("/requests", json={"text": "Build a tool [mock:qa-fail-always]"}).json()
+    assert root["status"] == "blocked"
+    assert client.post(f"/tasks/{root['id']}/resume", json={"redo": ["nope"]}).status_code == 422
+    r = client.post(f"/tasks/{root['id']}/resume", json={"redo": ["build#3"], "note": "new runner"})
+    assert r.status_code == 200
+    entry = client.get("/audit", params={"action": "request.resumed"}).json()[0]
+    assert entry["details"]["redo"] == ["build#3"] and len(entry["details"]["retried_tasks"]) == 2

@@ -161,14 +161,14 @@ def accept_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_
 
 
 @app.post("/tasks/{task_id}/resume", response_model=schemas.TaskDetail)
-def resume_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+def resume_task(task_id: int, body: schemas.ResumeIn, db: Session = Depends(get_db),
                 actor: str = Depends(require_founder)):
     try:
-        root = _orchestrator(db).resume(task_id, actor=actor, note=body.note)
+        root = _orchestrator(db).resume(task_id, actor=actor, note=body.note, redo=body.redo)
     except ConflictError as e:
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
-        raise HTTPException(404, str(e))
+        raise HTTPException(422 if "redo" in str(e) else 404, str(e))
     db.refresh(root)
     return _task_detail(db, root)
 

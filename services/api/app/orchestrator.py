@@ -156,23 +156,29 @@ class Orchestrator:
         self.db.commit()
         return count
 
-    def resume(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
+    def resume(self, root_id: int, actor: str = "founder", note: str = "", redo: list[str] | None = None) -> Task:
         """Founder retries a blocked request (e.g. after raising the budget or adding a key).
-        Failed steps get a fresh set of attempts; finished steps are kept."""
+        Failed steps get a fresh set of attempts; finished steps are kept, except the step keys in
+        `redo`, which run again (e.g. after the system gained a new capability)."""
         root = self.db.get(Task, root_id)
         if root is None or root.kind != "root":
             raise OrchestratorError("request not found")
         if root.status != "blocked":
             raise ConflictError(f"request is '{root.status}', only 'blocked' can be resumed")
         children = self._children(root_id)
+        redo = set(redo or [])
+        unknown = redo - {t.step_key for t in children}
+        if unknown:
+            raise OrchestratorError(f"unknown step(s) to redo: {sorted(unknown)}")
         retried = []
         for t in children:
-            if t.status in ("failed", "in_progress"):
+            if t.status in ("failed", "in_progress") or t.step_key in redo:
                 t.status, t.attempts = "todo", 0
                 retried.append(t.id)
         root.status = "in_progress" if children else "todo"
         self._msg(root, actor, "instruction", f"Resumed by founder. {note}".strip(), to_agent="director")
-        record(self.db, actor, "request.resumed", f"task:{root.id}", {"retried_tasks": retried, "note": note})
+        record(self.db, actor, "request.resumed", f"task:{root.id}",
+               {"retried_tasks": retried, "redo": sorted(redo), "note": note})
         self.db.commit()
         self.run(root.id)
         return root

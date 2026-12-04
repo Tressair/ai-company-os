@@ -102,6 +102,11 @@ class AcceptIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class ResumeIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+    redo: list[str] = Field(default_factory=list, max_length=20)  # step keys to run again
+
+
 class AuditOut(ORM):
     id: int
     ts: datetime

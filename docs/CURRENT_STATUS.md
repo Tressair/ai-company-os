@@ -107,9 +107,12 @@ The approved architecture stays (database = shared brain; agents communicate onl
 ## Progress on milestone 1 (approved 2026-12-04)
 - [x] Global pause switch
 - [x] Director model swappable via `PATCH /agents/director` (ready for OpenAI)
-- [ ] Founder: `claude auth login` in a terminal (stand-alone CLI is not logged in) → first real Claude Code run
-- [ ] Founder: `OPENAI_API_KEY` in `.env` → Director on GPT-6.2 Sol
-- [ ] One real task through Director → Research → Developer → QA
+- [x] Founder logged in the Claude Code CLI → first real Claude Code run (verified)
+- [x] `OPENAI_API_KEY` + credit → Director on GPT-6.2 Sol (verified)
+- [x] Isolated test runner (Docker, no network) — code is executed before QA
+- [x] One real task through Director → Research → Developer → QA: request #14 passed (49 tests in the container), awaiting founder acceptance
+
+**Milestone 1 is met.** Next: milestone 2 (GitHub).
 
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.

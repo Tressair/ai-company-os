@@ -23,6 +23,7 @@ def _isolated_settings(monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", SecretStr(""))
     for k in ("budget_monthly_usd", "budget_daily_usd", "budget_per_request_usd"):
         monkeypatch.setattr(settings, k, 0.0)
+    monkeypatch.setattr(settings, "testrunner_enabled", False)  # unit tests never start containers
 
 
 @pytest.fixture()

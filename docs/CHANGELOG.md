@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 — Isolated test runner; first request passed by all four real agents
+- Founder approved the test runner. Downloaded `python:3.12-slim` (official image) and built `aico-testrunner:1` (adds pytest 8.4.2; 209 MB on disk). Recipe: `infra/testrunner/Dockerfile`.
+- After every Developer (Claude Code) step, all tests in the workspace run in a container: no network, not root, workspace read-only, 512 MB / 1 CPU / 128 processes, all capabilities dropped, 180 s timeout, container removed. Output goes into the report QA reviews; the summary starts with `[tests PASSED]` / `[tests FAILED]` / `[tests not run]`. Switch: `TESTRUNNER_ENABLED`.
+- `POST /tasks/{id}/resume` accepts `redo: [step keys]` to run finished steps again (audited).
+- **Milestone reached:** request #14 (csv2md tool) resumed with the last Developer round redone → 49 tests PASSED in the container → QA PASS (only non-blocking notes) → final report → status `review`, waiting for the founder's acceptance. Director: OpenAI GPT-6.2 Sol; Research + QA: Claude Sonnet 5.5; Developer: Claude Code (Pro subscription).
+- API spend so far this month: $0.53 of the $40 cap.
+- Tests: 55/55 on PostgreSQL.
+
 ## 2026-12-04 — Step 1, part 3: first run with all four real agents
 - Founder added OpenAI credit. Request #14 (csv2md tool) resumed: **OpenAI Director planned it ($0.006), Claude Research, Claude Code Developer and Claude QA all ran for real.** Code written: `workspaces/os/csv2md.py`, `test_csv2md.py`, `EDGE_CASES.md`.
 - Result: blocked after 3 QA rounds. QA was right: (1) it never saw the code, only the developer's description; (2) no one ran the tests — neither Claude Code (no shell, by design) nor QA can execute anything.

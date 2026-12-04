@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     claude_code_timeout_s: int = 900
     workspaces_dir: Path = PROJECT_ROOT / "workspaces"
 
+    # Isolated test runner (Docker, no network) for code written by the Developer agent
+    testrunner_enabled: bool = True
+    testrunner_image: str = "aico-testrunner:1"
+    testrunner_timeout_s: int = 180
+
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
 
