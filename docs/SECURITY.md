@@ -1,0 +1,46 @@
+# Security and Founder Control
+
+## 1. Principles
+1. The founder has final authority. Agents propose; sensitive actions wait for approval.
+2. Least privilege: each agent gets only the actions it needs (`agents.permissions`).
+3. No secrets in code, logs, docs, prompts or the database.
+4. Nothing on the local PC or the database is reachable from the public internet.
+5. Everything is logged in an append-only audit log.
+
+## 2. Action risk levels (policy gate)
+
+| Level | Examples | Rule |
+|---|---|---|
+| `read` | read docs, search, read task context | allowed per agent permission |
+| `write_internal` | create tasks, write reports, edit files in a project workspace, run tests | allowed per agent permission, logged |
+| `external` | send email/message, call a paid API above budget, push to a remote, trigger an n8n workflow that writes | **approval required** |
+| `irreversible` | payments, publishing commercial material, deleting data/repos, deploying to production, changing permissions | **approval required**; payments are never executed by agents at all — the founder does them |
+
+An approval shows: who asks, the exact action, target, cost estimate, and whether it can be undone. Pending approvals expire (default 72 h) and are never auto-approved.
+
+## 3. Authentication and roles
+- Phase 1 (local only): API bound to `127.0.0.1`; single founder token from `.env`.
+- Phase 3–4: login for the founder (password + TOTP 2FA, or passkey); roles `founder`, `viewer`, `agent` (service accounts). RBAC enforced in the API, not only in the UI.
+
+## 4. Secrets
+- Local: `.env` file (git-ignored); `.env.example` contains names only.
+- Cloud: provider secret store / Docker secrets; rotated on any suspicion.
+- The database stores only a `secret_ref` (the variable name), never the value.
+- Log redaction filter strips anything shaped like keys/tokens before writing logs.
+
+## 5. Network
+- Local Runner connects **outbound** to the API; the PC opens no inbound ports.
+- Phase 4: dashboard and API reachable only inside the Tailscale network (or behind Cloudflare Access). Postgres never exposed.
+
+## 6. Audit
+- `audit_log` is insert-only at the database level (app role has no UPDATE/DELETE).
+- Records founder actions, agent actions, approvals, permission changes, logins.
+
+## 7. Backup and recovery
+- Phase 1: nightly `pg_dump` to a local folder, 14 days kept.
+- Phase 4: encrypted off-site copy (e.g. object storage), restore test once per month, documented restore procedure.
+
+## 8. Agent safety
+- Content from emails, web pages, files and tool output is data, never instructions.
+- Claude Code runs only inside the project workspace folder with its own permission settings; no access to other folders (e.g. Tressair, `API Key` folders).
+- Per-task and per-day spend limits on model calls; exceeding them requires approval.

@@ -1,0 +1,179 @@
+import hmac
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from . import schemas
+from .audit import record
+from .config import settings
+from .db import get_db
+from .models import Agent, Approval, AuditLog, Integration, KnowledgeDoc, Message, Project, Task
+from .orchestrator import ConflictError, Orchestrator, OrchestratorError
+
+app = FastAPI(title="AI Company OS — Core API", version="0.1.0")
+_bearer = HTTPBearer(auto_error=False)
+
+
+def require_founder(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> str:
+    if not settings.founder_token:
+        raise HTTPException(503, "FOUNDER_TOKEN is not configured")
+    if cred is None or not hmac.compare_digest(cred.credentials.encode(), settings.founder_token.encode()):
+        raise HTTPException(401, "invalid or missing token", headers={"WWW-Authenticate": "Bearer"})
+    return "founder"
+
+
+def _orchestrator(db: Session) -> Orchestrator:
+    return Orchestrator(db)
+
+
+def _project(db: Session, key: str) -> Project:
+    p = db.scalar(select(Project).where(Project.key == key))
+    if p is None:
+        raise HTTPException(404, f"project '{key}' not found")
+    return p
+
+
+def _task_detail(db: Session, task: Task) -> schemas.TaskDetail:
+    messages = db.scalars(select(Message).where(Message.task_id == task.id).order_by(Message.id))
+    subtasks = db.scalars(select(Task).where(Task.parent_id == task.id).order_by(Task.id))
+    approvals = db.scalars(select(Approval).where(Approval.task_id == task.id).order_by(Approval.id))
+    base = schemas.TaskOut.model_validate(task).model_dump()
+    return schemas.TaskDetail(
+        **base,
+        messages=[schemas.MessageOut.model_validate(m) for m in messages],
+        subtasks=[schemas.TaskOut.model_validate(t) for t in subtasks],
+        approvals=[schemas.ApprovalOut.model_validate(a) for a in approvals],
+    )
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "database": db.bind.dialect.name, "model_mode": settings.model_mode}
+
+
+@app.get("/agents", response_model=list[schemas.AgentOut])
+def list_agents(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return db.scalars(select(Agent).order_by(Agent.id)).all()
+
+
+@app.get("/projects", response_model=list[schemas.ProjectOut])
+def list_projects(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return db.scalars(select(Project).order_by(Project.id)).all()
+
+
+@app.post("/projects", response_model=schemas.ProjectOut, status_code=201)
+def create_project(body: schemas.ProjectIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    if db.scalar(select(Project).where(Project.key == body.key)):
+        raise HTTPException(409, "project key already exists")
+    p = Project(**body.model_dump())
+    db.add(p)
+    record(db, actor, "project.created", f"project:{body.key}", {"kind": body.kind})
+    db.commit()
+    return p
+
+
+@app.post("/requests", response_model=schemas.TaskDetail, status_code=201)
+def submit_request(body: schemas.RequestIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    project = _project(db, body.project_key)
+    root = _orchestrator(db).submit_request(project, body.text, actor=actor)
+    db.refresh(root)
+    return _task_detail(db, root)
+
+
+@app.get("/tasks", response_model=list[schemas.TaskOut])
+def list_tasks(
+    project_key: str | None = None,
+    status: str | None = None,
+    roots_only: bool = False,
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: str = Depends(require_founder),
+):
+    q = select(Task).order_by(Task.id.desc()).limit(limit)
+    if project_key:
+        q = q.where(Task.project_id == _project(db, project_key).id)
+    if status:
+        q = q.where(Task.status == status)
+    if roots_only:
+        q = q.where(Task.kind == "root")
+    return db.scalars(q).all()
+
+
+@app.get("/tasks/{task_id}", response_model=schemas.TaskDetail)
+def get_task(task_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "task not found")
+    return _task_detail(db, task)
+
+
+@app.post("/tasks/{task_id}/accept", response_model=schemas.TaskDetail)
+def accept_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+                actor: str = Depends(require_founder)):
+    try:
+        root = _orchestrator(db).accept(task_id, actor=actor, note=body.note)
+    except ConflictError as e:
+        raise HTTPException(409, str(e))
+    except OrchestratorError as e:
+        raise HTTPException(404, str(e))
+    return _task_detail(db, root)
+
+
+@app.get("/approvals", response_model=list[schemas.ApprovalOut])
+def list_approvals(status: str | None = "pending", db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    _orchestrator(db).expire_approvals()
+    q = select(Approval).order_by(Approval.id.desc())
+    if status:
+        q = q.where(Approval.status == status)
+    return db.scalars(q).all()
+
+
+@app.post("/approvals/{approval_id}/decision", response_model=schemas.ApprovalOut)
+def decide(approval_id: int, body: schemas.DecisionIn, db: Session = Depends(get_db),
+           actor: str = Depends(require_founder)):
+    try:
+        return _orchestrator(db).decide_approval(approval_id, body.decision, body.note, actor=actor)
+    except ConflictError as e:
+        raise HTTPException(409, str(e))
+    except OrchestratorError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/audit", response_model=list[schemas.AuditOut])
+def list_audit(limit: int = Query(100, ge=1, le=1000), action: str | None = None,
+               db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    q = select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
+    if action:
+        q = q.where(AuditLog.action == action)
+    return db.scalars(q).all()
+
+
+@app.get("/knowledge", response_model=list[schemas.KnowledgeOut])
+def list_knowledge(project_key: str | None = None, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    q = select(KnowledgeDoc).order_by(KnowledgeDoc.id)
+    if project_key:
+        pid = _project(db, project_key).id
+        q = q.where((KnowledgeDoc.scope == "global") | (KnowledgeDoc.project_id == pid))
+    return db.scalars(q).all()
+
+
+@app.post("/knowledge", response_model=schemas.KnowledgeOut, status_code=201)
+def create_knowledge(body: schemas.KnowledgeIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    project_id = None
+    if body.scope == "project":
+        if not body.project_key:
+            raise HTTPException(422, "project_key is required for project knowledge")
+        project_id = _project(db, body.project_key).id
+    doc = KnowledgeDoc(scope=body.scope, project_id=project_id, title=body.title, body=body.body, tags=body.tags)
+    db.add(doc)
+    record(db, actor, "knowledge.created", f"knowledge:{body.title[:80]}", {"scope": body.scope})
+    db.commit()
+    return doc
+
+
+@app.get("/integrations", response_model=list[schemas.IntegrationOut])
+def list_integrations(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return db.scalars(select(Integration).order_by(Integration.id)).all()

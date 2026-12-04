@@ -1,0 +1,31 @@
+"""Command line helpers.
+
+  uv run python -m app.cli seed      add the founding agents, projects, integrations (idempotent)
+  uv run python -m app.cli check     show database type and row counts
+"""
+import sys
+
+from sqlalchemy import func, select
+
+from .db import SessionLocal
+from .models import Agent, AuditLog, Project, Task
+from .seed import seed
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "help"
+    with SessionLocal() as db:
+        if cmd == "seed":
+            print("seeded:", seed(db))
+            return 0
+        if cmd == "check":
+            print("database:", db.bind.dialect.name)
+            for model in (Agent, Project, Task, AuditLog):
+                print(f"{model.__tablename__}: {db.scalar(select(func.count()).select_from(model))}")
+            return 0
+    print(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

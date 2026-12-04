@@ -1,0 +1,365 @@
+"""Central AI Director: plans a founder request into tasks, runs them in dependency order,
+routes reviews, pauses for approvals and consolidates the result.
+
+Everything goes through the database (tasks, messages, approvals, audit_log), so any agent or
+person can see the full history. Phase 1 runs synchronously; Phase 2 moves this into a
+LangGraph graph with checkpoints behind the same public methods.
+"""
+from datetime import timedelta
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from . import policy
+from .adapters import ModelAdapter, get_adapter
+from .audit import record
+from .config import settings
+from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
+
+ROOT_STOPPED = {"review", "done", "failed", "blocked"}
+
+
+class OrchestratorError(Exception):
+    pass
+
+
+class ConflictError(OrchestratorError):
+    pass
+
+
+def validate_plan(steps: list[dict], agent_keys: set[str]) -> None:
+    if not steps:
+        raise ValueError("plan is empty")
+    seen: set[str] = set()
+    for s in steps:
+        key = s.get("key")
+        if not key or key in seen or key == "root" or "#" in key:
+            raise ValueError(f"invalid or duplicate step key: {key!r}")
+        if s.get("agent") not in agent_keys:
+            raise ValueError(f"step {key!r}: unknown agent {s.get('agent')!r}")
+        if not s.get("title"):
+            raise ValueError(f"step {key!r}: missing title")
+        for dep in s.get("depends_on", []):
+            if dep not in seen:  # only earlier steps: prevents cycles
+                raise ValueError(f"step {key!r}: depends on unknown or later step {dep!r}")
+        if s.get("kind", "work") not in ("work", "review"):
+            raise ValueError(f"step {key!r}: invalid kind")
+        if s.get("kind") == "review" and s.get("reviews") not in seen:
+            raise ValueError(f"step {key!r}: reviews unknown step {s.get('reviews')!r}")
+        action = s.get("action")
+        if action is not None and not (isinstance(action, dict) and isinstance(action.get("type"), str)):
+            raise ValueError(f"step {key!r}: invalid action")
+        seen.add(key)
+
+
+class Orchestrator:
+    def __init__(self, db: Session, adapter: ModelAdapter | None = None):
+        self.db = db
+        self.adapter = adapter or get_adapter()
+
+    # ---------- helpers ----------
+    def _agent(self, key: str) -> Agent:
+        agent = self.db.scalar(select(Agent).where(Agent.key == key))
+        if agent is None or agent.status != "active":
+            raise OrchestratorError(f"agent '{key}' is not available")
+        return agent
+
+    def _msg(self, task: Task, from_agent: str, type_: str, body: str, to_agent: str | None = None,
+             payload: dict | None = None) -> None:
+        self.db.add(Message(task_id=task.id, from_agent=from_agent, to_agent=to_agent, type=type_,
+                            body=body, payload=payload or {}))
+
+    def _children(self, root_id: int) -> list[Task]:
+        return list(self.db.scalars(
+            select(Task).where(Task.root_id == root_id, Task.id != root_id).order_by(Task.id)))
+
+    def _block_root(self, root: Task, reason: str) -> None:
+        root.status = "blocked"
+        self._msg(root, "director", "error", f"Blocked: {reason}", to_agent="founder")
+        record(self.db, "agent:director", "task.blocked", f"task:{root.id}", {"reason": reason})
+
+    # ---------- public API ----------
+    def submit_request(self, project: Project, text: str, actor: str = "founder") -> Task:
+        director = self._agent("director")
+        title = text.strip().splitlines()[0][:120] if text.strip() else "Request"
+        root = Task(project_id=project.id, title=title, description=text, assignee_agent_id=director.id,
+                    status="todo", step_key="root", kind="root")
+        self.db.add(root)
+        self.db.flush()
+        root.root_id = root.id
+        self._msg(root, actor, "instruction", text, to_agent="director")
+        record(self.db, actor, "request.submitted", f"task:{root.id}", {"project": project.key})
+        self.db.commit()
+        self.run(root.id)
+        return root
+
+    def run(self, root_id: int, max_steps: int = 200) -> None:
+        for _ in range(max_steps):
+            progressed = self._step(root_id)
+            self.db.commit()
+            if not progressed:
+                return
+        root = self.db.get(Task, root_id)
+        self._block_root(root, f"step limit ({max_steps}) reached")
+        self.db.commit()
+
+    def decide_approval(self, approval_id: int, decision: str, note: str = "", actor: str = "founder") -> Approval:
+        self.expire_approvals()
+        approval = self.db.get(Approval, approval_id)
+        if approval is None:
+            raise OrchestratorError("approval not found")
+        if approval.status != "pending":
+            raise ConflictError(f"approval is already {approval.status}")
+        if decision not in ("approve", "reject"):
+            raise OrchestratorError("decision must be 'approve' or 'reject'")
+        approval.status = "approved" if decision == "approve" else "rejected"
+        approval.decided_by = actor
+        approval.decided_at = utcnow()
+        approval.note = note
+        task = approval.task
+        root = self.db.get(Task, task.root_id)
+        record(self.db, actor, "approval.decided", f"approval:{approval.id}",
+               {"decision": approval.status, "task": task.id, "action": approval.action_type, "note": note})
+        if approval.status == "approved":
+            task.status = "todo"
+            self._msg(task, actor, "instruction", f"Approved: {approval.action_type}. {note}".strip(),
+                      to_agent=task.assignee_key)
+        else:
+            task.status = "failed"
+            task.result_summary = f"Rejected by founder. {note}".strip()
+            self._msg(task, actor, "error", task.result_summary, to_agent=task.assignee_key)
+            self._block_root(root, f"'{task.title}' was rejected by the founder.")
+        self.db.commit()
+        if approval.status == "approved":
+            self.run(root.id)
+        return approval
+
+    def expire_approvals(self) -> int:
+        now = utcnow()
+        count = 0
+        for a in list(self.db.scalars(select(Approval).where(Approval.status == "pending"))):
+            if as_utc(a.expires_at) <= now:
+                a.status = "expired"
+                a.decided_by = "system"
+                a.decided_at = now
+                a.task.status = "failed"
+                a.task.result_summary = "Approval expired without a decision."
+                record(self.db, "system", "approval.expired", f"approval:{a.id}", {"task": a.task_id})
+                root = self.db.get(Task, a.task.root_id)
+                if root.status not in ROOT_STOPPED:
+                    self._block_root(root, f"approval for '{a.task.title}' expired.")
+                count += 1
+        self.db.commit()
+        return count
+
+    def accept(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
+        root = self.db.get(Task, root_id)
+        if root is None or root.kind != "root":
+            raise OrchestratorError("request not found")
+        if root.status != "review":
+            raise ConflictError(f"request is '{root.status}', only 'review' can be accepted")
+        root.status = "done"
+        self._msg(root, actor, "review", f"Accepted by founder. {note}".strip(), to_agent="director",
+                  payload={"verdict": "ACCEPTED"})
+        record(self.db, actor, "request.accepted", f"task:{root.id}", {"note": note})
+        self.db.commit()
+        return root
+
+    # ---------- the loop ----------
+    def _step(self, root_id: int) -> bool:
+        root = self.db.get(Task, root_id)
+        if root is None or root.status in ROOT_STOPPED:
+            return False
+        if root.status == "todo":
+            self._plan(root)
+            return True
+        children = self._children(root_id)
+        by_key = {c.step_key: c for c in children}
+        for t in children:
+            if t.status == "todo" and all(k in by_key and by_key[k].status == "done" for k in t.depends_on):
+                self._execute(t, root, by_key)
+                return True
+        if children and all(c.status == "done" for c in children):
+            self._consolidate(root, children)
+            return True
+        return False  # waiting for approvals (or nothing runnable)
+
+    def _plan(self, root: Task) -> None:
+        agents = [{"key": a.key, "name": a.name, "role": a.role}
+                  for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
+        try:
+            steps = self.adapter.plan(root.description, agents)
+            validate_plan(steps, {a["key"] for a in agents})
+        except Exception as e:  # noqa: BLE001 - any planning failure escalates to the founder
+            self._block_root(root, f"planning failed: {e}")
+            return
+        for s in steps:
+            agent = self._agent(s["agent"])
+            self.db.add(Task(
+                project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=s["key"],
+                title=s["title"][:300], description=s.get("description", ""), assignee_agent_id=agent.id,
+                depends_on=list(s.get("depends_on", [])), kind=s.get("kind", "work"),
+                reviews_key=s.get("reviews"), action=s.get("action"), priority=root.priority,
+            ))
+        root.status = "in_progress"
+        lines = []
+        for i, s in enumerate(steps, 1):
+            after = f" (after: {', '.join(s['depends_on'])})" if s.get("depends_on") else ""
+            lines.append(f"{i}. [{s['agent']}] {s['title']}{after}")
+        self._msg(root, "director", "report", "Plan:\n" + "\n".join(lines), to_agent="founder",
+                  payload={"plan": steps})
+        record(self.db, "agent:director", "task.planned", f"task:{root.id}", {"steps": len(steps)})
+
+    def _execute(self, task: Task, root: Task, by_key: dict[str, Task]) -> None:
+        agent = task.assignee
+        if task.action and not self._action_cleared(task, agent, root):
+            return
+        task.status = "in_progress"
+        info = {"id": task.id, "title": task.title, "description": task.description, "round": task.round,
+                "attempts": task.attempts, "request": root.description, "action": task.action}
+        agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
+                      "model_provider": agent.model_provider, "model_id": agent.model_id}
+        try:
+            if task.kind == "review":
+                target = by_key[task.reviews_key]
+                result = self.adapter.review(agent_info, info, self._work_of(target))
+                verdict = str(result.get("verdict", "")).upper()
+                if verdict not in ("PASS", "FAIL"):
+                    raise ValueError(f"invalid review verdict {result.get('verdict')!r}")
+            else:
+                result = self.adapter.execute(agent_info, info, self._context(task, by_key))
+        except Exception as e:  # noqa: BLE001 - adapter errors are recorded and retried
+            self._handle_error(task, root, e)
+            return
+        if task.kind == "review":
+            self._apply_review(task, root, agent, result, by_key)
+        else:
+            self._apply_work(task, agent, result, by_key)
+
+    def _action_cleared(self, task: Task, agent: Agent, root: Task) -> bool:
+        atype = task.action.get("type", "")
+        d = policy.evaluate(agent, atype)
+        if d.outcome == "deny":
+            task.status = "failed"
+            task.result_summary = f"Denied: {d.reason}"
+            self._msg(task, "system", "error", f"Action '{atype}' denied: {d.reason}", to_agent=agent.key)
+            record(self.db, "system", "policy.denied", f"task:{task.id}",
+                   {"action": atype, "agent": agent.key, "reason": d.reason})
+            self._block_root(root, f"'{task.title}' was refused by policy: {d.reason}")
+            return False
+        if d.outcome == "allow":
+            return True
+        approvals = list(self.db.scalars(select(Approval).where(Approval.task_id == task.id)))
+        if any(a.status == "approved" for a in approvals):
+            return True
+        if any(a.status == "pending" for a in approvals):
+            task.status = "awaiting_approval"
+            return False
+        approval = Approval(
+            task_id=task.id, requested_by=agent.key, action_type=atype, risk=d.risk,
+            details={"task": task.title, "request": root.title, "action": task.action,
+                     "reversible": d.risk != policy.IRREVERSIBLE, "reason": d.reason},
+            expires_at=utcnow() + timedelta(hours=settings.approval_ttl_hours),
+        )
+        self.db.add(approval)
+        self.db.flush()
+        task.status = "awaiting_approval"
+        self._msg(task, agent.key, "question", f"Approval needed: '{atype}' ({d.risk}) for '{task.title}'.",
+                  to_agent="founder", payload={"approval_id": approval.id})
+        record(self.db, f"agent:{agent.key}", "approval.requested", f"approval:{approval.id}",
+               {"task": task.id, "action": atype, "risk": d.risk})
+        return False
+
+    def _context(self, task: Task, by_key: dict[str, Task]) -> list[dict]:
+        ctx: list[dict] = []
+        for k in task.depends_on:
+            dep = by_key.get(k)
+            if dep is not None:
+                ctx.append({"step": k, "agent": dep.assignee_key, "summary": dep.result_summary})
+        docs = self.db.scalars(select(KnowledgeDoc).where(
+            or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == task.project_id)))
+        ctx += [{"knowledge": d.title, "body": d.body[:2000]} for d in docs]
+        return ctx
+
+    def _work_of(self, target: Task) -> dict:
+        arts = self.db.scalars(select(Artifact.uri).where(Artifact.task_id == target.id))
+        return {"title": target.title, "summary": target.result_summary, "artifacts": list(arts)}
+
+    def _apply_work(self, task: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
+        summary = str(result.get("summary", "")).strip() or "(no summary)"
+        task.result_summary = summary[:2000]
+        self._msg(task, agent.key, "report", str(result.get("body") or summary), to_agent="director",
+                  payload={k: v for k, v in result.items() if k != "body"})
+        for art in result.get("artifacts", []) or []:
+            self.db.add(Artifact(task_id=task.id, kind=art.get("kind", "file"), uri=str(art["uri"])))
+        if task.action:
+            record(self.db, f"agent:{agent.key}", "action.executed", f"task:{task.id}",
+                   {"action": task.action, "simulated": bool(result.get("simulated"))})
+        task.status = "done"
+        record(self.db, f"agent:{agent.key}", "task.completed", f"task:{task.id}", {"step": task.step_key})
+        for dep in by_key.values():
+            if task.step_key in dep.depends_on and dep.status == "todo":
+                self._msg(dep, agent.key, "handoff", f"Input ready from '{task.title}': {summary[:300]}",
+                          to_agent=dep.assignee_key, payload={"from_task": task.id})
+
+    def _apply_review(self, task: Task, root: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
+        verdict = str(result["verdict"]).upper()
+        issues = [str(i) for i in result.get("issues", []) or []]
+        target = by_key[task.reviews_key]
+        body = f"{verdict}: {target.title}" + ("".join(f"\n- {i}" for i in issues))
+        self._msg(task, agent.key, "review", body, to_agent=target.assignee_key,
+                  payload={"verdict": verdict, "issues": issues, "reviewed_task": target.id})
+        task.result_summary = (verdict + (": " + "; ".join(issues) if issues else ""))[:2000]
+        task.status = "done"
+        record(self.db, f"agent:{agent.key}", "review.recorded", f"task:{target.id}",
+               {"verdict": verdict, "round": task.round})
+        if verdict == "PASS":
+            return
+        if task.round > settings.max_rework_rounds:
+            task.status = "failed"
+            self._block_root(root, f"QA still failing after {task.round} round(s) on '{target.title}'.")
+            return
+        r = task.round + 1
+        work_key = f"{target.step_key.split('#')[0]}#{r}"
+        review_key = f"{task.step_key.split('#')[0]}#{r}"
+        base_title = target.title.split(": ", 1)[1] if target.title.startswith("Rework") else target.title
+        rework = Task(
+            project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=work_key,
+            title=f"Rework (round {r}): {base_title}"[:300],
+            description=target.description + "\n\nQA issues to fix:" + "".join(f"\n- {i}" for i in issues),
+            assignee_agent_id=target.assignee_agent_id, depends_on=[task.step_key], kind="work",
+            round=r, action=target.action, priority=root.priority,
+        )
+        re_review = Task(
+            project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=review_key,
+            title=f"Re-review (round {r}): {base_title}"[:300], description=task.description,
+            assignee_agent_id=task.assignee_agent_id, depends_on=[work_key], kind="review",
+            reviews_key=work_key, round=r, priority=root.priority,
+        )
+        # Steps that waited for the failed review now wait for the new one.
+        for t in by_key.values():
+            if task.step_key in t.depends_on:
+                t.depends_on = [review_key if k == task.step_key else k for k in t.depends_on]
+        self.db.add_all([rework, re_review])
+        record(self.db, "agent:director", "task.rework", f"task:{target.id}", {"round": r, "issues": issues})
+
+    def _handle_error(self, task: Task, root: Task, error: Exception) -> None:
+        task.attempts += 1
+        self._msg(task, "system", "error", f"{type(error).__name__}: {str(error)[:500]}", to_agent="director")
+        record(self.db, "system", "task.error", f"task:{task.id}",
+               {"attempt": task.attempts, "error": str(error)[:300]})
+        if task.attempts > settings.max_task_retries:
+            task.status = "failed"
+            task.result_summary = f"Failed after {task.attempts} attempts: {str(error)[:300]}"
+            self._block_root(root, f"'{task.title}' failed after {task.attempts} attempts.")
+        else:
+            task.status = "todo"
+
+    def _consolidate(self, root: Task, children: list[Task]) -> None:
+        lines = [f"- [{c.assignee_key}] {c.title}: {c.result_summary[:300]}" for c in children]
+        summary = f"All {len(children)} steps finished for: {root.title}"
+        root.result_summary = summary
+        root.status = "review"
+        self._msg(root, "director", "report", "Final report\n" + summary + "\n" + "\n".join(lines),
+                  to_agent="founder", payload={"steps": len(children)})
+        record(self.db, "agent:director", "task.consolidated", f"task:{root.id}", {"steps": len(children)})

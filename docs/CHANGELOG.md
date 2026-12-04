@@ -1,0 +1,21 @@
+# Changelog
+
+## 2026-12-04 — Phase 1 build (founder approved Phase 1)
+- Installed Git 2.56.1 and GitHub CLI 2.106.1 (winget). Initialised the git repository (`main`).
+- Added `docker-compose.yml` (PostgreSQL 16, bound to 127.0.0.1:5433), `.env.example`, `.gitignore`. Generated a local `.env` with random database password and founder token (git-ignored, values never printed).
+- Core API (`services/api`, Python 3.12 via uv, FastAPI, SQLAlchemy, Alembic):
+  - data model + migration `0001`; audit log append-only in PostgreSQL (trigger);
+  - idempotent seed: 6 agents, projects `os` and `tressair` (connected, read-only), planned integrations, "Founder rules";
+  - Director orchestrator: plan → hand-offs → QA review → rework loop → consolidation → founder accept;
+  - policy gate: read / internal allowed per agent; external and irreversible need approval; payments always refused;
+  - approvals: approve / reject / 72 h expiry; credential redaction in audit details;
+  - free mock model adapter (real providers in Phase 2);
+  - bearer-token auth for the founder on every endpoint except `/health`.
+- Tests: 19 passed on SQLite, 1 PostgreSQL-only test skipped. Live server smoke test passed (request → approval → completion).
+- Backup and restore scripts added (`infra/`), not yet run.
+- **Open:** Docker Desktop's docker-vmm engine does not start on this PC (details in INTEGRATIONS.md); PostgreSQL not running yet.
+- Fixed: FastAPI 0.165 telemetry incompatible with opentelemetry-api 1.46 → pinned `<1.46`.
+
+## 2026-12-04 — Inspection and proposal
+- Environment inspected (local tools, Claude Code config, MCP servers, connectors, n8n instance, existing Tressair system). Findings in INTEGRATIONS.md.
+- Created documentation: PROJECT_OVERVIEW, ARCHITECTURE (proposed), DEVELOPMENT_ROADMAP, AGENT_ROLES, INTEGRATIONS, SECURITY, CHANGELOG.

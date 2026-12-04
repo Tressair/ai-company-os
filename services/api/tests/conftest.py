@@ -1,0 +1,48 @@
+"""Tests run on a temporary SQLite file by default.
+Set TEST_DATABASE_URL to a PostgreSQL URL to run the same suite against Postgres
+(the tables in that database are dropped and recreated for every test)."""
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import settings
+from app.db import Base, get_db, install_pg_guards, make_engine
+from app.main import app
+from app.seed import seed
+from sqlalchemy.orm import sessionmaker
+
+TOKEN = "test-founder-token"
+
+
+@pytest.fixture()
+def engine(tmp_path):
+    url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
+    eng = make_engine(url)
+    Base.metadata.drop_all(eng)
+    Base.metadata.create_all(eng)
+    with eng.begin() as conn:
+        install_pg_guards(conn)
+    yield eng
+    Base.metadata.drop_all(eng)
+    eng.dispose()
+
+
+@pytest.fixture()
+def db(engine):
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    session = Session()
+    seed(session)
+    yield session
+    session.close()
+
+
+@pytest.fixture()
+def client(db, monkeypatch):
+    monkeypatch.setattr(settings, "founder_token", TOKEN)
+    monkeypatch.setattr(settings, "model_mode", "mock")
+    app.dependency_overrides[get_db] = lambda: db
+    c = TestClient(app)
+    c.headers.update({"Authorization": f"Bearer {TOKEN}"})
+    yield c
+    app.dependency_overrides.clear()

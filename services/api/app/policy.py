@@ -1,0 +1,53 @@
+"""Policy gate: decides whether an agent action may run, needs founder approval, or is refused."""
+from dataclasses import dataclass
+
+from .models import Agent
+
+READ = "read"
+WRITE_INTERNAL = "write_internal"
+EXTERNAL = "external"
+IRREVERSIBLE = "irreversible"
+FORBIDDEN = "forbidden"
+
+ACTION_RISK: dict[str, str] = {
+    "read": READ,
+    "create_task": WRITE_INTERNAL,
+    "write_file": WRITE_INTERNAL,
+    "run_tests": WRITE_INTERNAL,
+    "send_message": EXTERNAL,
+    "trigger_workflow": EXTERNAL,
+    "push_remote": EXTERNAL,
+    "paid_api_call": EXTERNAL,
+    "deploy": IRREVERSIBLE,
+    "publish": IRREVERSIBLE,
+    "delete_data": IRREVERSIBLE,
+    "change_permissions": IRREVERSIBLE,
+    # Agents never move money. The founder does it himself.
+    "payment": FORBIDDEN,
+}
+
+APPROVAL_RISKS = {EXTERNAL, IRREVERSIBLE}
+
+
+@dataclass(frozen=True)
+class Decision:
+    outcome: str  # allow | needs_approval | deny
+    risk: str
+    reason: str
+
+
+def risk_of(action_type: str) -> str:
+    # Unknown actions are treated as the most dangerous kind that can still be approved.
+    return ACTION_RISK.get(action_type, IRREVERSIBLE)
+
+
+def evaluate(agent: Agent, action_type: str) -> Decision:
+    risk = risk_of(action_type)
+    if risk == FORBIDDEN:
+        return Decision("deny", risk, "Agents never execute payments; the founder does them.")
+    allowed = (agent.permissions or {}).get("actions", [])
+    if action_type not in allowed:
+        return Decision("deny", risk, f"Agent '{agent.key}' has no permission for '{action_type}'.")
+    if risk in APPROVAL_RISKS:
+        return Decision("needs_approval", risk, f"'{action_type}' is {risk}; founder approval required.")
+    return Decision("allow", risk, "Within the agent's permissions.")

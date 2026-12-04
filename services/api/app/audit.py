@@ -1,0 +1,25 @@
+import re
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from .models import AuditLog
+
+_SECRET_KEY = re.compile(r"(token|secret|password|passwd|api_?key|authorization|credential)", re.I)
+_SECRET_VALUE = re.compile(r"(sk-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|Bearer\s+\S+)")
+MASK = "***"
+
+
+def redact(value: Any) -> Any:
+    """Remove anything that looks like a credential before it is stored or logged."""
+    if isinstance(value, dict):
+        return {k: (MASK if _SECRET_KEY.search(str(k)) else redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    if isinstance(value, str):
+        return _SECRET_VALUE.sub(MASK, value)
+    return value
+
+
+def record(db: Session, actor: str, action: str, target: str = "", details: dict | None = None) -> None:
+    db.add(AuditLog(actor=actor, action=action, target=target, details=redact(details or {})))

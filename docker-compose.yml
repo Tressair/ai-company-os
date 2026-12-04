@@ -1,0 +1,25 @@
+# Local development services. Bound to 127.0.0.1 only: nothing is reachable from the network.
+# Values come from the git-ignored .env file next to this file.
+name: ai-company
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-company-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aico}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-aico}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aico} -d ${POSTGRES_DB:-aico}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

@@ -1,0 +1,139 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AgentOut(ORM):
+    id: int
+    key: str
+    name: str
+    role: str
+    department: str
+    model_provider: str
+    model_id: str
+    permissions: dict
+    status: str
+
+
+class ProjectIn(BaseModel):
+    key: str = Field(pattern=r"^[a-z0-9-]{2,64}$")
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["internal", "connected"] = "internal"
+    description: str = ""
+
+
+class ProjectOut(ORM):
+    id: int
+    key: str
+    name: str
+    kind: str
+    status: str
+    description: str
+
+
+class MessageOut(ORM):
+    id: int
+    task_id: int
+    from_agent: str
+    to_agent: str | None
+    type: str
+    body: str
+    payload: dict
+    created_at: datetime
+
+
+class TaskOut(ORM):
+    id: int
+    project_id: int
+    parent_id: int | None
+    root_id: int | None
+    step_key: str
+    title: str
+    description: str
+    assignee_key: str | None
+    status: str
+    kind: str
+    round: int
+    priority: int
+    depends_on: list
+    action: dict | None
+    attempts: int
+    result_summary: str
+    created_at: datetime
+
+
+class ApprovalOut(ORM):
+    id: int
+    task_id: int
+    requested_by: str
+    action_type: str
+    risk: str
+    details: dict
+    status: str
+    decided_by: str | None
+    decided_at: datetime | None
+    note: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class TaskDetail(TaskOut):
+    messages: list[MessageOut]
+    subtasks: list[TaskOut]
+    approvals: list[ApprovalOut]
+
+
+class RequestIn(BaseModel):
+    project_key: str = "os"
+    text: str = Field(min_length=3, max_length=10000)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=2000)
+
+
+class AcceptIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class AuditOut(ORM):
+    id: int
+    ts: datetime
+    actor: str
+    action: str
+    target: str
+    details: dict
+
+
+class KnowledgeIn(BaseModel):
+    scope: Literal["global", "project"] = "global"
+    project_key: str | None = None
+    title: str = Field(min_length=1, max_length=300)
+    body: str = ""
+    tags: list[str] = []
+
+
+class KnowledgeOut(ORM):
+    id: int
+    scope: str
+    project_id: int | None
+    title: str
+    body: str
+    tags: list
+    version: int
+    updated_at: datetime
+
+
+class IntegrationOut(ORM):
+    id: int
+    kind: str
+    name: str
+    status: str
+    config: dict
+    secret_ref: str | None
