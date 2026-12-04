@@ -260,7 +260,9 @@ class Orchestrator:
         task.status = "in_progress"
         info = {"id": task.id, "title": task.title, "description": task.description, "round": task.round,
                 "attempts": task.attempts, "request": root.description, "action": task.action,
-                "project": root.project.key, "project_kind": root.project.kind}
+                "project": root.project.key, "project_kind": root.project.kind,
+                "repo": root.project.repo, "default_branch": root.project.default_branch,
+                "root_id": root.id, "step_key": task.step_key}
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
                       "model_provider": agent.model_provider, "model_id": agent.model_id}
         self.meter.bind(task.id, root.id)

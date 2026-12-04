@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Step 2 (GitHub), part 1: Developer works on branches with draft pull requests
+- New `app/gitflow.py`: when a project has a repository, the Developer's workspace is a clone; each request step gets branch `agent/req-<request>-<step>` (rework continues on it); after Claude Code finishes the system commits, pushes only that branch and opens a draft pull request (or reuses the open one). The pull request link is added to the report. Pushing anything but `agent/*` is refused in code; merging stays with the founder.
+- Projects: new columns `repo`, `default_branch` (migration 0003, applied after a backup); `PATCH /projects/{key}` to link or unlink a repository (audited).
+- git / gh are found even when missing from PATH.
+- Tests: 59/59 on PostgreSQL (new: real git against a local stand-in repository, faked `gh`).
+- Waiting on the founder: `gh auth login`, then private repository + `main` protection.
+
 ## 2026-12-04 — Isolated test runner; first request passed by all four real agents
 - Founder approved the test runner. Downloaded `python:3.12-slim` (official image) and built `aico-testrunner:1` (adds pytest 8.4.2; 209 MB on disk). Recipe: `infra/testrunner/Dockerfile`.
 - After every Developer (Claude Code) step, all tests in the workspace run in a container: no network, not root, workspace read-only, 512 MB / 1 CPU / 128 processes, all capabilities dropped, 180 s timeout, container removed. Output goes into the report QA reviews; the summary starts with `[tests PASSED]` / `[tests FAILED]` / `[tests not run]`. Switch: `TESTRUNNER_ENABLED`.

@@ -13,7 +13,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from .. import testrunner
+from .. import gitflow, testrunner
+from ..audit import redact
 from ..config import settings
 from . import prompts
 from .base import AdapterError, NotConfigured
@@ -73,10 +74,12 @@ def clean_env(environ) -> dict:
 class ClaudeCodeRunner:
     name = "claude-code"
 
-    def __init__(self, meter, run=subprocess.run, run_tests=testrunner.run_tests):
+    def __init__(self, meter, run=subprocess.run, run_tests=testrunner.run_tests, git=None, run_gh=subprocess.run):
         self.meter = meter
         self._run = run
         self._run_tests = run_tests
+        self._git = git or gitflow.Git()
+        self._run_gh = run_gh
 
     def workspace(self, task: dict) -> Path:
         key = str(task.get("project", ""))
@@ -104,6 +107,11 @@ class ClaudeCodeRunner:
             + prompts.work_user(task, context)
         )
         env = clean_env(os.environ)
+        prep = None
+        if task.get("repo"):  # GitHub project: work on the agent branch for this request + step
+            prep = gitflow.prepare(cwd, task["repo"], task.get("default_branch") or "main",
+                                   gitflow.branch_name(task.get("root_id", 0), task.get("step_key", "work")),
+                                   git=self._git)
         before = snapshot(cwd)
         cmd = [settings.claude_code_exe, "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
                "--allowedTools", ALLOWED_TOOLS, "--no-session-persistence"]
@@ -136,11 +144,32 @@ class ClaudeCodeRunner:
         changed = changed_files(before, snapshot(cwd))
         tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
         status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"
+        body = result + files_section(cwd, changed) + tests.report()
+        artifacts = [{"kind": "workspace", "uri": cwd.as_uri()}] \
+            + [{"kind": "file", "uri": (cwd / p).as_uri()} for p in changed]
+        if prep is not None:
+            body += self._publish(cwd, prep, task, status, result, tests, artifacts)
         return {
             "summary": f"[{status}] " + (result[:1500] or "(no summary)"),
             # The reviewer must see the real code and real test output, not only a description.
-            "body": result + files_section(cwd, changed) + tests.report(),
-            "artifacts": [{"kind": "workspace", "uri": cwd.as_uri()}]
-                         + [{"kind": "file", "uri": (cwd / p).as_uri()} for p in changed],
+            "body": body,
+            "artifacts": artifacts,
             "simulated": False,
         }
+
+    def _publish(self, cwd: Path, prep, task: dict, status: str, result: str, tests, artifacts: list) -> str:
+        """Commit + push the agent branch and open / update a draft pull request. Never touches main."""
+        title = f"{task.get('title', 'Agent work')} (request #{task.get('root_id')})"
+        try:
+            commit = gitflow.publish(cwd, prep, title, git=self._git)
+            if commit is None and not prep.continued:
+                return f"\n\n## GitHub\nNo changes to commit; branch `{prep.branch}` not pushed."
+            pr_body = (f"Draft opened by the AI Company OS developer agent for request #{task.get('root_id')}.\n"
+                       f"Merging is the founder's decision.\n\n**{status}**\n\n{result[:20000]}"
+                       f"{tests.report()}")
+            url = gitflow.open_draft_pr(cwd, prep, title, redact(pr_body), run=self._run_gh)
+        except AdapterError as e:  # the work exists locally; retrying would redo it, so stop for the founder
+            raise NotConfigured(f"work done but GitHub publish failed: {e}") from None
+        artifacts.append({"kind": "pull_request", "uri": url})
+        return (f"\n\n## GitHub\nBranch `{prep.branch}` (base `{prep.base}`), commit {commit or '(no new commit)'}"
+                f"\nDraft pull request: {url}")

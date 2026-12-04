@@ -114,6 +114,15 @@ The approved architecture stays (database = shared brain; agents communicate onl
 
 **Milestone 1 is met.** Next: milestone 2 (GitHub).
 
+## Progress on milestone 2 (started 2026-12-04)
+- [x] Git history checked before any upload: no secrets committed
+- [x] Developer git workflow built: clone → `agent/req-<n>-<step>` branch → commit → push branch → draft pull request; rework rounds continue on the same branch; `main` is never touched (tested against a local stand-in repository: 59/59 on PostgreSQL)
+- [x] Projects can be linked to a repository: `PATCH /projects/{key}` (`repo`, `default_branch`); connected projects (Tressair) refused
+- [ ] Founder runs `gh auth login` (GitHub CLI is installed but not logged in)
+- [ ] Private repository for this project, `main` pushed
+- [ ] Branch protection on `main` (may need a paid plan for private repos — to be checked)
+- [ ] One real Developer run that opens a draft pull request
+
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.

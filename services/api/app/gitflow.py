@@ -1,0 +1,114 @@
+"""GitHub workflow for the Developer agent.
+
+Rules (docs/SECURITY.md):
+- the agent itself has no git or shell access; this module (the system) runs git;
+- work happens on one branch per request and step, named `agent/req-<request>-<step>`; rework
+  rounds continue on the same branch, so the pull request shows the whole history;
+- the system only ever pushes `agent/*` branches and opens DRAFT pull requests;
+- nothing here can push to or merge into the default branch: merging is the founder's decision.
+"""
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from .adapters.base import AdapterError, NotConfigured
+
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+def find_exe(name: str, *fallbacks: str) -> str:
+    """git / gh may be installed but missing from this process's PATH (e.g. a fresh install)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for path in fallbacks:
+        expanded = os.path.expandvars(path)
+        if os.path.isfile(expanded):
+            return expanded
+    return name
+
+
+GIT = find_exe("git", r"%ProgramFiles%\Git\cmd\git.exe")
+GH = find_exe("gh", r"%ProgramFiles%\GitHub CLI\gh.exe")
+AUTHOR = ["-c", "user.name=AI Company OS (developer agent)", "-c", "user.email=agents@ai-company-os.invalid"]
+
+
+@dataclass
+class Prepared:
+    branch: str
+    base: str
+    continued: bool  # True if the branch already existed (rework round)
+
+
+def branch_name(root_id: int, step_key: str) -> str:
+    base = re.sub(r"[^a-z0-9-]+", "-", step_key.split("#")[0].lower()).strip("-") or "work"
+    return f"agent/req-{root_id}-{base}"[:100]
+
+
+def remote_url(repo: str) -> str:
+    """'owner/name' -> GitHub URL. A local path or URL is used as is (tests, mirrors)."""
+    if REPO_RE.match(repo):
+        return f"https://github.com/{repo}.git"
+    return repo
+
+
+class Git:
+    def __init__(self, run=subprocess.run, timeout: int = 300):
+        self._run = run
+        self.timeout = timeout
+
+    def __call__(self, cwd: Path, *args: str, check: bool = True) -> str:
+        proc = self._run([GIT, *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=self.timeout)
+        if check and proc.returncode != 0:
+            raise AdapterError(f"git {args[0]} failed: {(proc.stderr or proc.stdout or '').strip()[:300]}")
+        return (proc.stdout or "").strip()
+
+
+def prepare(workspace: Path, repo: str, base: str, branch: str, git: Git | None = None) -> Prepared:
+    """Make the workspace a clean checkout of `branch` (continued if it exists, else from `base`)."""
+    git = git or Git()
+    if not branch.startswith("agent/"):
+        raise NotConfigured("agents may only work on agent/* branches")
+    if not (workspace / ".git").exists():
+        if workspace.exists() and any(workspace.iterdir()):
+            raise NotConfigured(f"workspace {workspace.name} has files but is not a clone of {repo}; "
+                                "move them away or use a new project")
+        workspace.mkdir(parents=True, exist_ok=True)
+        git(workspace.parent, "clone", "--quiet", remote_url(repo), workspace.name)
+    if git(workspace, "status", "--porcelain"):
+        raise NotConfigured("workspace has uncommitted changes from an earlier run; the founder must check it")
+    git(workspace, "fetch", "--quiet", "origin")
+    exists = bool(git(workspace, "ls-remote", "--heads", "origin", branch))
+    start = f"origin/{branch}" if exists else f"origin/{base}"
+    git(workspace, "checkout", "--quiet", "-B", branch, start)
+    return Prepared(branch=branch, base=base, continued=exists)
+
+
+def publish(workspace: Path, prep: Prepared, title: str, git: Git | None = None) -> str | None:
+    """Commit everything the agent changed and push the agent branch. Returns the commit id or None."""
+    git = git or Git()
+    if not prep.branch.startswith("agent/") or prep.branch == prep.base:
+        raise NotConfigured("refusing to push anything but an agent/* branch")
+    git(workspace, "add", "-A")
+    if not git(workspace, "status", "--porcelain"):
+        return None
+    git(workspace, *AUTHOR, "commit", "--quiet", "-m", title[:200])
+    git(workspace, "push", "--quiet", "-u", "origin", f"HEAD:refs/heads/{prep.branch}")
+    return git(workspace, "rev-parse", "--short", "HEAD")
+
+
+def open_draft_pr(workspace: Path, prep: Prepared, title: str, body: str, run=subprocess.run) -> str:
+    """Open a draft pull request agent-branch -> base (or return the existing one's URL)."""
+    def gh(*args: str) -> subprocess.CompletedProcess:
+        return run([GH, *args], cwd=str(workspace), capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", timeout=120)
+    found = gh("pr", "list", "--head", prep.branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
+    if found.returncode == 0 and found.stdout.strip():
+        return found.stdout.strip()
+    made = gh("pr", "create", "--draft", "--base", prep.base, "--head", prep.branch,
+              "--title", title[:200], "--body", body[:60000])
+    if made.returncode != 0:
+        raise AdapterError(f"could not open the pull request: {(made.stderr or made.stdout).strip()[:300]}")
+    return made.stdout.strip().splitlines()[-1]

@@ -34,6 +34,15 @@ class ProjectOut(ORM):
     kind: str
     status: str
     description: str
+    repo: str | None
+    default_branch: str
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    repo: str | None = Field(default=None, pattern=r"^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})?$")
+    default_branch: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._/-]{1,100}$")
 
 
 class MessageOut(ORM):

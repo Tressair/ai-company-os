@@ -1,0 +1,112 @@
+"""GitHub workflow, tested against a real local git repository standing in for GitHub.
+The `gh` calls (pull requests) are faked; nothing reaches the network."""
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app import gitflow
+from app.adapters import ClaudeCodeRunner, NotConfigured
+from app.budget import Meter
+from app.config import settings
+
+GIT = gitflow.GIT
+DEV = {"key": "developer", "name": "Developer Agent", "role": "code", "model_provider": "claude-code",
+       "model_id": "local"}
+
+
+def git(cwd, *args):
+    return subprocess.run([GIT, *args], cwd=str(cwd), capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.fixture()
+def origin(tmp_path):
+    """A bare repository with one commit on main, like a fresh GitHub repo."""
+    bare = tmp_path / "origin.git"
+    git(tmp_path, "init", "--quiet", "--bare", "-b", "main", str(bare))
+    seed = tmp_path / "seed"
+    git(tmp_path, "clone", "--quiet", str(bare), "seed")
+    (seed / "README.md").write_text("# demo\n")
+    git(seed, "add", "-A")
+    git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "init")
+    git(seed, "push", "--quiet", "origin", "HEAD:main")
+    return bare
+
+
+class FakeGh:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd[1:])
+        out = "" if cmd[1:3] == ["pr", "list"] else "https://github.com/me/demo/pull/1\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+
+def claude_writes(filename, text):
+    def run(cmd, **kw):
+        Path(kw["cwd"], filename).write_text(text)
+        body = {"is_error": False, "result": f"Wrote {filename}", "usage": {}}
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(body), stderr="")
+    return run
+
+
+def task(origin, step="build"):
+    return {"id": 9, "title": "Build the tool", "description": "", "request": "r", "round": 1, "attempts": 0,
+            "project": "demo", "project_kind": "internal", "repo": str(origin), "default_branch": "main",
+            "root_id": 7, "step_key": step}
+
+
+def test_developer_work_goes_to_an_agent_branch_and_draft_pr(db, origin, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "workspaces_dir", tmp_path / "ws")
+    gh = FakeGh()
+    out = ClaudeCodeRunner(Meter(db), run=claude_writes("tool.py", "x = 1\n"), run_gh=gh).execute(
+        DEV, task(origin), [])
+    branch = "agent/req-7-build"
+    assert git(origin, "ls-tree", "--name-only", branch).split() == ["README.md", "tool.py"]
+    assert git(origin, "ls-tree", "--name-only", "main").split() == ["README.md"]  # main untouched
+    assert "AI Company OS (developer agent)" in git(origin, "log", "-1", "--format=%an", branch)
+    create = next(c for c in gh.calls if c[:2] == ["pr", "create"])
+    assert "--draft" in create and create[create.index("--base") + 1] == "main"
+    assert create[create.index("--head") + 1] == branch
+    assert {"kind": "pull_request", "uri": "https://github.com/me/demo/pull/1"} in out["artifacts"]
+    assert "## GitHub" in out["body"] and branch in out["body"]
+
+    # Rework round: continues on the same branch, adds a commit
+    ClaudeCodeRunner(Meter(db), run=claude_writes("tool.py", "x = 2\n"), run_gh=gh).execute(
+        DEV, task(origin, "build#2"), [])
+    assert git(origin, "rev-list", "--count", branch) == "3"
+    assert git(origin, "show", f"{branch}:tool.py") == "x = 2"
+
+
+def test_refuses_dirty_or_foreign_workspace_and_non_agent_push(origin, tmp_path):
+    ws = tmp_path / "ws" / "demo"
+    ws.mkdir(parents=True)
+    (ws / "stray.txt").write_text("not a clone")
+    with pytest.raises(NotConfigured, match="not a clone"):
+        gitflow.prepare(ws, str(origin), "main", "agent/req-1-x")
+    with pytest.raises(NotConfigured, match="agent/"):
+        gitflow.prepare(tmp_path / "other", str(origin), "main", "main")
+    ws2 = tmp_path / "ws2"
+    prep = gitflow.prepare(ws2, str(origin), "main", "agent/req-1-x")
+    (ws2 / "left.txt").write_text("uncommitted")
+    with pytest.raises(NotConfigured, match="uncommitted"):
+        gitflow.prepare(ws2, str(origin), "main", "agent/req-1-x")
+    with pytest.raises(NotConfigured):
+        gitflow.publish(ws2, gitflow.Prepared(branch="main", base="main", continued=False), "x")
+    assert prep.branch == "agent/req-1-x"
+
+
+def test_branch_names_and_remote_urls():
+    assert gitflow.branch_name(14, "implement#3") == "agent/req-14-implement"
+    assert gitflow.remote_url("me/demo") == "https://github.com/me/demo.git"
+
+
+def test_project_repo_can_be_set_by_the_founder(client):
+    r = client.patch("/projects/os", json={"repo": "someone/ai-company-os"})
+    assert r.status_code == 200 and r.json()["repo"] == "someone/ai-company-os"
+    assert client.patch("/projects/os", json={"repo": "not a repo"}).status_code == 422
+    assert client.patch("/projects/tressair", json={"repo": "a/b"}).status_code == 422
+    assert client.patch("/projects/os", json={"default_branch": "agent/x"}).status_code == 422
+    assert client.patch("/projects/os", json={"repo": ""}).json()["repo"] is None

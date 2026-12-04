@@ -113,6 +113,25 @@ def create_project(body: schemas.ProjectIn, db: Session = Depends(get_db), actor
     return p
 
 
+@app.patch("/projects/{key}", response_model=schemas.ProjectOut)
+def update_project(key: str, body: schemas.ProjectPatch, db: Session = Depends(get_db),
+                   actor: str = Depends(require_founder)):
+    p = _project(db, key)
+    changes = body.model_dump(exclude_none=True)
+    if "repo" in changes:
+        if p.kind == "connected":
+            raise HTTPException(422, "connected projects cannot get a developer repository")
+        changes["repo"] = changes["repo"] or None  # "" removes the link
+    if changes.get("default_branch", "").startswith("agent/"):
+        raise HTTPException(422, "the default branch cannot be an agent branch")
+    old = {k: getattr(p, k) for k in changes}
+    for k, v in changes.items():
+        setattr(p, k, v)
+    record(db, actor, "project.updated", f"project:{key}", {"old": old, "new": changes})
+    db.commit()
+    return p
+
+
 @app.post("/requests", response_model=schemas.TaskDetail, status_code=201)
 def submit_request(body: schemas.RequestIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
     project = _project(db, body.project_key)

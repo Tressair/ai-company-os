@@ -26,6 +26,9 @@ class Project(Base):
     kind: Mapped[str] = mapped_column(String(20), default="internal")  # internal | connected
     status: Mapped[str] = mapped_column(String(20), default="active")
     description: Mapped[str] = mapped_column(Text, default="")
+    # GitHub repository "owner/name" the Developer works in (branches + pull requests); None = local only
+    repo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    default_branch: Mapped[str] = mapped_column(String(100), default="main")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
