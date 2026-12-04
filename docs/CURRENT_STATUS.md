@@ -1,0 +1,110 @@
+# Current Status and Phase 0 Audit (revised master prompt)
+
+_Updated 2026-12-04, after the founder issued the revised "Master Founding & Development Prompt" (7 departments, 13 dashboard sections, Phases 0–6). This audit compares that prompt with what already exists. Nothing below has been changed yet; it needs founder approval._
+
+## A. Environment inventory (verified today)
+
+| Item | Status |
+|---|---|
+| Windows 11 Pro | ✓ |
+| Claude Code 2.1.325 | ✓ installed, logged in (subscription) |
+| Docker Desktop (WSL 2 engine) | ✓ running; only container: `ai-company-postgres` (healthy) |
+| PostgreSQL 16 | ✓ in Docker, 127.0.0.1:5433, nightly backup at 03:00 |
+| Python 3.12 via uv, Node.js 26, npm 11 | ✓ |
+| Git 2.56.1 | ✓ local repo, 6 commits, **no remote** |
+| GitHub CLI 2.106.1 | installed, **not logged in** → no GitHub access yet |
+| **Obsidian 1.15.1** | ✓ installed. One vault: Tressair's own vault (Tressair's — **will not be touched**) |
+| **Qdrant** | not installed (no container or image) |
+| **Langfuse** | not installed |
+| n8n | n8n Cloud, Tressair workflows — no API key for this platform yet |
+| Anthropic API key | ✓ in `.env` (verified by 2 real runs) |
+| OpenAI API key | **missing** |
+
+## B. Existing integrations
+
+- Claude Code MCP servers: `notebooklm` (connected), `openshorts` (configured, not reachable — its container is not running).
+- Claude connectors (Gmail, Drive, Notion, Linear, Slack, Shopify, n8n, …) belong to Claude sessions; **our backend cannot use them** — it needs its own credentials per service.
+- Tressair on n8n: proven patterns (conductor with AI budget, release/veto approvals, signed dashboard actions, audit table) — reused as ideas, never modified.
+
+## C. Reusable — already built and verified (Phases 1–2 so far)
+
+| Built | Covers prompt section |
+|---|---|
+| Core API (FastAPI) + PostgreSQL schema: projects, agents, tasks, messages, artifacts, knowledge, approvals, append-only audit log, integrations registry, usage | 5, 9 (operational records), 11 (registry, basic), 13 (audit) |
+| Director orchestrator: plan → hand-offs → QA review → rework loop (max 2) → retries → consolidation → founder accept / resume | 5 (states, dependencies, handoffs, retries, history, approvals) |
+| Policy gate: external / irreversible actions need approval, payments always refused, unknown = irreversible | 13 |
+| Provider-independent adapter layer: Anthropic ✓ live, OpenAI (built, not yet run), Claude Code runner (built, not yet run), mock | 4 |
+| Spend tracking + hard caps ($40 / $5 / $1), per-call cost recorded | 12, 13 (API spending limits) |
+| Knowledge base: project docs loaded, per-task section selection | 9 (basic long-term memory, no semantic search yet) |
+| Backups (nightly) + restore verified | 13 |
+| 42 automated tests (PostgreSQL) | 17 |
+
+## D. Missing for the revised prompt
+
+| Gap | Prompt § | Note |
+|---|---|---|
+| **Director on OpenAI** (now runs on Claude Opus 5.5) | 2A | needs `OPENAI_API_KEY` |
+| Claude Code developer: first real run | 2D | free (subscription) |
+| LangGraph (durable graph, checkpoints, parallel steps) | 5 | current loop is sequential |
+| Global pause switch | 13 | small |
+| GitHub: login, private repo, feature branches, PRs, branch protection | 8 | free |
+| Obsidian `Company-Brain` vault (new, separate from Tressair) + agent read/write | 7 | free |
+| Semantic memory (find knowledge without exact names), 3 memory layers, facts vs assumptions | 9 | see E |
+| Dashboard: 13 sections, dark navy / glass design, mobile, live events | 3, 6 | Next.js |
+| Visual workflow engine (animated, editable, real events only) | 6 | |
+| Background workers, persistent queue, scheduler, continuous-improvement cycle | 10 | |
+| Analytics + daily / weekly reports; LLM observability | 12 | |
+| Founder login (2FA), roles, encrypted credentials | 13 | `.env` is plain text on disk today |
+| Cloud hosting + private remote access (24/7 without the PC) | 15 | costs money |
+| Docs: MCP_INVENTORY, MEMORY_ARCHITECTURE, WORKFLOW_SPECIFICATION, OPERATING_COSTS, DECISION_LOG | 18 | |
+
+## E. Proposed architecture changes (and justified alternatives)
+
+The approved architecture stays (database = shared brain; agents communicate only through task records). Additions:
+
+1. **Director → OpenAI** (prompt preference). Model: GPT-6.2 Sol ($2 / $10 per 1M) — cheaper than Opus 5.5; switch is one database field, no redesign.
+2. **Memory**: Obsidian vault `Company-Brain` in this repository (Markdown, versioned by Git) = human-readable layer; PostgreSQL = operational + short-term; **pgvector inside the existing PostgreSQL** for semantic search instead of Qdrant at first — no extra service, same backups. Qdrant added later only if search volume or quality requires it. Embeddings computed **locally** (small open-source model) → $0 per document.
+3. **Queue and workers**: a PostgreSQL-based job queue (no Redis / Celery) + one worker process + scheduler. Fewer moving parts; survives restarts.
+4. **Live updates**: server-sent events (one-way server → dashboard) instead of WebSockets; simpler, enough for live status. WebSockets only if two-way streaming is needed.
+5. **Observability**: our own `model_usage` already records every call and cost. Langfuse deferred to Phase 5 (self-hosting needs several extra services; cloud sends prompts to a third party — a separate decision).
+6. **GitHub**: private repo; `main` protected; agents push only `agent/<task>` branches and open pull requests; founder (or approved QA) merges.
+
+## F. Next five milestones
+
+1. **Finish Phase 2 — first working agents.** OpenAI Director, first real Claude Code run in a scratch workspace, global pause, one real task through Director → Research → Developer → QA, shown in the audit log.
+2. **GitHub.** Founder logs in (`gh auth login`); private repo; branch protection; developer agent works on branches and opens PRs.
+3. **Second brain (Phase 3).** `Company-Brain` vault + sync; Decisions / Lessons-Learned written by agents; pgvector semantic search; verified-vs-assumption labels; three memory layers.
+4. **Command Center (Phase 4).** Next.js dashboard, 13 sections, live events, approvals, analytics, workflow view driven by real events.
+5. **24/7 operations (Phase 5).** Worker + queue + scheduler, capped improvement cycle with approvals, daily / weekly reports; then the hosting decision (approval).
+
+## G. Cost estimate
+
+| Item | Cost | Status |
+|---|---|---|
+| Model usage — measured | $0.045–0.071 per real request so far | verified |
+| Model usage — normal use (5 requests / day) | ≈ $10–30 / month | estimate; hard cap $40 |
+| Continuous-improvement cycle | ≈ $5–10 / month at one review a day | estimate; will get its own cap |
+| Claude Code | $0 extra (existing subscription) | |
+| Obsidian, Git, GitHub private repo, PostgreSQL + pgvector, local embeddings | $0 | |
+| Qdrant (self-hosted) / Langfuse | $0 now (deferred) | |
+| Cloud server for 24/7 (Phase 5) | small monthly VPS fee — to be quoted with current prices before deciding | needs approval |
+| Tailscale (remote access) | free personal plan expected — to verify | needs approval |
+
+## H. Security review
+
+| Risk | Mitigation |
+|---|---|
+| Agents writing to the wrong Obsidian vault (Tressair) | Write access only to `Company-Brain`; path check like the Claude Code workspace check |
+| GitHub token too powerful | Fine-grained token, one repository, no admin; `main` protected; agents never merge |
+| 24/7 loops / self-modification | Global pause; budget caps per cycle; max depth / max rounds; improvements only in branches, merged after approval |
+| Credentials in plain text (`.env`) | Phase 4–5: encrypted store (Windows DPAPI locally, provider secret store in the cloud); keys never in logs (already redacted) |
+| Single shared founder token | Dashboard login with 2FA and roles before any remote access |
+| Remote access | Private network (Tailscale) only; nothing exposed to the public internet |
+| Prompt injection via docs, web, vault notes | Content treated as data (already in every agent prompt); risky actions always go through approvals |
+| Observability tools receiving prompts | Langfuse only after a separate decision; self-hosted preferred |
+| Spending | Hard caps already enforced before every call |
+
+## Open founder decisions
+1. Approve this updated plan and the milestone order.
+2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.
+3. GitHub: founder runs `gh auth login` when milestone 2 starts.
