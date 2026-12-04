@@ -5,7 +5,8 @@
 - Projects: new columns `repo`, `default_branch` (migration 0003, applied after a backup); `PATCH /projects/{key}` to link or unlink a repository (audited).
 - git / gh are found even when missing from PATH.
 - Tests: 59/59 on PostgreSQL (new: real git against a local stand-in repository, faked `gh`).
-- Waiting on the founder: `gh auth login`, then private repository + `main` protection.
+- Founder logged in GitHub (account Tressair). Private repository `Tressair/ai-company-os` created in the browser at the founder's request; `main` pushed after a final check for secrets (none).
+- Branch protection on `main` refused by GitHub: needs GitHub Pro for private repositories. Open founder decision.
 
 ## 2026-12-04 — Isolated test runner; first request passed by all four real agents
 - Founder approved the test runner. Downloaded `python:3.12-slim` (official image) and built `aico-testrunner:1` (adds pytest 8.4.2; 209 MB on disk). Recipe: `infra/testrunner/Dockerfile`.

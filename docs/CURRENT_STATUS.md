@@ -118,9 +118,9 @@ The approved architecture stays (database = shared brain; agents communicate onl
 - [x] Git history checked before any upload: no secrets committed
 - [x] Developer git workflow built: clone → `agent/req-<n>-<step>` branch → commit → push branch → draft pull request; rework rounds continue on the same branch; `main` is never touched (tested against a local stand-in repository: 59/59 on PostgreSQL)
 - [x] Projects can be linked to a repository: `PATCH /projects/{key}` (`repo`, `default_branch`); connected projects (Tressair) refused
-- [ ] Founder runs `gh auth login` (GitHub CLI is installed but not logged in)
-- [ ] Private repository for this project, `main` pushed
-- [ ] Branch protection on `main` (may need a paid plan for private repos — to be checked)
+- [x] Founder logged in the GitHub CLI (account Tressair; git uses the same login)
+- [x] Private repository `Tressair/ai-company-os` created; `main` pushed (commit 0cb2386)
+- [ ] Branch protection on `main`: **refused by GitHub on the free plan** ("Upgrade to GitHub Pro or make this repository public"). Until decided, `main` is protected only by the code rule (the system pushes nothing but `agent/*` branches). Options: GitHub Pro (paid, founder decision) or stay as is.
 - [ ] One real Developer run that opens a draft pull request
 
 ## Open founder decisions
