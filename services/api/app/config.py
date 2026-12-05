@@ -50,6 +50,12 @@ class Settings(BaseSettings):
 
     # Command Center: requests run in a background worker so the API answers at once (tests: off)
     background_runs: bool = True
+    tressair_status_file: Path | None = None
+    # How background runs are executed (Milestone 5):
+    #   thread = inside the API process, one at a time (app/runner.py; the default until the founder
+    #            applies migration 0006 and starts a worker)
+    #   queue  = a durable job in PostgreSQL, run by `python -m app.worker_runtime` (survives restarts)
+    run_mode: str = "thread"
     session_days: int = 7  # how long a dashboard sign-in lasts
     events_poll_s: float = 1.0  # live event stream checks the audit log this often
 
