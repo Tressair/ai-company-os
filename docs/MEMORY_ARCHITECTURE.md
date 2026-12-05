@@ -46,6 +46,18 @@ How agents use them:
 - Project docs and founder rules are verified (written or approved by the founder).
 - The founder confirms a note with `POST /knowledge/{id}/status` or by editing `status` in Obsidian + `brain-sync`.
 
+### Claim-level labels (added 2026-12-05)
+One note can mix verified statements and assumptions. Write the marker at the end of the line:
+```markdown
+Request #23 passed 12 tests. [verified: QA request #23, 2026-12-05]
+The demo repository will be reused for later runs. [assumption]
+```
+- A `[verified: …]` claim needs a **source and a date** (`YYYY-MM-DD`). Without both it counts as an assumption (the reason is stored with the claim).
+- Lines without a marker keep the **note-level label** (front matter `status`), which stays the default.
+- Claims are stored per search section (`knowledge_chunks.claims`) and travel with search results, long-term memory items (`claims: [{text, status}]`) and cited excerpts. Agents are told that a claim's own status wins inside its item.
+- Only the founder (editing the vault) and the system's own notes can verify a claim. In an agent's proposed note (`Proposals/`), `[verified: …]` counts as an assumption until the founder approves the note.
+- Notes indexed before this change get their claims after `uv run python -m app.cli reindex`.
+
 ## Automatic notes
 | When | Note | Label |
 |---|---|---|

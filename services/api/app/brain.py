@@ -88,6 +88,47 @@ def _clean_status(status: str | None, verified_by: str | None) -> tuple[str, str
     return "assumption", None
 
 
+# ---------- claim-level labels ----------
+# Inside one note, single statements can be labelled differently from the note itself:
+#   "Request #23 passed 12 tests. [verified: QA request #23, 2026-12-05]"
+#   "A small VPS is enough. [assumption]"
+# A verified claim needs a source and a date (YYYY-MM-DD); without both it counts as an assumption.
+# Only the founder (vault edits) and the system's own notes can verify claims: in agent proposals a
+# [verified: ...] marker counts as an assumption until the founder approves the note.
+CLAIM = re.compile(r"\[(verified|assumption)(?::\s*([^\]\n]{0,300}))?\]", re.IGNORECASE)
+_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})\s*$")
+CLAIM_TEXT = 300
+MAX_CLAIMS = 30
+
+
+def parse_claims(text: str, allow_verified: bool = True) -> list[dict]:
+    """Claim markers in a section: one claim per line that carries a marker (the line without markers)."""
+    out = []
+    for line in text.splitlines():
+        marks = list(CLAIM.finditer(line))
+        if not marks:
+            continue
+        claim = re.sub(r"\s{2,}", " ", CLAIM.sub("", line)).strip(" -*\t")[:CLAIM_TEXT]
+        if not claim:
+            continue
+        m = marks[-1]
+        kind, ref = m.group(1).lower(), (m.group(2) or "").strip()
+        item = {"text": claim, "label": "assumption"}
+        if kind == "verified":
+            date = _DATE.search(ref)
+            source = ref[:date.start()].rstrip(" ,;") if date else ref
+            if not allow_verified:
+                item["note"] = "marked verified in a proposal: not verified until the founder approves it"
+            elif not (date and source):
+                item["note"] = "marked verified without a source and a date (YYYY-MM-DD): treated as assumption"
+            else:
+                item.update(label="verified", source=source[:200], date=date.group(1))
+        out.append(item)
+        if len(out) >= MAX_CLAIMS:
+            break
+    return out
+
+
 # ---------- index ----------
 def _chunks(body: str) -> list[tuple[str, str]]:
     out = []
@@ -109,8 +150,10 @@ def index_doc(db: Session, doc: KnowledgeDoc) -> int:
     parts = _chunks(doc.body or "")
     emb = embeddings.get_embedder()
     vectors = emb.embed([f"{doc.title}\n{h}\n{t}" for h, t in parts]) if emb else [None] * len(parts)
+    allow = doc.kind != "proposal"
     for i, ((heading, text), vec) in enumerate(zip(parts, vectors)):
-        db.add(KnowledgeChunk(doc_id=doc.id, idx=i, heading=heading, text=text, embedding=vec))
+        db.add(KnowledgeChunk(doc_id=doc.id, idx=i, heading=heading, text=text, embedding=vec,
+                              claims=parse_claims(text, allow) or None))
     return len(parts)
 
 
@@ -218,8 +261,11 @@ def resolve_citations(db: Session, *texts: str) -> list[dict]:
                 out.append({"anchor": ref, "found": False})
             else:
                 doc, chunk = hit
-                out.append({"anchor": ref, "found": True, "label": label(doc),
-                            "text": (chunk.text if chunk is not None else doc.body)[:CITED_CHARS]})
+                item = {"anchor": ref, "found": True, "label": label(doc),
+                        "text": (chunk.text if chunk is not None else doc.body)[:CITED_CHARS]}
+                if chunk is not None and chunk.claims:
+                    item["claims"] = chunk.claims
+                out.append(item)
             if len(out) >= MAX_CITATIONS:
                 return out
     return out
@@ -317,7 +363,7 @@ def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int
         seen.add(chunk.id)
         per_doc[doc.id] = per_doc.get(doc.id, 0) + 1
         out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched),
-                    "anchor": anchor(doc, chunk), "label": label(doc)})
+                    "anchor": anchor(doc, chunk), "label": label(doc), "claims": chunk.claims or []})
 
     for chunk, doc, matched in _exact(db, identifiers(query), project_id):
         take(chunk, doc, 1.0, "exact", matched)

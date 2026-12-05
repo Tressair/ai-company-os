@@ -140,6 +140,9 @@ class KnowledgeChunk(Base):
     heading: Mapped[str] = mapped_column(String(300), default="")
     text: Mapped[str] = mapped_column(Text, default="")
     embedding = mapped_column(EMBEDDING, nullable=True)
+    # Claim-level labels found in this section ([verified: source, date] / [assumption]); the doc's own
+    # status stays the default for everything else. NULL = none (or indexed before 2026-12-05: reindex).
+    claims: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class Approval(Base):

@@ -109,6 +109,8 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
                 "match": hit["match"], "relevance": hit["score"], "body": text}
         if hit["matched"]:
             item["matched"] = hit["matched"]
+        if hit["claims"]:  # claim-level labels inside this section override the item's status
+            item["claims"] = [{"text": c["text"], "status": c["label"].upper()} for c in hit["claims"]]
         ctx.append(item)
         budget -= len(text)
     return ctx

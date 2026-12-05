@@ -59,6 +59,8 @@ COMMON = (
     "Context items carry a memory layer (short-term = this request, working = recent requests of the "
     "project, long-term = company knowledge) and a status: VERIFIED items are confirmed; ASSUMPTION items "
     "are not - never present them as facts. "
+    "Some items list claims with their own status: inside such an item, that status applies to that claim "
+    "(a claim marked ASSUMPTION is not a fact even in a VERIFIED item). "
     "Knowledge items carry an anchor (source#heading). When a claim rests on one, cite it right after the "
     "claim as [source: <anchor>], using only anchors you were given. "
     "Never include passwords, API keys or other credentials in your output."
