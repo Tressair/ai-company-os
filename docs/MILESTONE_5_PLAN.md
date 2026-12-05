@@ -1,40 +1,92 @@
-# Milestone 5 — 24/7 operations (plan, 2026-12-05)
+# Milestone 5: Autonomous Operations (plan and status)
 
-Source: ChatGPT master chat ("Plan Milestone 3 Changes"), 5 Dec 11:00, reconciled with the repo by Claude Code.
-Shared interface: `services/api/app/job_contract.py` (this PR). Each lane branches from `milestone-5-contract`
-and opens its own **draft** PR into it. Agents never merge. Integration wiring (main.py, apps/web, shared
-manifests) comes in a fourth PR after review.
+_Revised 2026-12-05 (afternoon) from the founder's "Milestone 5 implementation directive", reconciled with the
+repository. The repository is the source of truth: anything marked done below is in code with tests._
 
-Persistent state lives in PostgreSQL only (no Redis). **Lane 1 owns the only migration (0006)**, which creates
-both the `jobs` and `schedules` tables; lanes 2 and 3 add no migrations.
+## Where Milestone 5 stands
 
-## Lane 1 — Durable PostgreSQL queue (`milestone-5-postgres-queue`)
-- Files: `services/api/app/job_queue/`, `migrations/versions/0006_job_queue.py`, `services/api/tests/test_job_queue*.py`.
-- Implements `JobQueue` (enqueue, claim with `FOR UPDATE SKIP LOCKED`, heartbeat, complete, fail/retry, cancel,
-  expired-lease recovery, stats) and a small `ScheduleStore` for the `schedules` table.
-- Tests: two workers never hold valid leases on one job; duplicate idempotency keys give one job; a stale lease
-  cannot complete a reclaimed job; future jobs wait until due; retry limits persist across restarts; works on a
-  fresh and an existing database (SQLite fallback for unit tests where SKIP LOCKED is unavailable, PostgreSQL tests marked).
-- Founder: apply migration 0006 to the live DB (after a backup); retention for succeeded/failed jobs.
+| Part | State | Where |
+|---|---|---|
+| Shared job contract | merged (PR #10) | `services/api/app/job_contract.py` |
+| Lane 1: durable PostgreSQL job queue + migration 0006 | built, draft PR #13 (not merged) | `app/job_queue/` |
+| Lane 2: worker runtime (leases, request lock, budget reservation, pause policy, crash recovery) | built, draft PR #15 (not merged) | `app/worker_runtime/` |
+| Lane 3: scheduler, health check, Compose overlay, restore drill | built, draft PR #14 (not merged) | `app/job_scheduler/`, `infra/milestone5/` |
+| **Integration (this branch, `milestone-5-integration`)** | built, draft PR, **contains lanes 1–3** | see below |
+| Live switch-over on the PC (migration 0006, worker + scheduler running, `RUN_MODE=queue`) | **not done**: founder step | docs/milestone-5-operations.md |
+| 24-hour reliability test | **not done**: needs the live switch-over | below, phase 5.2 |
 
-## Lane 2 — Worker execution and recovery (`milestone-5-worker-runtime`)
-- Files: `services/api/app/worker_runtime/`, `services/api/tests/test_worker_runtime*.py`, standalone entry point
-  `python -m app.worker_runtime`.
-- Runs kind `request.run` through the existing Orchestrator via a narrow adapter; keeps `runner.py` working.
-- Tests (against an in-memory fake JobQueue): pause stops new dispatch; concurrent workers never exceed
-  $1/request, $5/day, $40/month (budget reservation before each call); provider account errors stop the request,
-  cut-off responses don't retry; a worker killed after the draft PR is opened but before completion is recovered
-  without duplicate branches/PRs; Developer tests still use the isolated runner.
-- Founder: worker host and credentials; what happens to running jobs when pause is switched on.
+The lanes were built in parallel against the contract on the morning of 5 December. Their draft PRs target
+`milestone-5-contract`, which is already merged into `main`. The integration branch merges all three on top of
+current `main` (only the changelog conflicted) and adds the wiring. **Review order for the founder:** #13, #14, #15,
+then the integration PR. You can also review only the integration PR: it contains all three lanes, and merging it
+makes the lane PRs redundant.
 
-## Lane 3 — Scheduling, health and deployment (`milestone-5-scheduler-ops`)
-- Files: `services/api/app/job_scheduler/`, `services/api/tests/test_job_scheduler*.py`, `infra/milestone5/`
-  (separate Compose overlay), `docs/milestone-5-operations.md`; standalone entry points for scheduler and health.
-- Tests: two scheduler instances produce one job per occurrence (`occurrence_key`); restart follows the
-  missed-run policy; worker outage or growing queue raises an alert (audit event + health endpoint data);
-  a PostgreSQL restore drill (documented, scripted) recovers schedules and queued jobs without redoing completed work.
-- Founder: hosting and recurring costs; which schedules go live; missed-run behaviour; alert destination.
+## Phase 5.1 — Integration (this branch)
 
-## Done when
-Full PostgreSQL suite green; one scheduled four-agent job survives a deliberate worker restart; spend, pause
-behaviour, QA outcome and exactly one draft PR recorded.
+Done, with tests:
+- `app.job_queue` offers `build_queue`, `build_schedule_source`, `default_queue` (the default
+  `WORKER_QUEUE_FACTORY`) and `ensure_default_schedules` (creates the defaults **disabled**, never switches one on).
+- API run modes: `RUN_MODE=thread` (default, unchanged behaviour) or `RUN_MODE=queue`. In queue mode, submit,
+  approve, resume, Start and unpause each enqueue a durable `request.run` job instead of running inside the API.
+- The worker also runs the scheduled maintenance jobs `brain.sync` and `report.daily`. They make no model call
+  and cost $0. A vault that cannot be read fails the job without a retry, and the last valid index is kept.
+- The worker records a heartbeat every loop, including while idle or paused, so the health check can see it.
+- `GET /ops`: run mode, pause, queue counts, recent jobs, schedules with their next run, workers, health.
+  Founder-only, audited actions: `POST /ops/schedules/{key}` switches a schedule on or off,
+  `POST /ops/jobs/{id}/cancel` cancels queued jobs only, and `POST /ops/emergency-stop` turns the pause on and
+  cancels every queued job. A running job finishes its current step and then follows `WORKER_PAUSE_POLICY`.
+- Command Center: new **Operations** page (overview, health alerts, emergency stop, workers, schedules, jobs).
+- Fixed while integrating: before committing a step, the worker renewed its lease with a database write. On
+  SQLite that write waited on the step's own write lock, so every step stalled 5 s and logged an error. The worker
+  now checks the lease read-only (`SqlJobQueue.lease_held`). The lane 2 tests used an in-memory queue, so they never
+  showed this.
+- Fixed: lane 3's subprocess tests failed on Windows because their environment dropped `SYSTEMROOT`.
+
+Acceptance tests (`tests/test_m5_integration.py`, real queue, mock agents, $0):
+
+| Directive acceptance point | Test |
+|---|---|
+| Agents run coordinated workflows end to end | `test_request_runs_end_to_end_through_the_queue` (Director → Research → Developer → QA, in order) |
+| Tasks survive restarts; interrupted workflows resume safely | `test_killed_worker_mid_step_is_resumed_by_the_next_worker` (killed mid-Developer step; new queue object + new worker; Research not redone; 1 job, 2 attempts) plus lane 2's `test_killed_worker_is_recovered_without_duplicate_branch_or_pr` |
+| QA verifies outputs | end-to-end test: `review.recorded` PASS before `review` |
+| Founder approvals cannot be bypassed | `test_approval_cannot_be_bypassed_by_rerunning_jobs` |
+| Spending limits enforced | `test_spending_limit_stops_a_queued_request_without_retry` plus lane 2's concurrent-cap tests |
+| Emergency pause stops new work and handles active work | `test_emergency_stop_pauses_and_cancels_queued_jobs`, `test_only_queued_jobs_can_be_cancelled`, lane 2's pause-mid-step tests |
+| Command Center reflects real state | `/ops` assertions in the tests above, `test_worker_heartbeat_is_visible_in_ops` |
+| Scheduled workflows | `test_scheduled_maintenance_job_runs_on_the_worker` (two schedulers, one job per occurrence) |
+| All regression tests pass | full suite on SQLite and PostgreSQL (results in docs/PROJECT_STATUS.md) |
+
+Shared memory under permissions is unchanged from Milestone 3: agents read the vault through the three layers,
+propose notes only, and only the founder verifies. Nothing in Milestone 5 changes that path.
+
+## Phase 5.2 — Live switch-over and 24-hour reliability test (founder plus next session)
+1. Back up the database (`infra\backup.ps1`), then `alembic upgrade head` to apply migration 0006.
+2. Start a worker (`uv run python -m app.worker_runtime`) and the scheduler (`uv run python -m app.job_scheduler`)
+   on the PC. Run them as Windows scheduled tasks at log-on, or use the Compose overlay in `infra/milestone5/`.
+3. Set `RUN_MODE=queue` in `.env` and restart the API.
+4. In Operations, switch on `brain-sync-nightly` and `daily-report` ($0 jobs).
+5. **24-hour test:** mock agents only (`MODEL_MODE=mock`, so $0). A small script submits a mock request every 15
+   minutes, a test schedule runs `report.daily` hourly, and the founder (or the script) kills the worker twice and
+   restarts the API once. Pass when every job ends `succeeded` or deliberately `failed`,
+   there are no duplicates (one job per occurrence, one result per step), no health alert stays open, and
+   `report.daily` matches the Task Manager. Script and checklist: next session (it needs the live database).
+
+## Phase 5.3 onwards — remaining directive items (not started)
+Ordered by value and risk. Each is a small PR.
+
+| # | Directive item | Gap today | Plan |
+|---|---|---|---|
+| 5.3 | D: per-agent pause; agent-level tool permissions | Only a global pause. `agents.permissions` exists but nothing enforces it per action | per-agent `paused` flag checked before each step; the policy gate reads the agent's allowed action types; Operations shows both |
+| 5.4 | B: escalation to the founder | Blocked requests show in the Task Manager, but no escalation item | an `escalation` approval kind (no action, a "read and decide" item) for blocked requests and health alerts; on the Approvals page |
+| 5.5 | A: event-driven workflows | Only cron schedules | events produce jobs through the same idempotent queue (`event:<type>:<id>` keys): vault changed → `brain.sync`; PR merged → follow-up review (read-only) |
+| 5.6 | C: decisions and lessons proposed automatically; department memory layer | Decision and Lesson notes exist; departments have no own layer | a department filter in the memory layers (the `agents.department` column already exists); weekly "lessons" job that proposes, never writes verified knowledge |
+| 5.7 | F: model routing by complexity, cost, latency, privacy | One model per agent (`PATCH /agents/{key}`); no routing | routing table per agent (default / cheap / private-local); a local model only after the founder approves installing one (for example Ollama); caps unchanged |
+| 5.8 | E: token usage per model, model configuration, memory activity pages | Spend and analytics exist; no per-model token view | extend Analytics and AI Agents; memory activity from `brain.*` audit events |
+
+## Fixed boundaries (unchanged)
+- Budget caps: **$40 / month, $5 / day, $1 / request**. Only the founder changes them. Workers reserve budget
+  before every call.
+- No purchases, deployments, publications or external messages without an approval. Payments are always refused.
+- Docker sandbox for agent code (no network); agents push only `agent/*` branches and open draft PRs; never merge.
+- Nothing listens beyond 127.0.0.1. Remote access only after a separate founder decision (Tailscale plus sign-in).
+- No Shopify or Tressair automation in Milestone 5 (that is Milestone 6). Tressair systems stay read-only.

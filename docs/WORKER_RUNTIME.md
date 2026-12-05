@@ -4,9 +4,10 @@ A standalone worker process that takes `request.run` jobs from the job queue and
 existing Orchestrator. Several workers can run at once. Code: `services/api/app/worker_runtime/`.
 Interface it uses: `services/api/app/job_contract.py` (unchanged).
 
-Status: built and tested against an in-memory stand-in for the queue. It is **not wired in yet**: the
-API still uses `app/runner.py` (one in-process worker), which is unchanged. The integration PR connects
-the PostgreSQL queue (lane 1) and passes `make_launcher(queue)` to the Orchestrator.
+Status: wired by the integration branch (`milestone-5-integration`). With `RUN_MODE=queue` the API passes
+`make_launcher(queue)` to the Orchestrator; with the default `RUN_MODE=thread` it still uses `app/runner.py`.
+Besides `request.run` the worker runs the $0 maintenance jobs `brain.sync` and `report.daily`
+(`system_jobs.py`) and records a heartbeat every loop for the health check.
 
 ## Starting a worker
 
@@ -25,7 +26,8 @@ job's lease then runs out and another worker continues the request.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `WORKER_QUEUE_FACTORY` | (empty) | `module:function` that returns the JobQueue. Required; set by the integration PR. |
+| `WORKER_QUEUE_FACTORY` | `app.job_queue:default_queue` | `module:function` that returns the JobQueue. |
+| `WORKER_KINDS` | `request.run,brain.sync,report.daily` | Job kinds this worker takes. |
 | `WORKER_ID` | host name + process id | Name in leases and the audit log. |
 | `WORKER_LEASE_SECONDS` | 300 | Lease length. Renewed every `WORKER_HEARTBEAT_S` (default: a third of the lease). |
 | `WORKER_POLL_S` | 5 | Wait between queue checks when idle or paused. |

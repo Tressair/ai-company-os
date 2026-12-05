@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 integration (branch `milestone-5-integration`, draft PR)
+- Consolidation checkpoint: Milestones 3–4 verified against the directive (docs/PROJECT_STATUS.md); `main` at `828baa0`: SQLite 145 passed + 1 skipped, PostgreSQL 146/146.
+- Lanes 1–3 (draft PRs #13, #14, #15) merged into one branch on top of `main`; only the changelog conflicted (all entries kept).
+- Wiring: `app.job_queue.build_queue` / `build_schedule_source` / `default_queue` / `ensure_default_schedules` (defaults created disabled). `RUN_MODE=thread|queue` (default `thread`, unchanged): in queue mode the API enqueues a durable `request.run` job for every submit, approval, resume, Start or unpause.
+- Worker: also runs the $0 maintenance jobs `brain.sync` and `report.daily` (`app/worker_runtime/system_jobs.py`), records a heartbeat every loop, defaults `WORKER_QUEUE_FACTORY=app.job_queue:default_queue`.
+- API: `GET /ops`, `POST /ops/schedules/{key}`, `POST /ops/jobs/{id}/cancel` (queued only), `POST /ops/emergency-stop` (pause + cancel queued; running jobs finish their step). Founder-only, audited.
+- Command Center: new Operations page (overview, health alerts, emergency stop with confirmation, workers, schedules, recent jobs). Checked in a browser against a throwaway preview (scratch SQLite, mock agents, in-process worker, ports 8021/3021): schedule switch, emergency stop, live refresh, cancel, resume.
+- Fixed: the worker renewed its lease with a write right before committing a step; on SQLite that waited on the step's own lock (5 s stall and an error per step). Now a read-only `SqlJobQueue.lease_held` check. Fixed: lane 3 subprocess tests on Windows (missing `SYSTEMROOT`).
+- 15 new tests in `tests/test_m5_integration.py` (real queue, mock agents, $0): end-to-end four-agent run through the queue, kill mid-step + restart without redoing work, approvals not bypassable, budget stop without retry, emergency stop, cancel rules, schedules, maintenance jobs, heartbeats, `/ops` without migration 0006.
+- Docs: MILESTONE_5_PLAN (rewritten with status and phases 5.2–5.8), PROJECT_STATUS (new), NEXT_SESSION_HANDOFF (new).
+
 ## 2026-12-05 — Milestone 5 lane 2: worker runtime (branch `milestone-5-worker-runtime`, draft PR)
 - New standalone worker `python -m app.worker_runtime` (`services/api/app/worker_runtime/`, docs/WORKER_RUNTIME.md): claims `request.run` jobs from the JobQueue, runs them through the unchanged Orchestrator, renews its lease with a heartbeat, and completes or fails the job. A lost lease (`StaleLease`) stops the worker without writing results. Not wired in yet: `runner.py` and the API are unchanged.
 - Pause: no job is claimed while paused; a running job finishes its current step, then is requeued (default) or cancelled (`WORKER_PAUSE_POLICY`, founder decision).
