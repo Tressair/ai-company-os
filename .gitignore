@@ -22,3 +22,6 @@ Company-Brain/.obsidian/workspace*.json
 Company-Brain/.trash/
 workspaces/
 *.log
+
+# local dev-server launch config (may point at scratch files)
+.claude/launch.json

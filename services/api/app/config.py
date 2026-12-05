@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     embed_dim: int = 384
     models_dir: Path = PROJECT_ROOT / ".cache" / "models"
 
+    # Command Center: requests run in a background worker so the API answers at once (tests: off)
+    background_runs: bool = True
+    session_days: int = 7  # how long a dashboard sign-in lasts
+    events_poll_s: float = 1.0  # live event stream checks the audit log this often
+
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
 

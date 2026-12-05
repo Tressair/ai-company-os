@@ -171,6 +171,10 @@ class SearchHit(BaseModel):
     score: float
 
 
+class LoginIn(BaseModel):
+    token: str = Field(min_length=1, max_length=500)
+
+
 class PauseIn(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=500)

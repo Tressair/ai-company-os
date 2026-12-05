@@ -138,6 +138,19 @@ The approved architecture stays (database = shared brain; agents communicate onl
 
 Docs: docs/MEMORY_ARCHITECTURE.md.
 
+## Progress on milestone 4 — Command Center, first pass (approved 2026-12-05)
+- [x] Requests run in a background worker: the API answers at once (one request at a time, so spend caps stay exact)
+- [x] Live event stream (`GET /events`, server-sent events read from the audit log: real events only); new `task.started` event so an agent shows as busy the moment it starts
+- [x] Dashboard sign-in with the founder token → signed, httpOnly, SameSite=Strict cookie (7 days); the token is not stored in the browser
+- [x] Analytics totals (`GET /analytics`): agents, requests, steps, QA, execution time, API usage, estimated costs, failures, knowledge, 7-day series
+- [x] Next.js dashboard in `apps/web` (localhost only): dark navy glass design, 13-item menu, mobile drawer
+- [x] Working pages: Command Center, Approvals, Task Manager, AI Agents, Projects, Activity Feed, System Settings (pause switch, spending limits)
+- [x] Checked in the browser against a throwaway copy (mock agents, test database): request → live handoffs → approval → ready for review
+- [ ] Second pass: Workflow Engine (animated graph from real events), Analytics page, Knowledge Base / Obsidian, GitHub, MCP; workflow editing last
+- [ ] Known gap: if the API is stopped mid-request, that request stays "working" until resumed (automatic recovery comes with step 5)
+
+Docs: docs/COMMAND_CENTER.md.
+
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.

@@ -2,6 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Command Center: local dashboard, built in two passes
+- **Decision:** Next.js dashboard on this PC only (localhost). First pass: background runs, live events, cookie sign-in, analytics totals and seven working pages. Second pass: Workflow Engine, Analytics, Knowledge / Obsidian, GitHub, MCP; workflow editing last. Phone access comes with step 5, over a private network (Tailscale).
+- **Reason:** useful pages first; the animated workflow graph must be driven by real events, so the event stream had to exist before it.
+- **Consequence:** requests run one at a time in a background worker (keeps spend caps exact); parallel runs need a budget reservation step first.
+
 ## 2026-12-05 — Memory: pgvector + local embeddings instead of Qdrant
 - **Decision:** semantic search with the pgvector extension inside the existing PostgreSQL, embeddings computed on this PC (fastembed, bge-small-en-v1.5). Founder approved the downloads (155 MB database image, ~115 MB library + model).
 - **Reason:** no extra service, same backups, $0 per use, no text sent to third parties.
