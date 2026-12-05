@@ -4,7 +4,7 @@ A standalone worker process that takes `request.run` jobs from the job queue and
 existing Orchestrator. Several workers can run at once. Code: `services/api/app/worker_runtime/`.
 Interface it uses: `services/api/app/job_contract.py` (unchanged).
 
-Status: wired by the integration branch (`milestone-5-integration`). With `RUN_MODE=queue` the API passes
+Status: wired by the integration branch (`milestone-5-ops-integration`). With `RUN_MODE=queue` the API passes
 `make_launcher(queue)` to the Orchestrator; with the default `RUN_MODE=thread` it still uses `app/runner.py`.
 Besides `request.run` the worker runs the $0 maintenance jobs `brain.sync` and `report.daily`
 (`system_jobs.py`) and records a heartbeat every loop for the health check.

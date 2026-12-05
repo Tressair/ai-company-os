@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-05 — Milestone 5 integration (branch `milestone-5-integration`, draft PR)
+## 2026-12-05 — Milestone 5 integration (branch `milestone-5-ops-integration`, draft PR)
 - Consolidation checkpoint: Milestones 3–4 verified against the directive (docs/PROJECT_STATUS.md); `main` at `828baa0`: SQLite 145 passed + 1 skipped, PostgreSQL 146/146.
 - Lanes 1–3 (draft PRs #13, #14, #15) merged into one branch on top of `main`; only the changelog conflicted (all entries kept).
 - Wiring: `app.job_queue.build_queue` / `build_schedule_source` / `default_queue` / `ensure_default_schedules` (defaults created disabled). `RUN_MODE=thread|queue` (default `thread`, unchanged): in queue mode the API enqueues a durable `request.run` job for every submit, approval, resume, Start or unpause.

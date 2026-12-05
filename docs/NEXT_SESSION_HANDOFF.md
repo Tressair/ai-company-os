@@ -4,10 +4,10 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-05 (Milestone 5 integration session)
-- **Branch:** `milestone-5-integration` (from `main` at `828baa0` + lanes 1–3 + integration wiring)
-- **Draft PR:** see the PR list (`gh pr list --head milestone-5-integration`). Not merged: the founder merges.
+- **Branch:** `milestone-5-ops-integration` (from `main` at `828baa0` + lanes 1–3 + integration wiring)
+- **Draft PR:** see the PR list (`gh pr list --head milestone-5-ops-integration`). Not merged: the founder merges.
 - **Lane PRs it contains:** #13 (queue), #14 (scheduler/ops), #15 (worker). All drafts, all target `milestone-5-contract`.
-- **Commits:** `git log --oneline main..milestone-5-integration`
+- **Commits:** `git log --oneline main..milestone-5-ops-integration`
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -45,6 +45,20 @@ database (the name must contain `test`; the suite drops its tables). Never point
   model routing, extra dashboard views) have not been started.
 - The Operations page was checked in a browser against a throwaway preview only: scratch SQLite, mock agents,
   an in-process worker, ports 8021/3021. It was not checked against the live PostgreSQL database.
+
+## Parallel work found at push time (2026-12-05, about 16:30)
+Other sessions pushed while this one was running:
+- **#16** (`milestone-5-integration`, draft, 15:32): the same three lanes merged, plus queue and schedule factories,
+  a worker heartbeat and `brain.sync`. It leaves `main.py` alone (no queue mode for the API yet), has no `/ops` API,
+  Operations page, emergency stop or `report.daily`, and lacks the SQLite lease fix and the Windows test fix. Both
+  branches change `worker.py`, `settings.py` and `job_queue/__init__.py`, so they conflict.
+- **#17** (`codex/m5-schedule-worker-test`, open): extra worker recovery and contention tests.
+- **#18** (`codex/tressair-status`, draft): a read-only Tressair snapshot in the Command Center. Milestone 6 scope
+  per the directive; not reviewed here.
+
+This branch (`milestone-5-ops-integration`) was **not** rebased onto #16, so that nothing another session wrote
+was overwritten. The founder chooses: (a) take this branch and close #16 and the lane PRs; (b) take #16 first and
+have this branch rebased on it as a follow-up (the next session does this); or (c) take #16 only.
 
 ## Founder steps needed before going live (in order)
 1. Review / merge the integration PR (or #13, #14, #15 first).

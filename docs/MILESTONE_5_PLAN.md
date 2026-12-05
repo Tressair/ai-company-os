@@ -11,7 +11,7 @@ repository. The repository is the source of truth: anything marked done below is
 | Lane 1: durable PostgreSQL job queue + migration 0006 | built, draft PR #13 (not merged) | `app/job_queue/` |
 | Lane 2: worker runtime (leases, request lock, budget reservation, pause policy, crash recovery) | built, draft PR #15 (not merged) | `app/worker_runtime/` |
 | Lane 3: scheduler, health check, Compose overlay, restore drill | built, draft PR #14 (not merged) | `app/job_scheduler/`, `infra/milestone5/` |
-| **Integration (this branch, `milestone-5-integration`)** | built, draft PR, **contains lanes 1–3** | see below |
+| **Integration (this branch, `milestone-5-ops-integration`)** | built, draft PR, **contains lanes 1–3** | see below |
 | Live switch-over on the PC (migration 0006, worker + scheduler running, `RUN_MODE=queue`) | **not done**: founder step | docs/milestone-5-operations.md |
 | 24-hour reliability test | **not done**: needs the live switch-over | below, phase 5.2 |
 
