@@ -18,7 +18,7 @@ import json
 import re
 from pathlib import Path
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import embeddings
@@ -27,7 +27,10 @@ from .config import settings
 from .models import AuditLog, KnowledgeChunk, KnowledgeDoc, Project, Setting, as_utc, utcnow
 
 FOLDERS = {"decision": "Decisions", "lesson": "Lessons-Learned", "project": "Projects", "agent": "Agents",
-           "daily": "Daily", "note": "Notes"}
+           "daily": "Daily", "note": "Notes", "proposal": "Proposals"}
+PROPOSAL_KINDS = {"note", "lesson", "project", "decision"}  # what an agent may propose
+REJECTED = "Proposals/Rejected"  # rejected proposals stay readable in Obsidian but are never indexed
+MAX_PROPOSAL_CHARS = 8000
 VERIFIERS = {"founder", "qa", "test"}
 STATUSES = {"verified", "assumption"}
 CHUNK_CHARS = 1500
@@ -167,14 +170,14 @@ def reindex_all(db: Session) -> int:
 
 
 def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
-           min_score: float | None = None) -> list[dict] | None:
+           min_score: float | None = None, include_proposals: bool = False) -> list[dict] | None:
     """Chunks most similar in meaning to `query`. None if the embedding model is unavailable."""
     emb = embeddings.get_embedder()
     if emb is None or not query.strip():
         return None
     min_score = MIN_SCORE if min_score is None else min_score
     qv = emb.embed([query])[0]
-    scope = or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+    scope = _scope(project_id, include_proposals)
     base = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id) \
         .where(scope, KnowledgeChunk.embedding.is_not(None))
     if db.bind.dialect.name == "postgresql":
@@ -304,17 +307,20 @@ def _ident_re(tok: str) -> re.Pattern:
     return re.compile(r"(?<![\w/-])" + re.escape(tok) + r"(?![\w/-])", re.IGNORECASE)
 
 
-def _scope(project_id: int | None):
-    return or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+def _scope(project_id: int | None, include_proposals: bool = False):
+    """Global docs + this project's docs. Pending agent proposals are left out (agents must not build on
+    unapproved memory) unless the founder asks to see them."""
+    where = or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+    return where if include_proposals else and_(where, KnowledgeDoc.kind != "proposal")
 
 
-def _exact(db: Session, idents: list[str], project_id: int | None) -> list[tuple]:
+def _exact(db: Session, idents: list[str], project_id: int | None, include_proposals: bool = False) -> list[tuple]:
     """Sections (or doc titles / paths) that contain an identifier literally. -> [(chunk, doc, [idents])]"""
     found: dict[int, tuple] = {}
     for tok in idents:
         low, rx = tok.lower(), _ident_re(tok)
         q = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id).where(
-            _scope(project_id), or_(func.lower(KnowledgeChunk.text).contains(low, autoescape=True),
+            _scope(project_id, include_proposals), or_(func.lower(KnowledgeChunk.text).contains(low, autoescape=True),
                                     func.lower(KnowledgeDoc.title).contains(low, autoescape=True),
                                     func.lower(KnowledgeDoc.source_path).contains(low, autoescape=True))
         ).order_by(KnowledgeChunk.doc_id, KnowledgeChunk.idx).limit(EXACT_ROWS)
@@ -326,13 +332,13 @@ def _exact(db: Session, idents: list[str], project_id: int | None) -> list[tuple
     return sorted(found.values(), key=lambda e: (-len(e[2]), e[1].id, e[0].idx))
 
 
-def _keyword(db: Session, query: str, project_id: int | None) -> list[tuple]:
+def _keyword(db: Session, query: str, project_id: int | None, include_proposals: bool = False) -> list[tuple]:
     """Fallback when the local model is unavailable: word overlap. -> [(chunk, doc, score 0..1)]"""
     q = words(query)
     if not q:
         return []
     rows = db.execute(select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id)
-                      .where(_scope(project_id)).order_by(KnowledgeChunk.id).limit(KEYWORD_ROWS))
+                      .where(_scope(project_id, include_proposals)).order_by(KnowledgeChunk.id).limit(KEYWORD_ROWS))
     scored = []
     for chunk, doc in rows:
         hits = q & words(chunk.text)
@@ -345,7 +351,7 @@ def _keyword(db: Session, query: str, project_id: int | None) -> list[tuple]:
 
 
 def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int = 6,
-                  min_score: float | None = None) -> list[dict]:
+                  min_score: float | None = None, include_proposals: bool = False) -> list[dict]:
     """One bounded search for people and agents: exact identifier hits first, then sections found by
     meaning (or by keywords if the local model is unavailable). At most k results (<= HYBRID_MAX_K),
     at most 2 sections per doc. Each hit: doc, chunk, score, match ("exact" | "semantic" | "keyword"),
@@ -365,14 +371,14 @@ def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int
         out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched),
                     "anchor": anchor(doc, chunk), "label": label(doc), "claims": chunk.claims or []})
 
-    for chunk, doc, matched in _exact(db, identifiers(query), project_id):
+    for chunk, doc, matched in _exact(db, identifiers(query), project_id, include_proposals):
         take(chunk, doc, 1.0, "exact", matched)
-    semantic = search(db, query, project_id, k=k, min_score=min_score)
+    semantic = search(db, query, project_id, k=k, min_score=min_score, include_proposals=include_proposals)
     if semantic is not None:
         for hit in semantic:
             take(hit["chunk"], hit["doc"], hit["score"], "semantic")
     else:
-        for chunk, doc, score in _keyword(db, query, project_id):
+        for chunk, doc, score in _keyword(db, query, project_id, include_proposals):
             take(chunk, doc, score, "keyword")
     return out
 
@@ -413,22 +419,26 @@ def _upsert(db: Session, rel: str, meta: dict, body: str, digest: str | None = N
     return doc, changed
 
 
+def _free_path(folder: str, stem: str) -> str:
+    rel, n = f"{folder}/{stem}.md", 2
+    while safe_path(rel).exists():
+        rel, n = f"{folder}/{stem} ({n}).md", n + 1
+    return rel
+
+
 def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "assumption",
                verified_by: str | None = None, project: str | None = None, request_id: int | None = None,
-               tags: list[str] | None = None, actor: str = "system") -> KnowledgeDoc:
+               tags: list[str] | None = None, actor: str = "system", extra: dict | None = None) -> KnowledgeDoc:
     """Write a new note into the vault and the index. The caller commits."""
     if looks_secret(title) or looks_secret(body):
         raise BrainError("refused: the note looks like it contains a credential")
     status, verified_by = _clean_status(status, verified_by)
     folder = FOLDERS.get(kind, FOLDERS["note"])
-    stem = f"{utcnow().date().isoformat()} {slug(title)}"
-    rel, n = f"{folder}/{stem}.md", 2
-    while safe_path(rel).exists():
-        rel, n = f"{folder}/{stem} ({n}).md", n + 1
+    rel = _free_path(folder, f"{utcnow().date().isoformat()} {slug(title)}")
     path = safe_path(rel)
     meta = {"title": title[:300], "kind": kind, "status": status, "verified_by": verified_by,
             "project": project, "request": request_id, "created": utcnow().isoformat(timespec="seconds"),
-            "author": actor, "tags": tags or []}
+            "author": actor, **(extra or {}), "tags": tags or []}
     path.parent.mkdir(parents=True, exist_ok=True)
     text = render(meta, body)
     path.write_text(text, encoding="utf-8")
@@ -436,6 +446,63 @@ def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "
     record(db, actor, "brain.note_written", f"knowledge:{doc.id}",
            {"path": rel, "kind": kind, "status": status, "request": request_id})
     return doc
+
+
+# ---------- agent proposals (agents propose, the founder approves) ----------
+def propose_note(db: Session, agent_key: str, title: str, body: str, *, kind: str = "note",
+                 project: str | None = None, request_id: int | None = None) -> KnowledgeDoc:
+    """An agent's proposed note: lands in Proposals/ as an assumption. Agents do not see it in their
+    memory until the founder approves it (then it moves to its folder and becomes verified)."""
+    title, body = str(title).strip()[:300], str(body).strip()[:MAX_PROPOSAL_CHARS]
+    if not title or not body:
+        raise BrainError("a proposed note needs a title and a body")
+    kind = kind if kind in PROPOSAL_KINDS else "note"
+    return write_note(db, "proposal", title, body, status="assumption", project=project, request_id=request_id,
+                      actor=f"agent:{agent_key}", extra={"proposed_kind": kind})
+
+
+def _move(doc: KnowledgeDoc, new_rel: str, meta_update: dict) -> str:
+    """Move a vault note (file + front matter). Returns the new file text."""
+    old = safe_path(doc.source_path)
+    meta, body = parse(old.read_text(encoding="utf-8")) if old.is_file() else ({"title": doc.title}, doc.body)
+    meta.update(meta_update)
+    new = safe_path(new_rel)
+    new.parent.mkdir(parents=True, exist_ok=True)
+    text = render(meta, body)
+    new.write_text(text, encoding="utf-8")
+    if old.is_file() and old != new:
+        old.unlink()
+    return text
+
+
+def approve_proposal(db: Session, doc: KnowledgeDoc, actor: str = "founder", note: str = "") -> KnowledgeDoc:
+    """Founder approved: the note moves to its folder (e.g. Lessons-Learned/) and becomes verified."""
+    if doc.kind != "proposal" or not doc.source_path:
+        raise BrainError("not a pending proposal")
+    meta, _ = parse(safe_path(doc.source_path).read_text(encoding="utf-8")) \
+        if safe_path(doc.source_path).is_file() else ({}, "")
+    kind = meta.get("proposed_kind") if meta.get("proposed_kind") in PROPOSAL_KINDS else "note"
+    old_rel = doc.source_path
+    new_rel = _free_path(FOLDERS[kind], Path(old_rel).stem)
+    text = _move(doc, new_rel, {"kind": kind, "status": "verified", "verified_by": "founder",
+                                "approved": utcnow().isoformat(timespec="seconds"), "approval_note": note or None})
+    doc.source_path, doc.kind, doc.status, doc.verified_by = new_rel, kind, "verified", "founder"
+    doc.content_hash, doc.version, doc.updated_at = content_hash(text), doc.version + 1, utcnow()
+    index_doc(db, doc)  # claim markers inside count now that the founder approved the note
+    record(db, actor, "brain.proposal_approved", f"knowledge:{doc.id}", {"from": old_rel, "to": new_rel})
+    return doc
+
+
+def reject_proposal(db: Session, doc: KnowledgeDoc, actor: str = "founder", note: str = "") -> None:
+    """Founder rejected: the file moves to Proposals/Rejected/ (kept for reference, never indexed)."""
+    if doc.kind != "proposal" or not doc.source_path:
+        raise BrainError("not a pending proposal")
+    old_rel = doc.source_path
+    new_rel = _free_path(REJECTED, Path(old_rel).stem)
+    _move(doc, new_rel, {"rejected": utcnow().isoformat(timespec="seconds"), "rejection_note": note or None})
+    db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
+    db.delete(doc)
+    record(db, actor, "brain.proposal_rejected", f"knowledge:{doc.id}", {"from": old_rel, "to": new_rel})
 
 
 def set_status(db: Session, doc: KnowledgeDoc, status: str, actor: str = "founder") -> KnowledgeDoc:
@@ -458,7 +525,8 @@ def set_status(db: Session, doc: KnowledgeDoc, status: str, actor: str = "founde
 
 
 def _skipped(rel: str, name: str) -> bool:
-    return rel.startswith((".", "_", "Templates/")) or "/." in rel or name.lower() == "readme.md"
+    return (rel.startswith((".", "_", "Templates/", REJECTED + "/")) or "/." in rel
+            or name.lower() == "readme.md")
 
 
 def _scan(root: Path) -> tuple[dict[str, str], list[str], list[dict]]:

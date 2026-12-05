@@ -36,8 +36,22 @@ PLAN_SCHEMA = {
 
 WORK_SCHEMA = {
     "type": "object",
-    "properties": {"summary": {"type": "string"}, "body": {"type": "string"}},
-    "required": ["summary", "body"],
+    "properties": {
+        "summary": {"type": "string"},
+        "body": {"type": "string"},
+        # Optional memory proposals (empty list = none). They wait for the founder's approval.
+        "proposed_notes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"title": {"type": "string"}, "kind": {"type": "string",
+                               "enum": ["note", "lesson", "project", "decision"]}, "body": {"type": "string"}},
+                "required": ["title", "kind", "body"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["summary", "body", "proposed_notes"],
     "additionalProperties": False,
 }
 
@@ -133,7 +147,10 @@ def work_system(agent: dict) -> str:
         f"{COMMON}\n\nYou are the {agent['name']}. Role: {agent.get('role', '')}\n"
         "Do the task you are given. Return a one-paragraph summary for the next agent and the full "
         "result in body (Markdown). Be concise: keep body under about 1,200 words, use short lists, "
-        "and cover only what the task asks."
+        "and cover only what the task asks. "
+        "proposed_notes: only if this task revealed something the company should remember long-term "
+        "(a lasting fact, decision or lesson not already in the context), propose at most 2 short notes; "
+        "the founder approves them before anyone relies on them. Otherwise return an empty list."
         + (RESEARCH_CITATIONS if agent.get("key") == "research" else "")
     )
 

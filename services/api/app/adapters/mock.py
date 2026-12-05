@@ -6,6 +6,7 @@ Test directives that can be put in a request text:
   [mock:error:<agent>]       that agent always raises an error
   [mock:error-once:<agent>]  that agent raises on its first attempt only
   [mock:payment]             adds a payment step (must be refused by policy)
+  [mock:propose-note]        the research agent proposes a note for long-term memory
 """
 import re
 
@@ -58,6 +59,9 @@ class MockAdapter:
                 result["body"] += "\n\nSources:\n" + "\n".join(
                     f"- {c['knowledge']}{' (assumption)' if c['status'].startswith('ASSUMPTION') else ''} "
                     f"[source: {c['anchor']}]" for c in cites)
+        if agent["key"] == "research" and "[mock:propose-note]" in request:
+            result["proposed_notes"] = [{"title": "Lesson from the mock run", "kind": "lesson",
+                                         "body": "Short requests finish faster. [verified: mock QA, 2026-12-05]"}]
         if agent["key"] == "developer":
             result["artifacts"] = [{"kind": "diff", "uri": f"mock://task/{task['id']}/changes.diff"}]
         if task.get("action"):

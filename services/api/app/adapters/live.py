@@ -52,7 +52,8 @@ class _JSONAdapter:
     def execute(self, agent: dict, task: dict, context: list[dict]) -> dict:
         data = self._run(agent, prompts.work_system(agent), prompts.work_user(task, context),
                          prompts.WORK_SCHEMA, WORK_MAX_TOKENS)
-        return {"summary": data["summary"], "body": data["body"], "simulated": False}
+        return {"summary": data["summary"], "body": data["body"], "simulated": False,
+                "proposed_notes": list(data.get("proposed_notes") or [])}
 
     def review(self, agent: dict, task: dict, work: dict) -> dict:
         data = self._run(agent, prompts.review_system(agent), prompts.review_user(task, work),

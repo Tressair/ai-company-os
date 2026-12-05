@@ -66,6 +66,14 @@ The demo repository will be reused for later runs. [assumption]
 
 A failure to write memory never blocks the work; it is recorded in the audit log (`brain.write_failed`).
 
+## Agents propose, the founder approves (added 2026-12-05)
+Agents never write verified memory themselves. When a step reveals something worth keeping, the agent can return up to 2 proposed notes (`proposed_notes`: title, kind = note / lesson / project / decision, body).
+1. Each proposal is written to `Company-Brain/Proposals/<date> <title>.md` with `status: assumption`, `author: agent:<key>` and `proposed_kind`. Notes that look like credentials are refused (`brain.proposal_refused` in the audit log).
+2. It creates a **low-risk approval** (`action_type: memory_note`) in the normal approvals list, with an excerpt. The request carries on; it does not wait for the decision.
+3. While pending, a proposal is **not** in any agent's memory (search leaves `Proposals/` out). A `[verified: …]` marker inside it counts as an assumption.
+4. **Approve** → the note moves to its folder (for example `Lessons-Learned/`), becomes `verified` by the founder, and agents can find it. **Reject** → it moves to `Proposals/Rejected/` (kept for reference, never indexed). **No answer** → the approval expires and the note stays an unapproved assumption in `Proposals/`.
+5. Safety: a memory-note approval never counts as approval for an action on the same step (deploy, publish, …).
+
 ## Keeping vault and database in line
 - Notes written by the system go to the file **and** the database at once.
 - After editing notes in Obsidian: `uv run python -m app.cli brain-sync` (or `POST /brain/sync`): new files are added, changed files re-indexed, moved files moved, deleted files removed. `Templates/`, `README.md` and hidden folders are skipped.
@@ -115,4 +123,4 @@ The vault (Markdown) is the source; the database index can always be rebuilt fro
 
 ## Not yet
 - Vault notes are written to the working copy but not committed to Git automatically (commit them with the other changes).
-- Daily notes (Phase 5 reports), agents proposing project facts, and a memory view in the dashboard (milestone 4).
+- Daily notes (Phase 5 reports).
