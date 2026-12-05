@@ -140,3 +140,17 @@ def test_research_and_qa_see_the_same_text_for_an_anchor(db, notes):
     assert "blocks force-push" in items[0]["body"]
     cited = brain.resolve_citations(db, f"[source: {items[0]['anchor']}]")
     assert cited[0]["text"] == items[0]["body"]  # identical text for Research and QA
+
+
+def test_working_memory_request_citations_resolve(client, db, notes):
+    """Found in the third real run (request #40): Research cited `request #1` from working memory and
+    QA got found=false, as if the citation were invented."""
+    root = client.post("/requests", json={"text": "Write a short risk checklist"}).json()
+    ctx = knowledge.select_context(db, root["project_id"], "risk checklist")
+    item = next(c for c in ctx if c["memory"] == "working")
+    assert item["anchor"] == f"request #{root['id']}" and item["status"].startswith("ASSUMPTION")
+    cited = brain.resolve_citations(db, f"As found before [source: request #{root['id']}].")
+    assert cited[0]["found"] and cited[0]["label"] == "ASSUMPTION" and cited[0]["text"] == item["body"]
+    client.post(f"/tasks/{root['id']}/accept", json={"note": "ok"})
+    assert brain.resolve_citations(db, f"[source: request #{root['id']}]")[0]["label"] == "VERIFIED"
+    assert brain.resolve_citations(db, "[source: request #99999]")[0]["found"] is False
