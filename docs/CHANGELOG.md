@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-05 — Command Center: Obsidian, GitHub and MCP pages (branch `milestone-4-integration-pages`)
+- Three new read-only API endpoints (`app/connections.py`): `GET /connections/obsidian`, `/connections/github`, `/connections/tools`. They read the vault folder, the database and settings only: no call to GitHub or any other outside service, nothing written, no key values (only "set" / "not set"), and only the vault folder's name, not its full path.
+- **Obsidian page:** notes per folder; new, edited and deleted notes since the last sync; last sync; proposals waiting; recently changed notes; sync history; Sync now (the sync card is now shared with the Knowledge Base page).
+- **GitHub page:** the Developer agent's draft pull requests, each once, with branch, base, request, step and QA's latest verdict; projects and repositories; git / gh found on this PC; the push and merge rules the code enforces. Only `https://github.com/` links are clickable.
+- **MCP page:** each agent's tool, model, connection state and allowed actions with risk; connections and whether their key is set; checks on this PC; no MCP server connected to agents (on purpose).
+- The menu has no "soon" items left; the placeholder component was removed.
+- Found and fixed during the browser check: a note the system wrote itself after a sync was counted as "edited in Obsidian". 8 new tests (`tests/test_connections.py`). 134 passed + 1 skipped; dashboard typecheck and production build pass; checked in a browser against a throwaway preview (mock agents, test database, scratchpad vault) on separate ports, so the running dashboard and API were not touched.
+
 ## 2026-12-05 — PR #4 follow-ups (branch `fix/pr4-followups`)
 Found while checking the merged PR #4 on the founder's PC.
 - Tests: every test now runs with mock agents (set once in `tests/conftest.py`). PR #5 fixed the one test that read `MODEL_MODE=live` from `.env` (`test_at_most_two_proposals_per_step`); this makes the whole suite independent of `.env`, so a future test cannot hit the same problem. Tests could never spend money (no keys, $0 caps). After merging `main`: 125 passed + 1 skipped with `MODEL_MODE=live` in `.env`.

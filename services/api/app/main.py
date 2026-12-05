@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, control, pricing, runner, schemas, workflow
+from . import analytics, brain, budget, connections, control, pricing, runner, schemas, workflow
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -437,6 +437,24 @@ def search_brain(q: str = Query(min_length=2, max_length=500), project_key: str 
                               status=h["doc"].status, heading=h["chunk"].heading, text=h["chunk"].text[:1500],
                               score=h["score"], match=h["match"], matched=h["matched"], anchor=h["anchor"],
                               label=h["label"], source=brain.source_of(h["doc"]), claims=h["claims"]) for h in hits]
+
+
+@app.get("/connections/obsidian")
+def connections_obsidian(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Vault folders, notes waiting for a sync, recent notes and sync history (Obsidian page; read-only)."""
+    return connections.obsidian(db)
+
+
+@app.get("/connections/github")
+def connections_github(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Projects with repositories and the agents' draft pull requests with QA results (GitHub page; read-only)."""
+    return connections.github(db)
+
+
+@app.get("/connections/tools")
+def connections_tools(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Integrations, which agent may use which tool, and connection state (MCP page; read-only, no key values)."""
+    return connections.tools(db)
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

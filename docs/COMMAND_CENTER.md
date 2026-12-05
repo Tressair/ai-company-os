@@ -53,7 +53,17 @@ browser ──► Next.js dashboard (127.0.0.1:3000) ──/api/*──► Core 
 | Analytics | 7 / 30 / 90 days: requests, steps, QA pass rate, run times, API calls and estimated spend; per-day charts for work and cost; usage by provider; cost by agent; steps by status; knowledge by kind and label, proposals waiting; failures. |
 | Approvals | Memory-note proposals are shown as title, vault path and excerpt, with what approve / reject will do. |
 
-Obsidian, GitHub and MCP still show a plain "coming later" page instead of invented data.
+## Integration pages (2026-12-05)
+
+All three are read-only views of data the system already keeps. Nothing on them calls GitHub or any other outside service, and no key value is ever sent to the browser (only "set" / "not set").
+
+| Page | What it does |
+|---|---|
+| Obsidian Integration | `GET /connections/obsidian`: notes per vault folder; what changed since the last sync (new notes, notes edited in Obsidian, notes deleted or moved), so you know when to press Sync now; last sync; agent proposals waiting; recently changed notes with labels; sync history; Sync now. Only the vault folder's name is returned, never its full path. A note the system writes itself is already indexed and is not counted as edited. |
+| GitHub Integration | `GET /connections/github`: the Developer agent's draft pull requests (each shown once, even after rework rounds) with branch → base, project, request, step and QA's latest verdict; projects with their repository; whether git and gh are found on this PC; the rules the code enforces. A pull request is only shown as a link when it points to `https://github.com/`. |
+| MCP Integrations | `GET /connections/tools`: agent mode (live / simulated); each agent's tool, model, connection state (live, simulated, missing key, not installed) and allowed actions with their risk (⚑ = only after your approval); connections with whether their key is set; checks on this PC (Claude Code, isolated test runner, local search model, background runs). No MCP server is connected to any agent: Claude Code runs with MCP turned off on purpose (docs/SECURITY.md §8). |
+
+Every page in the menu is now a working page.
 
 ## API added for the dashboard
 
