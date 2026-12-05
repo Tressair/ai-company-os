@@ -43,6 +43,20 @@ n8n Cloud, Gmail, Google Drive/Docs/Sheets/Slides/Calendar, Notion, Linear, Asan
 | Approval/veto + audit pattern | Same ideas re-implemented generically in the Core API (approvals table, append-only audit, signed actions). |
 | Tressair Claude agents | Not merged. They stay Tressair-specific. |
 
+### Tressair status in the Command Center
+
+Set `TRESSAIR_STATUS_FILE` in the Core API environment to the absolute path of a private JSON snapshot
+in the Tressair dashboard's existing data format. Keep the file outside the public checkout. Use an
+approved dashboard payload containing `generated_at`, `control.paused`, and `jobs`. Older payloads may
+omit `workflow_id`. Sample payloads should set `sample: true`.
+
+In **Projects**, the Tressair panel shows when the snapshot was generated, pause state, and enabled,
+disabled, and late jobs. **Refresh snapshot** rereads the file. Export and replace the file separately
+to update the snapshot. The founder-authenticated endpoint returns the displayed fields and excludes
+orders, approval data, action tokens, and execution payloads.
+
+Company-Brain uses its own Obsidian vault and sync. Keep the snapshot outside the vault index.
+
 **Not touched:** no Tressair workflow, table, file or rule is changed by this project without a separate founder decision.
 
 ## 5. Planned integrations by phase

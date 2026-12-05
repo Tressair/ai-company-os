@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
 import type { Project, Task } from "@/lib/types";
 import { Button, Card, ErrorNote, PageHeader, StatusBadge, inputCls, useAction } from "@/components/ui";
@@ -25,7 +25,65 @@ export default function ProjectsPage() {
           return <ProjectCard key={p.key} p={p} total={mine.length} counts={counts} onSaved={projects.refresh} />;
         })}
       </div>
+      {projects.data?.some((p) => p.key === "tressair" && p.kind === "connected") && <TressairStatus />}
     </>
+  );
+}
+
+type TressairSnapshot =
+  | { status: "unconfigured" | "unavailable" }
+  | {
+      status: "available";
+      generated_at: string;
+      sample: boolean;
+      paused: boolean;
+      jobs: {
+        id: string;
+        job: string;
+        chief: string | null;
+        workflow_id: string | null;
+        enabled: boolean;
+        last_run: string | null;
+        late: boolean;
+      }[];
+    };
+
+function TressairStatus() {
+  const { data, error, refresh } = useLiveData(() => api<TressairSnapshot>("/connections/tressair"), () => false);
+  return (
+    <Card title="Tressair · n8n jobs" className="mt-4"
+      action={<Button variant="ghost" onClick={() => void refresh()}>Refresh snapshot</Button>}>
+      <ErrorNote error={error} />
+      {!error && !data && <p className="text-sm text-slate-400">Loading snapshot…</p>}
+      {data?.status === "unconfigured" && <p className="text-sm text-slate-400">No status snapshot configured.</p>}
+      {data?.status === "unavailable" && <p className="text-sm text-slate-400">The status snapshot could not be read.</p>}
+      {data?.status === "available" && (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">
+            <span>{data.sample ? "Sample snapshot" : "Snapshot"} from {toDate(data.generated_at).toLocaleString()}</span>
+            <StatusBadge status={data.paused ? "blocked" : "active"} label={data.paused ? "Paused" : "Unpaused"} />
+          </div>
+          {data.jobs.length === 0 && <p className="text-sm text-slate-400">No jobs in this snapshot.</p>}
+          <ul className="divide-y divide-white/10">
+            {data.jobs.map((job) => (
+              <li key={job.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                <div className="min-w-0">
+                  <div className="break-words text-sm text-slate-200">{job.job}</div>
+                  <div className="break-words text-xs text-slate-400">
+                    {[job.chief, job.workflow_id, job.last_run && `Last run ${toDate(job.last_run).toLocaleString()}`]
+                      .filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <StatusBadge status={job.enabled ? "active" : "inactive"} label={job.enabled ? "Enabled" : "Disabled"} />
+                  {job.enabled && job.late && <StatusBadge status="blocked" label="Late" />}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
   );
 }
 

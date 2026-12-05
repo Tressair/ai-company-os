@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, connections, control, pricing, runner, schemas, workflow
+from . import analytics, brain, budget, connections, control, pricing, runner, schemas, tressair_status, workflow
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -501,6 +501,12 @@ def connections_github(db: Session = Depends(get_db), _: str = Depends(require_f
 def connections_tools(db: Session = Depends(get_db), _: str = Depends(require_founder)):
     """Integrations, which agent may use which tool, and connection state (MCP page; read-only, no key values)."""
     return connections.tools(db)
+
+
+@app.get("/connections/tressair")
+def connections_tressair(response: Response, _: str = Depends(require_founder)):
+    response.headers["Cache-Control"] = "no-store"
+    return tressair_status.read_snapshot(settings.tressair_status_file)
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])
