@@ -6,7 +6,7 @@
 - Live events: `GET /events` streams every audit-log entry as it is written (server-sent events; reconnects continue from the last event). New `task.started` event, committed before the model call, so the dashboard shows who is working right now.
 - Sign-in: `POST /auth/login` checks the founder token once and sets a signed, httpOnly, SameSite=Strict cookie (7 days); `POST /auth/logout`, `GET /auth/me`. Failed sign-ins are audited (without the guess). Changing `FOUNDER_TOKEN` signs every browser out.
 - `GET /analytics`: totals counted from the database (agents, requests, steps, QA, execution time, API usage, estimated costs, failures, knowledge, 7-day series).
-- Dashboard `apps/web` (Next.js 16, Tailwind 4): dark navy glass design, 13-item menu (6 marked "soon"), mobile drawer, live indicator. Pages: Command Center, Approvals, Task Manager, AI Agents, Projects, Activity Feed, System Settings. The browser only talks to the dashboard; `/api/*` is passed on to the API on 127.0.0.1:8000.
+- Dashboard `apps/web` (Next.js 16, Tailwind 4): dark navy glass design, 13-item menu (6 marked "soon"), mobile drawer, live indicator. Pages: Command Center, Approvals, Task Manager, AI Agents, Projects, Activity Feed, System Settings. The browser only talks to the dashboard; `/api/*` is passed on to the API on 127.0.0.1:8010.
 - Browser check against a throwaway preview (mock agents, test database, temporary vault): sign-in → new request → live handoffs → QA PASS → approval → ready for review. Fixed during the check: the 7-day chart drew no bars.
 - Tests: 78/78 on PostgreSQL (new `tests/test_command_center.py`: sign-in, tampered / expired cookies, event stream, analytics, background runs, crash recording).
 - Next.js telemetry switched off on this PC.

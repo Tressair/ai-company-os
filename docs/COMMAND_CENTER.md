@@ -7,12 +7,14 @@ The founder's dashboard for the AI Company OS. It runs on this PC only. Phone ac
 Two terminals from the project folder:
 
 ```powershell
-cd services/api; uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+cd services/api; uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
 ```powershell
-cd apps/web; npm run dev
+cd apps/web; npm.cmd run dev
 ```
+
+(`npm.cmd` works even when Windows blocks PowerShell scripts. Port 8010 is used because port 8000 belongs to another local tool.)
 
 Open http://127.0.0.1:3000 and sign in with `FOUNDER_TOKEN` from `.env`.
 
@@ -21,7 +23,7 @@ The API uses `MODEL_MODE` from `.env`. In `live` mode, requests sent from the da
 ## How it fits together
 
 ```
-browser ──► Next.js dashboard (127.0.0.1:3000) ──/api/*──► Core API (127.0.0.1:8000) ──► PostgreSQL
+browser ──► Next.js dashboard (127.0.0.1:3000) ──/api/*──► Core API (127.0.0.1:8010) ──► PostgreSQL
                pages, live indicator                        background worker runs requests
                EventSource /api/events  ◄── server-sent events read from the audit log
 ```

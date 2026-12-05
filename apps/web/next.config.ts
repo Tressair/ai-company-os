@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 // The browser only talks to this dashboard (localhost:3000). /api/* is passed on to the Core API on
-// 127.0.0.1:8000, so the sign-in cookie stays same-origin and the API needs no CORS opening.
-const API = process.env.AICO_API_URL ?? "http://127.0.0.1:8000";
+// 127.0.0.1:8010, so the sign-in cookie stays same-origin and the API needs no CORS opening.
+const API = process.env.AICO_API_URL ?? "http://127.0.0.1:8010";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
