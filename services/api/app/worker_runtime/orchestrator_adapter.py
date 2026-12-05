@@ -85,29 +85,35 @@ class OrchestratorRun:
         self.actor = actor
         self.max_steps = max_steps
 
-    def run(self, root_id: int, still_owned: Callable[[], bool] = lambda: True) -> RunOutcome:
-        """`still_owned()` renews the lease and says whether this worker still owns the job; it is
-        asked before every step and again before a finished step is committed."""
+    def run(self, root_id: int, still_owned: Callable[[], bool] = lambda: True,
+            lease_valid: Callable[[], bool] | None = None) -> RunOutcome:
+        """`still_owned()` renews the lease (and the request lock) and says whether this worker still
+        owns the job; it is asked before every step. `lease_valid()` renews only the queue lease and
+        is asked before a finished step is committed. (No other database write may happen while the
+        step's changes are uncommitted: on SQLite that would wait on our own write lock.)"""
+        lease_valid = lease_valid or still_owned
         db = self.db
         root = db.get(Task, root_id)
         if root is None or root.kind != "root":
             return RunOutcome(NOT_FOUND, detail=f"request {root_id} not found")
-        recovered = 0
         if not still_owned():
             return RunOutcome(LEASE_LOST)
+        recovered = 0
         if root.status not in ROOT_STOPPED:
             recovered = recover_interrupted(self.orch, root, self.actor)
         steps = 0
         try:
             for _ in range(self.max_steps):
+                if steps and not still_owned():
+                    return RunOutcome(LEASE_LOST, steps=steps, recovered=recovered)
                 if control.is_paused(db):
                     break
                 progressed = self.orch._step(root_id)
-                self.meter.release_pending()
-                if not still_owned():
+                if not lease_valid():
                     db.rollback()  # we no longer own the job: drop this step's results
                     return RunOutcome(LEASE_LOST, steps=steps, recovered=recovered)
                 db.commit()
+                self.meter.release_pending()  # a call that failed in this step reported no usage
                 steps += 1
                 if not progressed:
                     break
@@ -115,6 +121,7 @@ class OrchestratorRun:
                 self.orch._block_root(root, f"step limit ({self.max_steps}) reached")
                 db.commit()
         finally:
+            db.rollback()  # nothing uncommitted may be left when the reservation is freed
             self.meter.release_pending()
         db.refresh(root)
         return self._classify(root, steps, recovered)

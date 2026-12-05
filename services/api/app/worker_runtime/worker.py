@@ -67,7 +67,8 @@ class LeaseKeeper:
     def lost(self) -> bool:
         return self._lost.is_set()
 
-    def beat(self) -> bool:
+    def beat(self, renew_lock: bool = True) -> bool:
+        """Renew the lease (and, unless renew_lock is False, the request lock). False = lost."""
         if self.lost():
             return False
         with self._lock:
@@ -79,7 +80,14 @@ class LeaseKeeper:
             except Exception:  # a database hiccup: keep the lease until it really expires
                 log.exception("heartbeat failed for job %s", self._lease.job.id)
                 return True
-        if not self.on_beat():  # the request lock was taken over: treat like a lost lease
+        if not renew_lock:
+            return True
+        try:
+            kept = self.on_beat()
+        except Exception:  # database hiccup: the lock simply expires later if this keeps failing
+            log.exception("could not renew the request lock for job %s", self._lease.job.id)
+            return True
+        if not kept:  # the request lock was taken over: treat like a lost lease
             self._lost.set()
             return False
         return True
@@ -185,7 +193,8 @@ class Worker:
                 try:
                     run = oa.OrchestratorRun(db, self.sessions, self.adapter_factory, actor=self.actor,
                                              max_steps=self.cfg.max_steps)
-                    outcome = run.run(root_id, still_owned=keeper.beat)
+                    outcome = run.run(root_id, still_owned=keeper.beat,
+                                      lease_valid=lambda: keeper.beat(renew_lock=False))
                 except Exception as e:  # crash: recorded, the job is retried by the queue
                     log.exception("request %s crashed in job %s", root_id, job.id)
                     db.rollback()
