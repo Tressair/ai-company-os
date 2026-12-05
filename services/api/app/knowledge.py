@@ -18,9 +18,9 @@ from .config import PROJECT_ROOT
 from .models import KnowledgeDoc, Message, Task, utcnow
 
 DOC_TAG = "project-doc"
-NOTE_CHARS = 2000  # per always-included note
-SECTION_CHARS = 4000  # per selected doc section
-DOCS_CHARS = 9000  # all selected doc sections together
+NOTE_CHARS = 4000  # per always-included note (same limit QA gets for a cited rule)
+SECTION_CHARS = 4000  # per section: the whole section, as QA sees it when the section is cited
+DOCS_CHARS = 14000  # all selected doc sections together
 WORKING_ITEMS = 3  # layer 2: latest finished requests of the same project
 WORKING_CHARS = 1500  # per earlier request
 LONG_TERM_ITEMS = 8  # sections from hybrid search (then cut to DOCS_CHARS)
@@ -98,19 +98,23 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
     ctx += working_memory(db, project_id, exclude_root)
     if not query.strip():
         return ctx
-    budget = DOCS_CHARS
+    budget, seen = DOCS_CHARS, set()
     for hit in brain.hybrid_search(db, query, project_id, k=LONG_TERM_ITEMS):
         doc, chunk = hit["doc"], hit["chunk"]
-        if doc.kind == "rule" or budget <= 200:
+        if doc.kind == "rule" or budget <= 200 or hit["anchor"] in seen:
             continue
-        text = chunk.text[:min(SECTION_CHARS, budget)]
+        seen.add(hit["anchor"])  # one item per anchor: the agent sees exactly what QA sees for a citation
+        full, claims = brain.section_text(db, doc, chunk)
+        text = full[:min(SECTION_CHARS, budget)]
         name = doc.title.removeprefix("doc:") + (f" — {chunk.heading}" if chunk.heading else "")
         item = {"memory": "long-term", "knowledge": name, "status": _label(doc), "anchor": hit["anchor"],
                 "match": hit["match"], "relevance": hit["score"], "body": text}
+        if len(full) > len(text):
+            item["cut"] = f"shortened to {len(text)} of {len(full)} characters"
         if hit["matched"]:
             item["matched"] = hit["matched"]
-        if hit["claims"]:  # claim-level labels inside this section override the item's status
-            item["claims"] = [{"text": c["text"], "status": c["label"].upper()} for c in hit["claims"]]
+        if claims:  # claim-level labels inside this section override the item's status
+            item["claims"] = [{"text": c["text"], "status": c["label"].upper()} for c in claims]
         ctx.append(item)
         budget -= len(text)
     return ctx
