@@ -169,6 +169,8 @@ class SearchHit(BaseModel):
     heading: str
     text: str
     score: float
+    match: str = "semantic"  # exact | semantic | keyword
+    matched: list[str] = Field(default_factory=list)  # identifiers found literally
 
 
 class LoginIn(BaseModel):

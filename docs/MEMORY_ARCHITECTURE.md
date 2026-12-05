@@ -18,7 +18,13 @@ amount of memory or the search quality requires it (decision log, 2026-12-05).
 Built for every agent step by `orchestrator._context` → `knowledge.select_context`:
 1. **Short-term** — the current request: full results of the steps this step depends on (and, for QA, the work it reviews).
 2. **Working** — the 3 latest finished requests of the same project (accepted or waiting for acceptance), 1,500 characters each.
-3. **Long-term** — vault notes + project docs found **by meaning** (top sections, at most 2 per doc, 9,000 characters in total). If the model is unavailable, keyword matching is used instead.
+3. **Long-term** — vault notes + project docs from **hybrid search** (at most 8 sections, at most 2 per doc, 9,000 characters in total): exact identifiers first, then sections found by meaning. If the model is unavailable, keyword matching replaces the meaning part.
+
+## Hybrid search (added 2026-12-05)
+One bounded function, `brain.hybrid_search`, used by both `GET /brain/search` and the long-term memory layer, so the founder sees exactly what the agents would get.
+1. **Exact identifiers.** Tokens such as `#23`, `protect-main`, `agent/req-23-implement`, `gitflow.py` or anything in backticks (at most 5 per query) are looked up literally in section text, doc titles and vault paths. Whole tokens only: `#23` does not match `#230`. These hits come first (`match: "exact"`, `matched: ["#23"]`).
+2. **Meaning.** The rest of the slots are filled by semantic search (`match: "semantic"`); without the local model, by keyword overlap (`match: "keyword"`). Search never fails just because the model is missing.
+3. **Bounds.** At most 20 results (default 6 for the API, 8 for agents), at most 2 sections per doc, duplicates removed.
 
 Plus **rules**: the founder rules and founder standing notes (`POST /knowledge`) go to every agent.
 

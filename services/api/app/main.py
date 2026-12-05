@@ -420,13 +420,13 @@ def brain_status(db: Session = Depends(get_db), _: str = Depends(require_founder
 @app.get("/brain/search", response_model=list[schemas.SearchHit])
 def search_brain(q: str = Query(min_length=2, max_length=500), project_key: str | None = None,
                  k: int = Query(6, ge=1, le=20), db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Hybrid search: exact identifiers (`#23`, `protect-main`, `agent/req-23-implement`) first, then
+    sections found by meaning (keywords if the local model is unavailable). Same function the agents use."""
     pid = _project(db, project_key).id if project_key else None
-    hits = brain.search(db, q, pid, k=k, min_score=0.0)
-    if hits is None:
-        raise HTTPException(503, "semantic search unavailable (local embedding model not loaded)")
+    hits = brain.hybrid_search(db, q, pid, k=k, min_score=0.0)
     return [schemas.SearchHit(doc_id=h["doc"].id, title=h["doc"].title, kind=h["doc"].kind,
                               status=h["doc"].status, heading=h["chunk"].heading, text=h["chunk"].text[:1500],
-                              score=h["score"]) for h in hits]
+                              score=h["score"], match=h["match"], matched=h["matched"]) for h in hits]
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

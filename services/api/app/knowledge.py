@@ -4,10 +4,9 @@
   bumped when a file changes). A file that looks like it contains a credential is refused.
 - select_context(): what each agent sees. Founder rules always; layer 2 (working memory: the latest
   finished requests of the project); layer 3 (long-term: vault notes + docs found by meaning via
-  brain.search, keyword matching as fallback). Every item carries its VERIFIED / ASSUMPTION label.
+  brain.hybrid_search: exact identifiers + meaning, keywords as fallback). Every item carries its VERIFIED / ASSUMPTION label.
   Fixed size limits keep prompts and cost small however much the company remembers.
 """
-import re
 from pathlib import Path
 
 from sqlalchemy import or_, select
@@ -24,11 +23,7 @@ SECTION_CHARS = 4000  # per selected doc section
 DOCS_CHARS = 9000  # all selected doc sections together
 WORKING_ITEMS = 3  # layer 2: latest finished requests of the same project
 WORKING_CHARS = 1500  # per earlier request
-_WORD = re.compile(r"[a-z0-9][a-z0-9_\-]{3,}")
-_STOP = {"this", "that", "with", "from", "have", "will", "your", "into", "about", "what", "when", "which",
-         "each", "only", "them", "they", "then", "than", "there", "their", "would", "should", "could",
-         "make", "more", "most", "also", "does", "done", "step", "task", "plan", "keep", "write", "under",
-         "founder", "request", "agent", "agents", "part", "short", "based", "page", "guide"}
+LONG_TERM_ITEMS = 8  # sections from hybrid search (then cut to DOCS_CHARS)
 
 
 def default_doc_paths() -> list[Path]:
@@ -70,22 +65,6 @@ def load_docs(db: Session, paths: list[Path] | None = None, actor: str = "system
     return result
 
 
-def _words(text: str) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if w not in _STOP}
-
-
-def _sections(doc: KnowledgeDoc) -> list[tuple[str, str]]:
-    """Split a Markdown doc at '## ' headings -> [(heading, text)]."""
-    parts = re.split(r"(?m)^(?=## )", doc.body)
-    out = []
-    for p in parts:
-        p = p.strip()
-        if p:
-            heading = p.splitlines()[0].lstrip("# ").strip()
-            out.append((heading, p))
-    return out
-
-
 def _label(doc: KnowledgeDoc) -> str:
     return "VERIFIED" if doc.status == "verified" else "ASSUMPTION (not verified)"
 
@@ -108,46 +87,28 @@ def working_memory(db: Session, project_id: int | None, exclude_root: int | None
 
 
 def select_context(db: Session, project_id: int | None, query: str, exclude_root: int | None = None) -> list[dict]:
-    """Founder rules always; then working memory (layer 2); then long-term memory (layer 3):
-    semantic search over vault notes + docs, or keyword matching if the local model is unavailable."""
+    """Founder rules always; then working memory (layer 2); then long-term memory (layer 3) from
+    brain.hybrid_search: exact identifier hits (`#23`, `protect-main`, ...) first, then sections found
+    by meaning, or by keywords if the local model is unavailable. Bounded by DOCS_CHARS."""
     docs = list(db.scalars(select(KnowledgeDoc).where(
-        or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)).order_by(KnowledgeDoc.id)))
+        or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id), KnowledgeDoc.kind == "rule")
+        .order_by(KnowledgeDoc.id)))
     ctx = [{"memory": "rules", "knowledge": d.title, "status": _label(d), "body": d.body[:NOTE_CHARS]}
-           for d in docs if d.kind == "rule"]
+           for d in docs]
     ctx += working_memory(db, project_id, exclude_root)
-    found = brain.search(db, query, project_id) if query.strip() else []
-    if found is not None:  # semantic search available
-        budget = DOCS_CHARS
-        for hit in found:
-            doc, chunk = hit["doc"], hit["chunk"]
-            if doc.kind == "rule" or budget <= 200:
-                continue
-            text = chunk.text[:min(SECTION_CHARS, budget)]
-            name = doc.title.removeprefix("doc:") + (f" — {chunk.heading}" if chunk.heading else "")
-            ctx.append({"memory": "long-term", "knowledge": name, "status": _label(doc),
-                        "relevance": hit["score"], "body": text})
-            budget -= len(text)
+    if not query.strip():
         return ctx
-    q = _words(query)
-    if not q:
-        return ctx
-    scored = []
-    for d in docs:
-        if d.kind == "rule":
-            continue
-        name = d.title.removeprefix("doc:")
-        for heading, text in _sections(d):
-            hits = q & _words(text)
-            if not hits:
-                continue
-            score = len(hits) + 2 * len(q & _words(heading + " " + name))
-            scored.append((score, name, heading, text, d))
-    scored.sort(key=lambda s: -s[0])  # (score, name, heading, text, doc)
     budget = DOCS_CHARS
-    for score, name, heading, text, doc in scored:
-        if budget <= 200:
-            break
-        chunk = text[:min(SECTION_CHARS, budget)]
-        ctx.append({"memory": "long-term", "knowledge": f"{name} — {heading}", "status": _label(doc), "body": chunk})
-        budget -= len(chunk)
+    for hit in brain.hybrid_search(db, query, project_id, k=LONG_TERM_ITEMS):
+        doc, chunk = hit["doc"], hit["chunk"]
+        if doc.kind == "rule" or budget <= 200:
+            continue
+        text = chunk.text[:min(SECTION_CHARS, budget)]
+        name = doc.title.removeprefix("doc:") + (f" — {chunk.heading}" if chunk.heading else "")
+        item = {"memory": "long-term", "knowledge": name, "status": _label(doc), "match": hit["match"],
+                "relevance": hit["score"], "body": text}
+        if hit["matched"]:
+            item["matched"] = hit["matched"]
+        ctx.append(item)
+        budget -= len(text)
     return ctx

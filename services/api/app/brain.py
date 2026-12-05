@@ -152,6 +152,110 @@ def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
     return out
 
 
+# ---------- hybrid search (exact identifiers + meaning) ----------
+HYBRID_MAX_K = 20
+MAX_IDENTIFIERS = 5
+EXACT_ROWS = 50  # per identifier
+KEYWORD_ROWS = 2000  # keyword fallback scans at most this many sections
+_IDENT = re.compile(r"`([^`\s]{2,80})`|(#\d+)\b|(?<![\w/.-])([A-Za-z0-9_.]+(?:[-/][A-Za-z0-9_.]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{1,5})(?![\w/-])")
+_WORD = re.compile(r"[a-z0-9][a-z0-9_\-]{3,}")
+_STOP = {"this", "that", "with", "from", "have", "will", "your", "into", "about", "what", "when", "which",
+         "each", "only", "them", "they", "then", "than", "there", "their", "would", "should", "could",
+         "make", "more", "most", "also", "does", "done", "step", "task", "plan", "keep", "write", "under",
+         "founder", "request", "agent", "agents", "part", "short", "based", "page", "guide"}
+
+
+def words(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if w not in _STOP}
+
+
+def identifiers(query: str) -> list[str]:
+    """Exact tokens worth looking up literally: `#23`, `protect-main`, `agent/req-23-implement`,
+    `gitflow.py`, anything in backticks. At most MAX_IDENTIFIERS, in order of appearance."""
+    out = []
+    for m in _IDENT.finditer(query):
+        tok = next(g for g in m.groups() if g).strip(".,;:!?)(")
+        if len(tok) >= 2 and tok.lower() not in (t.lower() for t in out) and not re.fullmatch(r"[\d.]+", tok):
+            out.append(tok)
+    return out[:MAX_IDENTIFIERS]
+
+
+def _ident_re(tok: str) -> re.Pattern:
+    """Whole-token match: `#23` must not match `#230`, `protect-main` must not match `protect-main2`."""
+    return re.compile(r"(?<![\w/-])" + re.escape(tok) + r"(?![\w/-])", re.IGNORECASE)
+
+
+def _scope(project_id: int | None):
+    return or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+
+
+def _exact(db: Session, idents: list[str], project_id: int | None) -> list[tuple]:
+    """Sections (or doc titles / paths) that contain an identifier literally. -> [(chunk, doc, [idents])]"""
+    found: dict[int, tuple] = {}
+    for tok in idents:
+        low, rx = tok.lower(), _ident_re(tok)
+        q = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id).where(
+            _scope(project_id), or_(func.lower(KnowledgeChunk.text).contains(low, autoescape=True),
+                                    func.lower(KnowledgeDoc.title).contains(low, autoescape=True),
+                                    func.lower(KnowledgeDoc.source_path).contains(low, autoescape=True))
+        ).order_by(KnowledgeChunk.doc_id, KnowledgeChunk.idx).limit(EXACT_ROWS)
+        for chunk, doc in db.execute(q):
+            if not (rx.search(chunk.text) or rx.search(doc.title) or rx.search(doc.source_path or "")):
+                continue
+            entry = found.setdefault(chunk.id, (chunk, doc, []))
+            entry[2].append(tok)
+    return sorted(found.values(), key=lambda e: (-len(e[2]), e[1].id, e[0].idx))
+
+
+def _keyword(db: Session, query: str, project_id: int | None) -> list[tuple]:
+    """Fallback when the local model is unavailable: word overlap. -> [(chunk, doc, score 0..1)]"""
+    q = words(query)
+    if not q:
+        return []
+    rows = db.execute(select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id)
+                      .where(_scope(project_id)).order_by(KnowledgeChunk.id).limit(KEYWORD_ROWS))
+    scored = []
+    for chunk, doc in rows:
+        hits = q & words(chunk.text)
+        if not hits:
+            continue
+        score = len(hits) + 2 * len(q & words(f"{chunk.heading} {doc.title.removeprefix('doc:')}"))
+        scored.append((chunk, doc, round(min(1.0, score / (3 * len(q))), 3)))
+    scored.sort(key=lambda r: -r[2])
+    return scored
+
+
+def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int = 6,
+                  min_score: float | None = None) -> list[dict]:
+    """One bounded search for people and agents: exact identifier hits first, then sections found by
+    meaning (or by keywords if the local model is unavailable). At most k results (<= HYBRID_MAX_K),
+    at most 2 sections per doc. Each hit: doc, chunk, score, match ("exact" | "semantic" | "keyword"),
+    matched (identifiers found literally)."""
+    k = max(1, min(k, HYBRID_MAX_K))
+    query = query.strip()[:500]
+    if not query:
+        return []
+    out, seen, per_doc = [], set(), {}
+
+    def take(chunk, doc, score, match, matched=()):
+        if chunk.id in seen or per_doc.get(doc.id, 0) >= 2 or len(out) >= k:
+            return
+        seen.add(chunk.id)
+        per_doc[doc.id] = per_doc.get(doc.id, 0) + 1
+        out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched)})
+
+    for chunk, doc, matched in _exact(db, identifiers(query), project_id):
+        take(chunk, doc, 1.0, "exact", matched)
+    semantic = search(db, query, project_id, k=k, min_score=min_score)
+    if semantic is not None:
+        for hit in semantic:
+            take(hit["chunk"], hit["doc"], hit["score"], "semantic")
+    else:
+        for chunk, doc, score in _keyword(db, query, project_id):
+            take(chunk, doc, score, "keyword")
+    return out
+
+
 # ---------- notes ----------
 def content_hash(text: str) -> str:
     """sha256 of a note's text. Line endings are normalised so a Windows checkout hashes the same."""
