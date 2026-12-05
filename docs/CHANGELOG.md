@@ -26,6 +26,12 @@ Found while checking the merged PR #4 on the founder's PC.
 - `app/job_queue/fake.py`: in-memory queue, schedule store and hand-moved clock for the worker and scheduler lanes' tests. The same tests run against the real queue and the fake, so they behave alike.
 - Migration **0006** (the only Milestone 5 migration) adds the `jobs` and `schedules` tables and touches nothing else. Not applied to the live database yet (founder).
 - Tests: 61 new (`tests/test_job_queue*.py`). SQLite 180 passed + 8 skipped (the PostgreSQL-only ones); a throwaway PostgreSQL 16 + pgvector in the cloud workspace: 188 passed, including threaded claim races, a crash-and-reclaim run and migration 0006 on a fresh and an existing database.
+## 2026-12-05 — Milestone 5 lane 2: worker runtime (branch `milestone-5-worker-runtime`, draft PR)
+- New standalone worker `python -m app.worker_runtime` (`services/api/app/worker_runtime/`, docs/WORKER_RUNTIME.md): claims `request.run` jobs from the JobQueue, runs them through the unchanged Orchestrator, renews its lease with a heartbeat, and completes or fails the job. A lost lease (`StaleLease`) stops the worker without writing results. Not wired in yet: `runner.py` and the API are unchanged.
+- Pause: no job is claimed while paused; a running job finishes its current step, then is requeued (default) or cancelled (`WORKER_PAUSE_POLICY`, founder decision).
+- Spend caps with several workers: every model call reserves its worst-case cost under a shared lock before it is sent, so workers together can never cross the per-request, daily or monthly cap. Blocked requests (budget, provider account problem, cut-off answer) fail the job without retry.
+- One worker per request (lock row in `settings`, no migration). A worker killed mid-step is recovered by the next one; a killed Developer step continues its `agent/*` branch and existing draft PR (no duplicates).
+- Tests: 29 new (`tests/test_worker_runtime*.py`, in-memory fake queue, fake models / `gh` / Docker, local git repo). Full suite 155 passed + 1 skipped on SQLite, 156 passed on a throwaway PostgreSQL 16 + pgvector database.
 
 ## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
 - PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
