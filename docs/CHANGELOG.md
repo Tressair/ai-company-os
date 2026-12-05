@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 — ChatGPT review handed to Claude Code
+- ChatGPT merged three older planning chats with the Claude Code status report. Its answer, plus a comparison with what is already built, is in docs/CHATGPT_REVIEW_2026-12-05.md.
+- Most of its Milestone 3 brief already exists. Real gaps (stack audit, sync robustness tests, hybrid search, citations, memory proposals, Command Center second pass) are listed there in order. "Only approved excerpts in cloud prompts" is an open founder decision.
+
 ## 2026-12-05 — Step 4 (Command Center), first pass
 - Founder approved the dashboard downloads (next, react, react-dom, typescript, tailwindcss, @xyflow/react; 0 known vulnerabilities).
 - Backend: requests, approvals, resumes and unpausing now start runs in a background worker (`app/runner.py`), so the API answers straight away. One request runs at a time: two requests can never both pass a spend-cap check and then both spend. A crash is recorded (`run.crashed`) instead of lost.
