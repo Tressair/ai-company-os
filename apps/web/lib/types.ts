@@ -225,3 +225,38 @@ export interface WorkflowGraph {
   edges: { source: string; target: string; kind: string }[];
   events: { id: number; ts: string; actor: string; action: string; step: string | null; details: Record<string, unknown> }[];
 }
+
+export interface ObsidianView {
+  vault: { name: string; exists: boolean; notes: number; folders: { name: string; notes: number }[] };
+  pending_sync: { new: string[]; new_count: number; edited_since_sync: number; missing: number };
+  index: BrainStatus;
+  proposals_pending: number;
+  recent: { id: number; title: string; kind: string; status: string; path: string; verified_by: string | null; updated_at: string | null }[];
+  syncs: { id: number; at: string; ok: boolean; actor: string; details: Record<string, unknown> }[];
+}
+
+export interface AgentPullRequest {
+  url: string;
+  created_at: string | null;
+  branch: string;
+  base: string | null;
+  project: string | null;
+  request: { id: number; title: string; status: string } | null;
+  step: { id: number; key: string; title: string; status: string; round: number };
+  qa: { task_id: number; status: string; round: number; verdict: "PASS" | "FAIL" | null; summary: string } | null;
+}
+
+export interface GithubView {
+  tools: { git: boolean; gh: boolean };
+  projects: { key: string; name: string; kind: string; repo: string | null; default_branch: string; pull_requests: number }[];
+  pull_requests: AgentPullRequest[];
+}
+
+export interface ToolsView {
+  model_mode: string;
+  integrations: { name: string; kind: string; status: string; secret_ref: string | null; key_set: boolean | null; config: Record<string, unknown>; state: string }[];
+  agents: { key: string; name: string; status: string; provider: string; model: string; tool: string; state: string; actions: { name: string; risk: string }[] }[];
+  checks: { claude_code_installed: boolean; test_runner: boolean; embeddings: boolean; background_runs: boolean };
+  mcp_servers: unknown[];
+  checked_at: string;
+}

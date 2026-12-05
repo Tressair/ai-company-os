@@ -16,9 +16,9 @@ export const NAV = [
   { href: "/projects", label: "Projects", icon: "projects" },
   { href: "/tasks", label: "Task Manager", icon: "tasks" },
   { href: "/knowledge", label: "Knowledge Base", icon: "knowledge" },
-  { href: "/obsidian", label: "Obsidian Integration", icon: "obsidian", later: true },
-  { href: "/github", label: "GitHub Integration", icon: "github", later: true },
-  { href: "/mcp", label: "MCP Integrations", icon: "mcp", later: true },
+  { href: "/obsidian", label: "Obsidian Integration", icon: "obsidian" },
+  { href: "/github", label: "GitHub Integration", icon: "github" },
+  { href: "/mcp", label: "MCP Integrations", icon: "mcp" },
   { href: "/activity", label: "Activity Feed", icon: "activity" },
   { href: "/approvals", label: "Approvals", icon: "approvals" },
   { href: "/analytics", label: "Analytics", icon: "analytics" },
@@ -114,7 +114,6 @@ function Sidebar({ onClose }: { onClose: () => void }) {
               {item.href === "/approvals" && count > 0 && (
                 <span className="rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-navy-950">{count}</span>
               )}
-              {item.later && <span className="text-[10px] uppercase tracking-wide text-slate-500">soon</span>}
             </Link>
           );
         })}

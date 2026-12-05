@@ -165,7 +165,8 @@ Items from docs/CHATGPT_REVIEW_2026-12-05.md, section B. Built and tested in the
 - [x] First real end-to-end request with citations (#26, $0.28): blocked by QA, which exposed a citation-lookup bug (QA saw only the first piece of a long section); fixed, request to be resumed
 - [ ] Re-run #26 after the fix; founder reviews the memory proposal it made ("merge and branch-push policy not documented")
 - [ ] Remove the old database volume `ai-company_pgdata` (founder confirms; cannot be undone)
-- [ ] Later: Obsidian / GitHub / MCP pages, workflow editing, ESLint for the dashboard (needs new downloads)
+- [x] Obsidian, GitHub and MCP pages (read-only; branch `milestone-4-integration-pages`)
+- [ ] Later: workflow editing, ESLint for the dashboard (needs new downloads)
 
 Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a throwaway PostgreSQL 16 + pgvector database in the cloud workspace. Dashboard: typecheck and production build pass.
 
