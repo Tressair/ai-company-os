@@ -56,7 +56,10 @@ def validate_plan(steps: list[dict], agent_keys: set[str]) -> None:
 
 
 class Orchestrator:
-    def __init__(self, db: Session, adapter: ModelAdapter | None = None):
+    def __init__(self, db: Session, adapter: ModelAdapter | None = None, launcher=None):
+        """`launcher(root_id)` runs a request after submit / approve / resume / unpause. Default: run it
+        right here (tests, CLI). The API passes runner.launch so requests run in the background."""
+        self._launch = launcher or self.run
         self.db = db
         self.meter = Meter(db)
         self.adapter = adapter or get_adapter(self.meter)
@@ -94,7 +97,7 @@ class Orchestrator:
         self._msg(root, actor, "instruction", text, to_agent="director")
         record(self.db, actor, "request.submitted", f"task:{root.id}", {"project": project.key})
         self.db.commit()
-        self.run(root.id)
+        self._launch(root.id)
         return root
 
     def run(self, root_id: int, max_steps: int = 200) -> None:
@@ -135,7 +138,7 @@ class Orchestrator:
             self._block_root(root, f"'{task.title}' was rejected by the founder.")
         self.db.commit()
         if approval.status == "approved":
-            self.run(root.id)
+            self._launch(root.id)
         return approval
 
     def expire_approvals(self) -> int:
@@ -180,7 +183,7 @@ class Orchestrator:
         record(self.db, actor, "request.resumed", f"task:{root.id}",
                {"retried_tasks": retried, "redo": sorted(redo), "note": note})
         self.db.commit()
-        self.run(root.id)
+        self._launch(root.id)
         return root
 
     def accept(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
@@ -236,7 +239,7 @@ class Orchestrator:
         roots = list(self.db.scalars(select(Task.id).where(
             Task.kind == "root", Task.status.in_(("todo", "in_progress")))))
         for rid in roots:
-            self.run(rid)
+            self._launch(rid)
         return roots
 
     def _step(self, root_id: int) -> bool:
@@ -292,6 +295,9 @@ class Orchestrator:
         if task.action and not self._action_cleared(task, agent, root):
             return
         task.status = "in_progress"
+        record(self.db, f"agent:{agent.key}", "task.started", f"task:{task.id}",
+               {"root": root.id, "step": task.step_key, "agent": agent.key, "round": task.round})
+        self.db.commit()  # visible now: the dashboard shows this agent working while the model call runs
         info = {"id": task.id, "title": task.title, "description": task.description, "round": task.round,
                 "attempts": task.attempts, "request": root.description, "action": task.action,
                 "project": root.project.key, "project_kind": root.project.kind,

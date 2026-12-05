@@ -1,11 +1,16 @@
+import asyncio
+import hashlib
 import hmac
+import json
+import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import brain, budget, control, pricing, schemas
+from . import analytics, brain, budget, control, pricing, runner, schemas
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -14,18 +19,117 @@ from .orchestrator import ConflictError, Orchestrator, OrchestratorError
 
 app = FastAPI(title="AI Company OS — Core API", version="0.1.0")
 _bearer = HTTPBearer(auto_error=False)
+SESSION_COOKIE = "aico_session"
 
 
-def require_founder(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> str:
+# ---------- sign-in ----------
+# The dashboard signs in once with the founder token and then holds a cookie: "<expiry>.<signature>",
+# signed with the founder token. The token itself never sits in the browser. Changing FOUNDER_TOKEN
+# signs every browser out.
+def _sign(expiry: int) -> str:
+    return hmac.new(settings.founder_token.encode(), f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
+
+
+def _session_valid(value: str | None) -> bool:
+    if not value or "." not in value:
+        return False
+    exp, sig = value.split(".", 1)
+    return exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig, _sign(int(exp)))
+
+
+def require_founder(cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
+                    session: str | None = Cookie(default=None, alias=SESSION_COOKIE)) -> str:
     if not settings.founder_token:
         raise HTTPException(503, "FOUNDER_TOKEN is not configured")
-    if cred is None or not hmac.compare_digest(cred.credentials.encode(), settings.founder_token.encode()):
-        raise HTTPException(401, "invalid or missing token", headers={"WWW-Authenticate": "Bearer"})
-    return "founder"
+    if cred is not None and hmac.compare_digest(cred.credentials.encode(), settings.founder_token.encode()):
+        return "founder"
+    if _session_valid(session):
+        return "founder"
+    raise HTTPException(401, "invalid or missing token", headers={"WWW-Authenticate": "Bearer"})
 
 
 def _orchestrator(db: Session) -> Orchestrator:
-    return Orchestrator(db)
+    return Orchestrator(db, launcher=runner.launch if settings.background_runs else None)
+
+
+@app.post("/auth/login")
+def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_db)):
+    if not settings.founder_token:
+        raise HTTPException(503, "FOUNDER_TOKEN is not configured")
+    if not hmac.compare_digest(body.token.encode(), settings.founder_token.encode()):
+        record(db, "anonymous", "auth.login_failed", "dashboard", {})
+        db.commit()
+        time.sleep(0.5)  # slows down guessing
+        raise HTTPException(401, "wrong token")
+    expiry = int(time.time()) + settings.session_days * 86400
+    response.set_cookie(SESSION_COOKIE, f"{expiry}.{_sign(expiry)}", max_age=settings.session_days * 86400,
+                        httponly=True, samesite="strict", secure=False, path="/")  # localhost only: no https
+    record(db, "founder", "auth.login", "dashboard", {})
+    db.commit()
+    return {"signed_in": True, "expires_at": expiry}
+
+
+@app.post("/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    return {"signed_in": False}
+
+
+@app.get("/auth/me")
+def me(actor: str = Depends(require_founder)):
+    return {"signed_in": True, "actor": actor}
+
+
+# ---------- live events ----------
+def _event_rows(db: Session, after: int, limit: int = 200) -> list[dict]:
+    rows = db.scalars(select(AuditLog).where(AuditLog.id > after).order_by(AuditLog.id).limit(limit))
+    return [schemas.AuditOut.model_validate(r).model_dump(mode="json") for r in rows]
+
+
+def _sse(row: dict) -> str:
+    return f"id: {row['id']}\nevent: audit\ndata: {json.dumps(row)}\n\n"
+
+
+def _poll_events(after: int) -> list[dict]:
+    with runner.session_factory() as s:
+        return _event_rows(s, after)
+
+
+@app.get("/events")
+async def events(request: Request, after: int | None = Query(None, ge=0), once: bool = False,
+                 last_event_id: str | None = Header(None), db: Session = Depends(get_db),
+                 _: str = Depends(require_founder)):
+    """Server-sent events: every audit-log entry (agent handoffs, QA verdicts, approvals, spend...)
+    the moment it is written. Real events only: the stream is the audit log itself."""
+    if after is None and last_event_id and last_event_id.isdigit():
+        after = int(last_event_id)  # the browser reconnected: continue where it stopped
+    if after is None:
+        after = db.scalar(select(func.coalesce(func.max(AuditLog.id), 0))) or 0
+    if once:  # one batch, then close (tests, simple polling clients)
+        return StreamingResponse(iter([_sse(r) for r in _event_rows(db, after)]), media_type="text/event-stream")
+
+    async def stream():
+        last, quiet = after, 0.0
+        yield "retry: 3000\n\n"
+        while not await request.is_disconnected():
+            rows = await asyncio.to_thread(_poll_events, last)
+            for r in rows:
+                last = r["id"]
+                yield _sse(r)
+            quiet = 0.0 if rows else quiet + settings.events_poll_s
+            if quiet >= 15:
+                yield ": keep-alive\n\n"
+                quiet = 0.0
+            await asyncio.sleep(settings.events_poll_s)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/analytics")
+def get_analytics(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db),
+                  _: str = Depends(require_founder)):
+    return analytics.summary(db, days)
 
 
 def _project(db: Session, key: str) -> Project:
@@ -87,7 +191,8 @@ def update_agent(key: str, body: schemas.AgentPatch, db: Session = Depends(get_d
 @app.get("/system")
 def system_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
     return {"pause": control.pause_state(db), "model_mode": settings.model_mode,
-            "live_providers": sorted(settings.live_provider_set())}
+            "live_providers": sorted(settings.live_provider_set()),
+            "background_runs": settings.background_runs, "runner": runner.state()}
 
 
 @app.post("/system/pause")

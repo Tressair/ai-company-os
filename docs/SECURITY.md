@@ -20,6 +20,7 @@ An approval shows: who asks, the exact action, target, cost estimate, and whethe
 
 ## 3. Authentication and roles
 - Phase 1 (local only): API bound to `127.0.0.1`; single founder token from `.env`.
+- Dashboard (since 2026-12-05, `127.0.0.1:3000`): the founder signs in once with the token; the API answers with a cookie `<expiry>.<HMAC-SHA256 signature>` signed with the token itself. The cookie is httpOnly (scripts cannot read it), SameSite=Strict (other sites cannot send it), and lasts 7 days. The token is never stored in the browser. Changing `FOUNDER_TOKEN` signs every browser out. Failed sign-ins are audited without the guess and slowed down. The dashboard passes `/api/*` to the API, so the API needs no cross-origin opening. The cookie is not `Secure` because there is no https on localhost; that changes with remote access in step 5.
 - Phase 3–4: login for the founder (password + TOTP 2FA, or passkey); roles `founder`, `viewer`, `agent` (service accounts). RBAC enforced in the API, not only in the UI.
 
 ## 4. Secrets

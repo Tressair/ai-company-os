@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-05 — Step 4 (Command Center), first pass
+- Founder approved the dashboard downloads (next, react, react-dom, typescript, tailwindcss, @xyflow/react; 0 known vulnerabilities).
+- Backend: requests, approvals, resumes and unpausing now start runs in a background worker (`app/runner.py`), so the API answers straight away. One request runs at a time: two requests can never both pass a spend-cap check and then both spend. A crash is recorded (`run.crashed`) instead of lost.
+- Live events: `GET /events` streams every audit-log entry as it is written (server-sent events; reconnects continue from the last event). New `task.started` event, committed before the model call, so the dashboard shows who is working right now.
+- Sign-in: `POST /auth/login` checks the founder token once and sets a signed, httpOnly, SameSite=Strict cookie (7 days); `POST /auth/logout`, `GET /auth/me`. Failed sign-ins are audited (without the guess). Changing `FOUNDER_TOKEN` signs every browser out.
+- `GET /analytics`: totals counted from the database (agents, requests, steps, QA, execution time, API usage, estimated costs, failures, knowledge, 7-day series).
+- Dashboard `apps/web` (Next.js 16, Tailwind 4): dark navy glass design, 13-item menu (6 marked "soon"), mobile drawer, live indicator. Pages: Command Center, Approvals, Task Manager, AI Agents, Projects, Activity Feed, System Settings. The browser only talks to the dashboard; `/api/*` is passed on to the API on 127.0.0.1:8000.
+- Browser check against a throwaway preview (mock agents, test database, temporary vault): sign-in → new request → live handoffs → QA PASS → approval → ready for review. Fixed during the check: the 7-day chart drew no bars.
+- Tests: 78/78 on PostgreSQL (new `tests/test_command_center.py`: sign-in, tampered / expired cookies, event stream, analytics, background runs, crash recording).
+- Next.js telemetry switched off on this PC.
+
 ## 2026-12-05 — Step 3 (second brain)
 - Founder approved two free downloads. Database moved to `pgvector/pgvector:pg16` (155 MB image): backup → new container on a new volume → restore → all 12 table counts identical, audit triggers present. Old volume `ai-company_pgdata` kept until the founder approves removing it.
 - Local embeddings: `fastembed` + `BAAI/bge-small-en-v1.5` (64 MB in `.cache/models`, git-ignored). Text never leaves the PC.
