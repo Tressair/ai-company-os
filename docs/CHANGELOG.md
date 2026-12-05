@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — PR #4 follow-ups (branch `fix/pr4-followups`)
+Found while checking the merged PR #4 on the founder's PC.
+- Tests: every test now runs with mock agents (set once in `tests/conftest.py`). PR #5 fixed the one test that read `MODEL_MODE=live` from `.env` (`test_at_most_two_proposals_per_step`); this makes the whole suite independent of `.env`, so a future test cannot hit the same problem. Tests could never spend money (no keys, $0 caps). After merging `main`: 125 passed + 1 skipped with `MODEL_MODE=live` in `.env`.
+- Workflow page: the mouse wheel scrolls the page instead of zooming the graph (zoom with the +/- buttons or a pinch). The canvas height follows the drawn graph, so there is no empty band. The zoom buttons sit in a row under the graph instead of covering a step. Checked in a browser against a throwaway preview (mock agents, test database): a request with a QA rework round and an approval-gated deploy.
+
 ## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
 - PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
 - On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
