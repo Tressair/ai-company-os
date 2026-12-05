@@ -220,6 +220,32 @@ def test_only_queued_jobs_can_be_cancelled(client, db, engine, queue, clock):
     assert client.post("/ops/jobs/99999/cancel").status_code == 404
 
 
+@pytest.mark.parametrize("emergency", [False, True])
+def test_ops_cancellation_preserves_a_job_claimed_before_the_update(client, db, queue, monkeypatch, emergency):
+    job = queue.enqueue(JobSpec(kind="report.daily", idempotency_key="concurrent-claim"))
+    cancel_queued = SqlJobQueue.cancel_queued
+    lease = None
+
+    def claim_then_cancel(self, job_id, reason):
+        nonlocal lease
+        lease = queue.claim("concurrent-worker", lease_seconds=60)
+        assert lease is not None and lease.job.id == job_id
+        return cancel_queued(self, job_id, reason)
+
+    monkeypatch.setattr(SqlJobQueue, "cancel_queued", claim_then_cancel)
+    if emergency:
+        response = client.post("/ops/emergency-stop")
+        assert response.status_code == 200
+        assert response.json()["cancelled_jobs"] == []
+        assert response.json()["running_jobs"] == [job.id]
+    else:
+        response = client.post(f"/ops/jobs/{job.id}/cancel")
+        assert response.status_code == 409
+
+    assert queue.complete(lease, {"finished": True}).state == JobState.SUCCEEDED
+    assert events(db, "job.cancelled") == []
+
+
 def test_ops_endpoints_need_the_founder(client):
     client.headers.pop("Authorization")
     assert client.get("/ops").status_code == 401
