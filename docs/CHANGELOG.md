@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 consolidated in draft PR #22 (founder decision)
+- The founder chose one review branch: #22 (`codex/milestone-5-consolidated`) = #19 + #20 + #21. #13–#16 and #19–#21 closed; branches kept.
+- From #20: Codex's checks from #17 (operational entry points end to end; expired-lease recovery and two worker processes racing for one job on PostgreSQL), `REQUIRE_POSTGRES_TESTS` guard, GitHub Actions run of the API suite on PostgreSQL 16 + pgvector.
+- From #21: cancelling from Operations is one conditional update (`SqlJobQueue.cancel_queued`), so a job a worker claimed a moment earlier keeps its lease instead of being cut off.
+- CI on #22: 303 passed, 1 skipped (PostgreSQL 16 + pgvector).
+
 ## 2026-12-05 — Milestone 5 integration (branch `milestone-5-ops-integration`, draft PR)
 - Consolidation checkpoint: Milestones 3–4 verified against the directive (docs/PROJECT_STATUS.md); `main` at `828baa0`: SQLite 145 passed + 1 skipped, PostgreSQL 146/146.
 - Lanes 1–3 (draft PRs #13, #14, #15) merged into one branch on top of `main`; only the changelog conflicted (all entries kept).

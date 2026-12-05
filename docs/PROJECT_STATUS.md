@@ -11,7 +11,7 @@ and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_S
 | 2 — GitHub delivery | done | request #23, draft PR in `Tressair/ai-company-demo`; `protect-main` ruleset |
 | 3 — Second brain + hardening | done, merged | PRs #2, #4, #6–#9; request #40 passed QA with citations |
 | 4 — Command Center | done, merged | PRs #3, #4, #11, #12 |
-| 5 — Autonomous operations | **in progress** | lanes 1–3 (draft PRs #13, #14, #15) + integration branch `milestone-5-ops-integration` (draft PR) |
+| 5 — Autonomous operations | **in progress** | draft PR #22 (`codex/milestone-5-consolidated`), not merged |
 | 6 — First business integration (Tressé / Shopify) | not started (reserved) | — |
 
 ## Consolidation checkpoint (Milestones 3 and 4), verified 2026-12-05
@@ -43,25 +43,18 @@ The repository shows the following (not the planning documents):
 - Nothing was deployed or switched on: no migration 0006 on the live database, no worker or scheduler running.
 
 ## Milestone 5 integration branch: test results
-SQLite 290 passed + 9 skipped; PostgreSQL 16 298 passed + 1 skipped; dashboard typecheck and build pass.
+SQLite 290 passed + 9 skipped; PostgreSQL 16 298 passed + 1 skipped; dashboard typecheck and build pass (#19 alone).
+On #22 (with #20 and #21): GitHub Actions, PostgreSQL 16 + pgvector, 303 passed + 1 skipped.
 Details in docs/NEXT_SESSION_HANDOFF.md (updated at each checkpoint).
 
-## Parallel work found at push time (2026-12-05, about 16:30)
-Other sessions pushed while this one was running:
-- **#16** (`milestone-5-integration`, draft, 15:32): the same three lanes merged, plus queue and schedule factories,
-  a worker heartbeat and `brain.sync`. It leaves `main.py` alone (no queue mode for the API yet), has no `/ops` API,
-  Operations page, emergency stop or `report.daily`, and lacks the SQLite lease fix and the Windows test fix. Both
-  branches change `worker.py`, `settings.py` and `job_queue/__init__.py`, so they conflict.
-- **#17** (`codex/m5-schedule-worker-test`, open): extra worker recovery and contention tests.
-- **#18** (`codex/tressair-status`, draft): a read-only Tressair snapshot in the Command Center. Milestone 6 scope
-  per the directive; not reviewed here.
-
-This branch (`milestone-5-ops-integration`) was **not** rebased onto #16, so that nothing another session wrote
-was overwritten. The founder chooses: (a) take this branch and close #16 and the lane PRs; (b) take #16 first and
-have this branch rebased on it as a follow-up (the next session does this); or (c) take #16 only.
+## Review branch: draft PR #22 (founder decision, 2026-12-05 evening)
+Milestone 5 is reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
+checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (#21). CI on #22: 303 passed,
+1 skipped. Closed as contained or superseded: #13, #14, #15, #16, #19, #20, #21 (branches kept).
+#18 (read-only Tressair snapshot in the Command Center) is separate and still open; Milestone 6 scope per the directive.
 
 ## Pending founder decisions
-1. **Which integration to take:** this branch, #16, or #16 and then this branch rebased on it (see above).
+1. **Merge #22** after review (decided: #22 is the Milestone 5 review branch).
 2. **Cloud prompts and approved excerpts.** The directive calls this open, but docs/DECISION_LOG.md records a
    founder decision on 5 Dec: keep sending both labels, each marked. The code follows the log. Please confirm,
    or choose "verified only for cloud providers". Milestone 5 adds no new data path to any cloud model: the

@@ -4,10 +4,10 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-05 (Milestone 5 integration session)
-- **Branch:** `milestone-5-ops-integration` (from `main` at `828baa0` + lanes 1–3 + integration wiring)
-- **Draft PR:** see the PR list (`gh pr list --head milestone-5-ops-integration`). Not merged: the founder merges.
-- **Lane PRs it contains:** #13 (queue), #14 (scheduler/ops), #15 (worker). All drafts, all target `milestone-5-contract`.
-- **Commits:** `git log --oneline main..milestone-5-ops-integration`
+- **Branch:** `codex/milestone-5-consolidated` (draft PR #22) = `milestone-5-ops-integration` (#19) + #20 + #21
+- **Draft PR:** #22. Not merged: the founder merges.
+- **Contains:** lanes #13 (queue), #14 (scheduler/ops), #15 (worker), integration #19, checks + CI #20, race fix #21 (all closed).
+- **Commits:** `git log --oneline main..origin/codex/milestone-5-consolidated`
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -16,6 +16,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 | `main` baseline, PostgreSQL 16 (`aico_test`) | 146 passed |
 | Integration branch, SQLite (code commit `ed7f739`) | 290 passed, 9 skipped (PostgreSQL-only tests) in 5 min 45 s |
 | Integration branch, PostgreSQL 16 (`aico_test`) | 298 passed, 1 skipped (lane 3 "queue not installed" test) in 9 min |
+| #22 in GitHub Actions, PostgreSQL 16 + pgvector | 303 passed, 1 skipped |
 | Dashboard `npm run typecheck` / `npm run build` | pass (17 routes including `/operations`) |
 
 How to run (from `services/api`): `uv run pytest -q`. For PostgreSQL, set `TEST_DATABASE_URL` to the `aico_test`
@@ -46,22 +47,14 @@ database (the name must contain `test`; the suite drops its tables). Never point
 - The Operations page was checked in a browser against a throwaway preview only: scratch SQLite, mock agents,
   an in-process worker, ports 8021/3021. It was not checked against the live PostgreSQL database.
 
-## Parallel work found at push time (2026-12-05, about 16:30)
-Other sessions pushed while this one was running:
-- **#16** (`milestone-5-integration`, draft, 15:32): the same three lanes merged, plus queue and schedule factories,
-  a worker heartbeat and `brain.sync`. It leaves `main.py` alone (no queue mode for the API yet), has no `/ops` API,
-  Operations page, emergency stop or `report.daily`, and lacks the SQLite lease fix and the Windows test fix. Both
-  branches change `worker.py`, `settings.py` and `job_queue/__init__.py`, so they conflict.
-- **#17** (`codex/m5-schedule-worker-test`, open): extra worker recovery and contention tests.
-- **#18** (`codex/tressair-status`, draft): a read-only Tressair snapshot in the Command Center. Milestone 6 scope
-  per the directive; not reviewed here.
-
-This branch (`milestone-5-ops-integration`) was **not** rebased onto #16, so that nothing another session wrote
-was overwritten. The founder chooses: (a) take this branch and close #16 and the lane PRs; (b) take #16 first and
-have this branch rebased on it as a follow-up (the next session does this); or (c) take #16 only.
+## Review branch: draft PR #22 (founder decision, 2026-12-05 evening)
+Milestone 5 is reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
+checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (#21). CI on #22: 303 passed,
+1 skipped. Closed as contained or superseded: #13, #14, #15, #16, #19, #20, #21 (branches kept).
+#18 (read-only Tressair snapshot in the Command Center) is separate and still open; Milestone 6 scope per the directive.
 
 ## Founder steps needed before going live (in order)
-1. Review / merge the integration PR (or #13, #14, #15 first).
+1. Review / merge #22.
 2. `infra\backup.ps1`, then from `services/api`: `uv run alembic upgrade head` (applies 0006).
 3. Start `uv run python -m app.worker_runtime` and `uv run python -m app.job_scheduler` (two terminals or
    scheduled tasks). Check with `uv run python -m app.worker_runtime --check`.
@@ -73,7 +66,7 @@ have this branch rebased on it as a follow-up (the next session does this); or (
 If the founder has merged and gone live (steps 1–4): write `infra/milestone5/reliability-24h.ps1` (submits a mock
 request every 15 minutes, records job and step outcomes, checks for duplicates and open alerts) and start the
 24-hour test with `MODEL_MODE=mock`. Otherwise: phase 5.3, per-agent pause and enforcement of agent tool
-permissions in the policy gate, on a new branch from the integration branch. Keep it small, with tests first.
+permissions in the policy gate, on a new branch from #22's branch (or from `main` once #22 is merged). Keep it small, with tests first.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge. No

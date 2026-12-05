@@ -8,20 +8,17 @@ repository. The repository is the source of truth: anything marked done below is
 | Part | State | Where |
 |---|---|---|
 | Shared job contract | merged (PR #10) | `services/api/app/job_contract.py` |
-| Lane 1: durable PostgreSQL job queue + migration 0006 | built, draft PR #13 (not merged) | `app/job_queue/` |
-| Lane 2: worker runtime (leases, request lock, budget reservation, pause policy, crash recovery) | built, draft PR #15 (not merged) | `app/worker_runtime/` |
-| Lane 3: scheduler, health check, Compose overlay, restore drill | built, draft PR #14 (not merged) | `app/job_scheduler/`, `infra/milestone5/` |
-| **Integration (this branch, `milestone-5-ops-integration`)** | built, draft PR, **contains lanes 1–3** | see below |
+| Lane 1: durable PostgreSQL job queue + migration 0006 | built; PR #13 closed, contained in #22 | `app/job_queue/` |
+| Lane 2: worker runtime (leases, request lock, budget reservation, pause policy, crash recovery) | built; PR #15 closed, contained in #22 | `app/worker_runtime/` |
+| Lane 3: scheduler, health check, Compose overlay, restore drill | built; PR #14 closed, contained in #22 | `app/job_scheduler/`, `infra/milestone5/` |
+| **Integration** (#19) + checks and PostgreSQL CI (#20) + cancel race fix (#21) | built, **draft PR #22** (review branch; the others are closed) | see below |
 | Live switch-over on the PC (migration 0006, worker + scheduler running, `RUN_MODE=queue`) | **not done**: founder step | docs/milestone-5-operations.md |
 | 24-hour reliability test | **not done**: needs the live switch-over | below, phase 5.2 |
 
-The lanes were built in parallel against the contract on the morning of 5 December. Their draft PRs target
-`milestone-5-contract`, which is already merged into `main`. The integration branch merges all three on top of
-current `main` (only the changelog conflicted) and adds the wiring. **Review order for the founder:** #13, #14, #15,
-then the integration PR. You can also review only the integration PR: it contains all three lanes, and merging it
-makes the lane PRs redundant.
+The lanes were built in parallel against the contract on the morning of 5 December. The founder chose draft
+PR #22 as the single review branch: it contains all three lanes, the integration and the follow-ups.
 
-## Phase 5.1 — Integration (this branch)
+## Phase 5.1 — Integration (in #22)
 
 Done, with tests:
 - `app.job_queue` offers `build_queue`, `build_schedule_source`, `default_queue` (the default
