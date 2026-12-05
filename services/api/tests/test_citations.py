@@ -124,3 +124,19 @@ def test_cited_excerpts_are_bounded_in_total(db, notes):
     assert all(len(c["text"]) <= brain.CITED_CHARS for c in cited)
     assert sum(len(c["text"]) for c in cited) <= brain.CITED_TOTAL
     assert "cut" in cited[0] and "shortened" in cited[0]["cut"]
+
+
+def test_research_and_qa_see_the_same_text_for_an_anchor(db, notes):
+    """Found in the second real run (request #33): QA got the whole cited section, Research only one
+    search piece of it, so QA failed the brief for facts Research was never shown."""
+    filler = "Context sentence about the platform history. " * 50  # ~2,300 characters
+    doc = brain.write_note(db, "note", "Branch rules",
+                           f"## Ruleset\n{filler}\nThe protect-main ruleset requires PRs and blocks force-push.",
+                           status="verified", verified_by="founder")
+    db.commit()
+    ctx = knowledge.select_context(db, None, "protect-main ruleset force-push")
+    items = [c for c in ctx if c["memory"] == "long-term" and c["anchor"] == f"{doc.source_path}#Ruleset"]
+    assert len(items) == 1  # one item per anchor, not one per search piece
+    assert "blocks force-push" in items[0]["body"]
+    cited = brain.resolve_citations(db, f"[source: {items[0]['anchor']}]")
+    assert cited[0]["text"] == items[0]["body"]  # identical text for Research and QA

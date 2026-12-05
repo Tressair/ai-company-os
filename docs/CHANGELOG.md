@@ -6,6 +6,8 @@
 - Requests #1, #14 and #23 accepted by the founder: three Decision notes written to `Company-Brain/Decisions/`. `Company-Brain` opened as its own Obsidian vault (the Tressair vault untouched).
 - Weekly review confirmed: Mondays 09:00 Europe/Rome (scheduled task, read-only report). See DECISION_LOG.
 - **First real end-to-end request with citations (#26, $0.28):** Director (GPT-6.2 Sol) planned Research → QA. Research cited anchors, flagged what it could not verify and proposed one memory note (waiting in `Proposals/`). QA checked every citation and failed all three rounds, so the request was blocked. QA was right about what it was shown: the citation lookup gave QA only the **first** search piece of a long section, cut to 1,200 characters, while Research had quoted later pieces with the same anchor.
+- **Second real run (#33, $0.25):** QA now saw whole sections, but Research still saw only one search piece per section, so QA failed the brief for facts Research was never shown (blocked after 3 rounds again).
+- **Fixed (second fix):** long-term memory items now carry the whole section behind each anchor (one item per anchor, up to 4,000 characters, 14,000 in total), the same text QA receives for a citation. Founder rules go up to 4,000 characters for the same reason. 1 new test (fails on the old code).
 - **Fixed:** QA now gets the whole cited section (all pieces with that heading, at most 4,000 characters each, 16,000 in total, shortened excerpts marked `cut`); the review prompt's limit was raised from 30,000 to 45,000 characters so citations are never cut off after a long result. 2 new tests reproduce the problem (they fail on the old code).
 
 ## 2026-12-05 — Milestone 3 hardening (overnight run, branch `milestone-3-hardening`, draft PR #4)
