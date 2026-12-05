@@ -160,8 +160,11 @@ Items from docs/CHATGPT_REVIEW_2026-12-05.md, section B. Built and tested in the
 - [x] B5 Claim-level labels: `[verified: source, date]` / `[assumption]` inside a note
 - [x] B6 Agents propose memory notes → approval → the founder verifies
 - [x] B7 Command Center second pass: Knowledge Base, Analytics, Workflow Engine graph (read-only)
-- [ ] Founder: merge PR #2 → PR #3 → PR #4; back up, apply migration 0005, `brain-sync` + `reindex`; run the PostgreSQL suite on the PC
-- [ ] Real end-to-end request (Director → Research → Developer → QA) that cites a verified claim and flags an assumption (costs API money: founder decision)
+- [x] Merged PR #2 → #3 → #4 (+ #5 test fix); on the PC: backup, migration 0005, `brain-sync` + `reindex`, PostgreSQL suite 124/124, dashboard build
+- [x] Requests #1, #14, #23 accepted (first Decision notes); `Company-Brain` opened in Obsidian; weekly review Mondays 09:00 scheduled
+- [x] First real end-to-end request with citations (#26, $0.28): blocked by QA, which exposed a citation-lookup bug (QA saw only the first piece of a long section); fixed, request to be resumed
+- [ ] Re-run #26 after the fix; founder reviews the memory proposal it made ("merge and branch-push policy not documented")
+- [ ] Remove the old database volume `ai-company_pgdata` (founder confirms; cannot be undone)
 - [ ] Later: Obsidian / GitHub / MCP pages, workflow editing, ESLint for the dashboard (needs new downloads)
 
 Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a throwaway PostgreSQL 16 + pgvector database in the cloud workspace. Dashboard: typecheck and production build pass.

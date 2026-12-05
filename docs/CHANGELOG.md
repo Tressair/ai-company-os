@@ -2,8 +2,16 @@
 
 ## 2026-12-05 — PR #4 follow-ups (branch `fix/pr4-followups`)
 Found while checking the merged PR #4 on the founder's PC.
-- Tests: every test now runs with mock agents. Before, a test that used only the database read `MODEL_MODE=live` from `.env` and failed (`test_at_most_two_proposals_per_step`). It could not spend money (tests have no keys and $0 caps), but the suite depended on the founder's `.env`. Now 123 passed + 1 skipped with `MODEL_MODE=live` in `.env`.
+- Tests: every test now runs with mock agents (set once in `tests/conftest.py`). PR #5 fixed the one test that read `MODEL_MODE=live` from `.env` (`test_at_most_two_proposals_per_step`); this makes the whole suite independent of `.env`, so a future test cannot hit the same problem. Tests could never spend money (no keys, $0 caps). After merging `main`: 125 passed + 1 skipped with `MODEL_MODE=live` in `.env`.
 - Workflow page: the mouse wheel scrolls the page instead of zooming the graph (zoom with the +/- buttons or a pinch). The canvas height follows the drawn graph, so there is no empty band. The zoom buttons sit in a row under the graph instead of covering a step. Checked in a browser against a throwaway preview (mock agents, test database): a request with a QA rework round and an approval-gated deploy.
+
+## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
+- PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
+- On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
+- Requests #1, #14 and #23 accepted by the founder: three Decision notes written to `Company-Brain/Decisions/`. `Company-Brain` opened as its own Obsidian vault (the Tressair vault untouched).
+- Weekly review confirmed: Mondays 09:00 Europe/Rome (scheduled task, read-only report). See DECISION_LOG.
+- **First real end-to-end request with citations (#26, $0.28):** Director (GPT-6.2 Sol) planned Research → QA. Research cited anchors, flagged what it could not verify and proposed one memory note (waiting in `Proposals/`). QA checked every citation and failed all three rounds, so the request was blocked. QA was right about what it was shown: the citation lookup gave QA only the **first** search piece of a long section, cut to 1,200 characters, while Research had quoted later pieces with the same anchor.
+- **Fixed:** QA now gets the whole cited section (all pieces with that heading, at most 4,000 characters each, 16,000 in total, shortened excerpts marked `cut`); the review prompt's limit was raised from 30,000 to 45,000 characters so citations are never cut off after a long result. 2 new tests reproduce the problem (they fail on the old code).
 
 ## 2026-12-05 — Milestone 3 hardening (overnight run, branch `milestone-3-hardening`, draft PR #4)
 Section B of docs/CHATGPT_REVIEW_2026-12-05.md, worked through in order. Nothing merged; the founder reviews.

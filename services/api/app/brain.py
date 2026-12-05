@@ -202,7 +202,8 @@ def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
 # ---------- citations ----------
 CITE = re.compile(r"\[source:\s*([^\]\n]{1,400}?)\s*\]", re.IGNORECASE)
 MAX_CITATIONS = 10
-CITED_CHARS = 1200
+CITED_CHARS = 4000  # per cited section (a section can span several search pieces with the same heading)
+CITED_TOTAL = 16000  # all cited excerpts together, so QA's prompt stays bounded
 _ANCHOR = re.compile(r"^(.+?\.md|knowledge:\d+)(?:#(.*))?$", re.IGNORECASE)
 
 
@@ -250,10 +251,23 @@ def find_anchor(db: Session, ref: str) -> tuple[KnowledgeDoc, KnowledgeChunk | N
     return doc, db.scalar(q.limit(1))
 
 
+def section_text(db: Session, doc: KnowledgeDoc, chunk: KnowledgeChunk | None) -> tuple[str, list]:
+    """The whole cited section: every search piece of the doc with the same heading, in order (long
+    sections are split into several pieces that share one anchor). No heading: the whole doc."""
+    if chunk is None or not chunk.heading:
+        return doc.body, (chunk.claims or []) if chunk is not None else []
+    pieces = list(db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id,
+                                                          KnowledgeChunk.heading == chunk.heading)
+                             .order_by(KnowledgeChunk.idx)))
+    claims = [c for p in pieces for c in (p.claims or [])]
+    return "".join(p.text for p in pieces), claims
+
+
 def resolve_citations(db: Session, *texts: str) -> list[dict]:
-    """Every distinct [source: <anchor>] in the texts, with the cited excerpt and its label, so QA can
-    check that the source exists and supports the claim. At most MAX_CITATIONS."""
-    out, seen = [], set()
+    """Every distinct [source: <anchor>] in the texts, with the whole cited section and its label, so QA
+    can check that the source exists and supports the claim. At most MAX_CITATIONS, each excerpt at most
+    CITED_CHARS and all together at most CITED_TOTAL characters (marked when cut)."""
+    out, seen, budget = [], set(), CITED_TOTAL
     for text in texts:
         for m in CITE.finditer(text or ""):
             ref = m.group(1).strip()
@@ -265,10 +279,14 @@ def resolve_citations(db: Session, *texts: str) -> list[dict]:
                 out.append({"anchor": ref, "found": False})
             else:
                 doc, chunk = hit
-                item = {"anchor": ref, "found": True, "label": label(doc),
-                        "text": (chunk.text if chunk is not None else doc.body)[:CITED_CHARS]}
-                if chunk is not None and chunk.claims:
-                    item["claims"] = chunk.claims
+                full, claims = section_text(db, doc, chunk)
+                limit = max(0, min(CITED_CHARS, budget))
+                item = {"anchor": ref, "found": True, "label": label(doc), "text": full[:limit]}
+                if len(full) > limit:
+                    item["cut"] = f"excerpt shortened to {limit} of {len(full)} characters"
+                budget -= len(item["text"])
+                if claims:
+                    item["claims"] = claims
                 out.append(item)
             if len(out) >= MAX_CITATIONS:
                 return out
