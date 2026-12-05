@@ -52,7 +52,8 @@ omit `workflow_id`. Sample payloads should set `sample: true`.
 
 In **Projects**, the Tressair panel shows when the snapshot was generated, pause state, and enabled,
 disabled, and late jobs. **Refresh snapshot** rereads the file. Export and replace the file separately
-to update the snapshot. The founder-authenticated endpoint returns the displayed fields and excludes
+to update the snapshot. A snapshot generated more than 24 hours ago shows an amber "may no longer
+match n8n" warning (`stale: true`, with `age_hours`). The founder-authenticated endpoint returns the displayed fields and excludes
 orders, approval data, action tokens, and execution payloads.
 
 Company-Brain uses its own Obsidian vault and sync. Keep the snapshot outside the vault index.
