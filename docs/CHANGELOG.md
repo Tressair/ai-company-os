@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
+- PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
+- On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
+- Requests #1, #14 and #23 accepted by the founder: three Decision notes written to `Company-Brain/Decisions/`. `Company-Brain` opened as its own Obsidian vault (the Tressair vault untouched).
+- Weekly review confirmed: Mondays 09:00 Europe/Rome (scheduled task, read-only report). See DECISION_LOG.
+- **First real end-to-end request with citations (#26, $0.28):** Director (GPT-6.2 Sol) planned Research → QA. Research cited anchors, flagged what it could not verify and proposed one memory note (waiting in `Proposals/`). QA checked every citation and failed all three rounds, so the request was blocked. QA was right about what it was shown: the citation lookup gave QA only the **first** search piece of a long section, cut to 1,200 characters, while Research had quoted later pieces with the same anchor.
+- **Fixed:** QA now gets the whole cited section (all pieces with that heading, at most 4,000 characters each, 16,000 in total, shortened excerpts marked `cut`); the review prompt's limit was raised from 30,000 to 45,000 characters so citations are never cut off after a long result. 2 new tests reproduce the problem (they fail on the old code).
+
 ## 2026-12-05 — Milestone 3 hardening (overnight run, branch `milestone-3-hardening`, draft PR #4)
 Section B of docs/CHATGPT_REVIEW_2026-12-05.md, worked through in order. Nothing merged; the founder reviews.
 - **B1 Stack audit** (docs/STACK_AUDIT.md): LiteLLM, LangGraph, Qdrant, Redis, MinIO and Langfuse are not installed, configured or used anywhere. Starting commit `50dbf1e`; 77 passed + 1 skipped on SQLite, 78/78 on a throwaway PostgreSQL 16 + pgvector database.

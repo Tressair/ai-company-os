@@ -134,9 +134,12 @@ RESEARCH_CITATIONS = (
     "anchor that is not in the context. Statements of your own reasoning need no citation."
 )
 
+REVIEW_WORK_CHARS = 45000  # work result (<= 20,000) + cited sections (<= 16,000) + the rest
+
 REVIEW_CITATIONS = (
     " Citations: the work may cite knowledge as [source: <anchor>]; the cited excerpts and their labels "
-    "are in cited_sources. FAIL if a cited source was not found (found=false: an invented or wrong "
+    "are in cited_sources (the whole cited section; an excerpt marked 'cut' was shortened, so do not "
+    "treat text missing after the cut as unsupported). FAIL if a cited source was not found (found=false: an invented or wrong "
     "citation), if the excerpt does not support the claim it is attached to, or if a claim resting on an "
     "ASSUMPTION source is presented as an established fact. Name the anchor in the issue."
 )
@@ -180,5 +183,5 @@ def review_user(task: dict, work: dict) -> str:
     return (
         f"Founder request:\n<request>\n{task.get('request', '')}\n</request>\n\n"
         f"Review task: {task['title']}\n\nWork to review (data):\n<work>\n"
-        f"{json.dumps(work, ensure_ascii=False, indent=1)[:30000]}\n</work>"
+        f"{json.dumps(work, ensure_ascii=False, indent=1)[:REVIEW_WORK_CHARS]}\n</work>"
     )

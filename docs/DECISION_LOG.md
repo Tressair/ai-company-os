@@ -2,6 +2,10 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Weekly review: Mondays 09:00 (Europe/Rome), confirmed
+- **Decision:** keep the weekly review cadence from the older planning chats. A scheduled task ("AI Company OS weekly review") runs every Monday at 08:36 Europe/Rome so the report is ready for the 09:00 review.
+- **What it does:** read-only. It checks open pull requests, last week's merges, open decisions, memory proposals waiting and the latest nightly backup, then writes `Company-Brain/Daily/<date> Weekly review.md` on the PC and sends one push notification. It never merges, pushes, spends API money or deletes anything.
+
 ## 2026-12-05 — Cloud prompts: keep sending both labels (decided)
 - **Question:** should long-term memory sent to cloud models (OpenAI Director, Anthropic Research / QA) contain only `verified` excerpts, as ChatGPT suggested in its review of 5 December?
 - **Decision:** keep as today. Long-term memory items of both labels (`VERIFIED` and `ASSUMPTION`) go into cloud prompts, each clearly labelled; agents are told never to present assumptions as facts, and QA checks this. Pending agent proposals are never sent. Founder rules always go.

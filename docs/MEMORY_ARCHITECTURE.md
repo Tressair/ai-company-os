@@ -37,7 +37,7 @@ Every search result and every long-term memory item carries:
 
 How agents use them:
 - Every agent is told to cite an anchor as `[source: <anchor>]` when a claim rests on a knowledge item. **Research** must cite every statement taken from the knowledge base, copy anchors exactly, write `(assumption)` before claims that rest on an ASSUMPTION item, and never cite an anchor it was not given.
-- Before **QA** reviews a step, the system finds every `[source: …]` in that step's result and in the results it built on (for example Research), looks each anchor up and gives QA the cited excerpt with its label (`cited_sources`, at most 10, 1,200 characters each). A citation that does not exist is passed as `found: false`.
+- Before **QA** reviews a step, the system finds every `[source: …]` in that step's result and in the results it built on (for example Research), looks each anchor up and gives QA the cited excerpt with its label (`cited_sources`, at most 10). QA gets the **whole cited section**: a long section is split into several search pieces that share one anchor, and all of them are joined (at most 4,000 characters per section and 16,000 in total; a shortened excerpt is marked `cut`). A citation that does not exist is passed as `found: false`.
 - QA is told to FAIL when a citation is invented or wrong, when the excerpt does not support the claim, or when an ASSUMPTION is presented as an established fact.
 
 ## Verified vs. assumption
