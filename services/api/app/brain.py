@@ -152,6 +152,79 @@ def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
     return out
 
 
+# ---------- citations ----------
+CITE = re.compile(r"\[source:\s*([^\]\n]{1,400}?)\s*\]", re.IGNORECASE)
+MAX_CITATIONS = 10
+CITED_CHARS = 1200
+_ANCHOR = re.compile(r"^(.+?\.md|knowledge:\d+)(?:#(.*))?$", re.IGNORECASE)
+
+
+def source_of(doc: KnowledgeDoc) -> str:
+    """Where a doc lives: vault-relative path for notes, repository path for project docs,
+    knowledge:<id> for founder rules / standing notes."""
+    if doc.source_path:
+        return doc.source_path
+    if doc.title.startswith("doc:"):
+        name = doc.title.removeprefix("doc:")
+        return name if name == "README.md" else f"docs/{name}"
+    return f"knowledge:{doc.id}"
+
+
+def anchor(doc: KnowledgeDoc, chunk: KnowledgeChunk | None) -> str:
+    """Citation anchor: source + heading, e.g. `Decisions/2026-12-05 Use pgvector.md#Why`."""
+    src = source_of(doc)
+    return f"{src}#{chunk.heading}" if chunk is not None and chunk.heading else src
+
+
+def label(doc: KnowledgeDoc) -> str:
+    return "VERIFIED" if doc.status == "verified" else "ASSUMPTION"
+
+
+def find_anchor(db: Session, ref: str) -> tuple[KnowledgeDoc, KnowledgeChunk | None] | None:
+    m = _ANCHOR.match(ref.strip())
+    if not m:
+        return None
+    src, heading = m.group(1), (m.group(2) or "").strip()
+    if src.lower().startswith("knowledge:"):
+        doc = db.get(KnowledgeDoc, int(src.split(":", 1)[1]))
+    elif src == "README.md" or src.startswith("docs/"):
+        doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.title == "doc:" + src.removeprefix("docs/"),
+                                                   KnowledgeDoc.source_path.is_(None)))
+    else:
+        doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.source_path == src))
+    if doc is None:
+        return None
+    q = select(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id).order_by(KnowledgeChunk.idx)
+    if heading:
+        chunk = db.scalar(q.where(KnowledgeChunk.heading == heading).limit(1))
+        if chunk is None:
+            return None  # the doc exists but has no such section: the citation is wrong
+        return doc, chunk
+    return doc, db.scalar(q.limit(1))
+
+
+def resolve_citations(db: Session, *texts: str) -> list[dict]:
+    """Every distinct [source: <anchor>] in the texts, with the cited excerpt and its label, so QA can
+    check that the source exists and supports the claim. At most MAX_CITATIONS."""
+    out, seen = [], set()
+    for text in texts:
+        for m in CITE.finditer(text or ""):
+            ref = m.group(1).strip()
+            if ref in seen:
+                continue
+            seen.add(ref)
+            hit = find_anchor(db, ref)
+            if hit is None:
+                out.append({"anchor": ref, "found": False})
+            else:
+                doc, chunk = hit
+                out.append({"anchor": ref, "found": True, "label": label(doc),
+                            "text": (chunk.text if chunk is not None else doc.body)[:CITED_CHARS]})
+            if len(out) >= MAX_CITATIONS:
+                return out
+    return out
+
+
 # ---------- hybrid search (exact identifiers + meaning) ----------
 HYBRID_MAX_K = 20
 MAX_IDENTIFIERS = 5
@@ -230,7 +303,8 @@ def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int
     """One bounded search for people and agents: exact identifier hits first, then sections found by
     meaning (or by keywords if the local model is unavailable). At most k results (<= HYBRID_MAX_K),
     at most 2 sections per doc. Each hit: doc, chunk, score, match ("exact" | "semantic" | "keyword"),
-    matched (identifiers found literally)."""
+    matched (identifiers found literally), anchor (citation: source#heading) and label (VERIFIED |
+    ASSUMPTION)."""
     k = max(1, min(k, HYBRID_MAX_K))
     query = query.strip()[:500]
     if not query:
@@ -242,7 +316,8 @@ def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int
             return
         seen.add(chunk.id)
         per_doc[doc.id] = per_doc.get(doc.id, 0) + 1
-        out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched)})
+        out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched),
+                    "anchor": anchor(doc, chunk), "label": label(doc)})
 
     for chunk, doc, matched in _exact(db, identifiers(query), project_id):
         take(chunk, doc, 1.0, "exact", matched)

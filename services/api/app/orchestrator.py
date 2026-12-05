@@ -402,8 +402,16 @@ class Orchestrator:
     def _work_of(self, target: Task) -> dict:
         arts = self.db.scalars(select(Artifact.uri).where(Artifact.task_id == target.id))
         report = self._latest_report(target)
-        return {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
+        work = {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
                 "artifacts": list(arts)}
+        # Citations: the work and the steps it built on (e.g. Research) may cite knowledge as
+        # [source: <anchor>]. QA gets each cited excerpt with its label to check it supports the claim.
+        by_key = {t.step_key: t for t in self.db.scalars(select(Task).where(Task.root_id == target.root_id))}
+        upstream = [self._latest_report(by_key[k]) for k in target.depends_on if k in by_key]
+        cited = brain.resolve_citations(self.db, report, *upstream)
+        if cited:
+            work["cited_sources"] = cited
+        return work
 
     def _apply_work(self, task: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
         summary = str(result.get("summary", "")).strip() or "(no summary)"

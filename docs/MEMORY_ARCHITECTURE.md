@@ -30,6 +30,16 @@ Plus **rules**: the founder rules and founder standing notes (`POST /knowledge`)
 
 Each item carries its layer (`memory`) and its label (`status`).
 
+## Citations (added 2026-12-05)
+Every search result and every long-term memory item carries:
+- an **anchor**: where it comes from, as `source#heading`. Vault notes use their vault-relative path (`Decisions/2026-12-05 Use pgvector.md#Why`), project docs their repository path (`docs/SECURITY.md#7. Backup and recovery`), founder rules `knowledge:<id>`, earlier requests `request #<id>`;
+- its **label**: `VERIFIED` or `ASSUMPTION`.
+
+How agents use them:
+- Every agent is told to cite an anchor as `[source: <anchor>]` when a claim rests on a knowledge item. **Research** must cite every statement taken from the knowledge base, copy anchors exactly, write `(assumption)` before claims that rest on an ASSUMPTION item, and never cite an anchor it was not given.
+- Before **QA** reviews a step, the system finds every `[source: …]` in that step's result and in the results it built on (for example Research), looks each anchor up and gives QA the cited excerpt with its label (`cited_sources`, at most 10, 1,200 characters each). A citation that does not exist is passed as `found: false`.
+- QA is told to FAIL when a citation is invented or wrong, when the excerpt does not support the claim, or when an ASSUMPTION is presented as an established fact.
+
 ## Verified vs. assumption
 - `verified` only when confirmed by the **founder**, a **passed test** or a **QA check** (`verified_by`). Anything else is stored as `assumption`, even if a writer asks for "verified".
 - Every agent prompt says: VERIFIED items are confirmed; ASSUMPTION items must never be presented as facts.

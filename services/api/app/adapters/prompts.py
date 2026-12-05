@@ -59,6 +59,8 @@ COMMON = (
     "Context items carry a memory layer (short-term = this request, working = recent requests of the "
     "project, long-term = company knowledge) and a status: VERIFIED items are confirmed; ASSUMPTION items "
     "are not - never present them as facts. "
+    "Knowledge items carry an anchor (source#heading). When a claim rests on one, cite it right after the "
+    "claim as [source: <anchor>], using only anchors you were given. "
     "Never include passwords, API keys or other credentials in your output."
 )
 
@@ -109,12 +111,28 @@ def to_steps(data: dict) -> list[dict]:
     return steps
 
 
+RESEARCH_CITATIONS = (
+    "\nCitations: every statement that comes from the knowledge base must end with "
+    "[source: <anchor>] copied exactly from the context item it comes from. If that item is an "
+    "ASSUMPTION, write '(assumption)' before the citation and do not present it as fact. Never cite an "
+    "anchor that is not in the context. Statements of your own reasoning need no citation."
+)
+
+REVIEW_CITATIONS = (
+    " Citations: the work may cite knowledge as [source: <anchor>]; the cited excerpts and their labels "
+    "are in cited_sources. FAIL if a cited source was not found (found=false: an invented or wrong "
+    "citation), if the excerpt does not support the claim it is attached to, or if a claim resting on an "
+    "ASSUMPTION source is presented as an established fact. Name the anchor in the issue."
+)
+
+
 def work_system(agent: dict) -> str:
     return (
         f"{COMMON}\n\nYou are the {agent['name']}. Role: {agent.get('role', '')}\n"
         "Do the task you are given. Return a one-paragraph summary for the next agent and the full "
         "result in body (Markdown). Be concise: keep body under about 1,200 words, use short lists, "
         "and cover only what the task asks."
+        + (RESEARCH_CITATIONS if agent.get("key") == "research" else "")
     )
 
 
@@ -135,6 +153,7 @@ def review_system(agent: dict) -> str:
         "one sentence each). Judge the evidence you were given (code, test output, results). Things "
         "that cannot be checked in this environment are not a reason to FAIL: list them as issues "
         "starting with 'Non-blocking:' and still PASS if everything that can be checked is right."
+        + REVIEW_CITATIONS
     )
 
 

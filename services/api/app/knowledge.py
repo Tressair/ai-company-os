@@ -82,7 +82,7 @@ def working_memory(db: Session, project_id: int | None, exclude_root: int | None
                            .order_by(Message.id.desc()).limit(1)) or r.result_summary
         state = "accepted by the founder" if r.status == "done" else "waiting for founder acceptance"
         out.append({"memory": "working", "knowledge": f"Earlier request #{r.id} ({state}): {r.title[:120]}",
-                    "body": report[:WORKING_CHARS]})
+                    "anchor": f"request #{r.id}", "body": report[:WORKING_CHARS]})
     return out
 
 
@@ -93,8 +93,8 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
     docs = list(db.scalars(select(KnowledgeDoc).where(
         or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id), KnowledgeDoc.kind == "rule")
         .order_by(KnowledgeDoc.id)))
-    ctx = [{"memory": "rules", "knowledge": d.title, "status": _label(d), "body": d.body[:NOTE_CHARS]}
-           for d in docs]
+    ctx = [{"memory": "rules", "knowledge": d.title, "status": _label(d), "anchor": brain.anchor(d, None),
+            "body": d.body[:NOTE_CHARS]} for d in docs]
     ctx += working_memory(db, project_id, exclude_root)
     if not query.strip():
         return ctx
@@ -105,8 +105,8 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
             continue
         text = chunk.text[:min(SECTION_CHARS, budget)]
         name = doc.title.removeprefix("doc:") + (f" — {chunk.heading}" if chunk.heading else "")
-        item = {"memory": "long-term", "knowledge": name, "status": _label(doc), "match": hit["match"],
-                "relevance": hit["score"], "body": text}
+        item = {"memory": "long-term", "knowledge": name, "status": _label(doc), "anchor": hit["anchor"],
+                "match": hit["match"], "relevance": hit["score"], "body": text}
         if hit["matched"]:
             item["matched"] = hit["matched"]
         ctx.append(item)

@@ -426,7 +426,8 @@ def search_brain(q: str = Query(min_length=2, max_length=500), project_key: str 
     hits = brain.hybrid_search(db, q, pid, k=k, min_score=0.0)
     return [schemas.SearchHit(doc_id=h["doc"].id, title=h["doc"].title, kind=h["doc"].kind,
                               status=h["doc"].status, heading=h["chunk"].heading, text=h["chunk"].text[:1500],
-                              score=h["score"], match=h["match"], matched=h["matched"]) for h in hits]
+                              score=h["score"], match=h["match"], matched=h["matched"], anchor=h["anchor"],
+                              label=h["label"], source=brain.source_of(h["doc"])) for h in hits]
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])
