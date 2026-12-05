@@ -177,6 +177,8 @@ API_DIR = Path(__file__).resolve().parents[1]
 def _run(tmp_path, *args):
     env = {"DATABASE_URL": f"sqlite:///{tmp_path / 'entrypoint.db'}", "PATH": os.environ.get("PATH", ""),
            "MODEL_MODE": "mock", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": ""}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]  # Windows needs this to initialize Winsock.
     return subprocess.run([sys.executable, "-m", *args], capture_output=True, text=True, timeout=60,
                           env=env, cwd=str(API_DIR))
 
