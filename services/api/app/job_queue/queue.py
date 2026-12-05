@@ -95,18 +95,27 @@ class SqlJobQueue:
     def cancel(self, job_id: int, reason: str) -> Job:
         """Stop a job that has not finished. A worker holding its lease gets StaleLease on its next
         heartbeat / complete / fail. Cancelling a finished job changes nothing (it is returned as it is)."""
+        job, _ = self._cancel(job_id, reason, (JobState.QUEUED.value, JobState.LEASED.value))
+        return job
+
+    def cancel_queued(self, job_id: int, reason: str) -> Job | None:
+        """Cancel only if the job is still queued when the database applies the update."""
+        job, changed = self._cancel(job_id, reason, (JobState.QUEUED.value,))
+        return job if changed else None
+
+    def _cancel(self, job_id: int, reason: str, states: tuple[str, ...]) -> tuple[Job, bool]:
         now = self._now()
         with self._sessions() as s, s.begin():
-            row = s.get(JobRow, job_id, with_for_update=True)
+            result = s.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id, JobRow.state.in_(states))
+                .values(state=JobState.CANCELLED.value, last_error=f"cancelled: {reason}"[:MAX_ERROR_CHARS],
+                        finished_at=now, updated_at=now, **_NO_LEASE)
+            )
+            row = s.get(JobRow, job_id)
             if row is None:
                 raise KeyError(f"job {job_id} not found")
-            if row.state in (JobState.QUEUED.value, JobState.LEASED.value):
-                row.state = JobState.CANCELLED.value
-                row.last_error = f"cancelled: {reason}"[:MAX_ERROR_CHARS]
-                row.finished_at = now
-                row.lease_token = row.lease_owner = row.lease_expires_at = None
-                row.updated_at = now
-            return row_to_job(row)
+            return row_to_job(row), result.rowcount == 1
 
     # ---- working ---------------------------------------------------------------------------------
     def claim(self, worker_id: str, kinds: list[str] | None = None, lease_seconds: int = 300) -> Lease | None:

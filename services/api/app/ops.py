@@ -111,14 +111,10 @@ def cancel_job(db: Session, job_id: int, actor: str, reason: str = "") -> dict[s
     _require(db)
     from .job_queue import SqlJobQueue
     q = SqlJobQueue(_sf(db))
-    job = q.get(job_id)
+    job = q.cancel_queued(job_id, reason or f"cancelled by {actor}")
     if job is None:
-        raise KeyError(f"job {job_id} not found")
-    if job.state != JobState.QUEUED:
-        # A leased job is running a step right now; cutting it off would throw that step's work away.
-        raise ValueError(f"job {job_id} is {job.state.value}: only queued jobs can be cancelled "
+        raise ValueError(f"job {job_id}: only queued jobs can be cancelled "
                          "(use the pause switch to stop a running job after its current step)")
-    job = q.cancel(job_id, reason or f"cancelled by {actor}")
     record(db, actor, "job.cancelled", f"job:{job_id}", {"kind": job.kind, "reason": reason})
     db.commit()
     return {"id": job.id, "state": job.state.value}
@@ -135,7 +131,7 @@ def emergency_stop(db: Session, actor: str, reason: str = "") -> dict[str, Any]:
         queued = db.scalars(select(JobRow.id).where(JobRow.state == JobState.QUEUED.value)).all()
         db.commit()  # end this read before another connection writes (SQLite would wait on it)
         for jid in queued:
-            if q.cancel(jid, reason).state == JobState.CANCELLED:
+            if q.cancel_queued(jid, reason) is not None:
                 cancelled.append(jid)
         running = db.scalars(select(JobRow.id).where(JobRow.state == JobState.LEASED.value)).all()
     else:
