@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 lane 2: worker runtime (branch `milestone-5-worker-runtime`, draft PR)
+- New standalone worker `python -m app.worker_runtime` (`services/api/app/worker_runtime/`, docs/WORKER_RUNTIME.md): claims `request.run` jobs from the JobQueue, runs them through the unchanged Orchestrator, renews its lease with a heartbeat, and completes or fails the job. A lost lease (`StaleLease`) stops the worker without writing results. Not wired in yet: `runner.py` and the API are unchanged.
+- Pause: no job is claimed while paused; a running job finishes its current step, then is requeued (default) or cancelled (`WORKER_PAUSE_POLICY`, founder decision).
+- Spend caps with several workers: every model call reserves its worst-case cost under a shared lock before it is sent, so workers together can never cross the per-request, daily or monthly cap. Blocked requests (budget, provider account problem, cut-off answer) fail the job without retry.
+- One worker per request (lock row in `settings`, no migration). A worker killed mid-step is recovered by the next one; a killed Developer step continues its `agent/*` branch and existing draft PR (no duplicates).
+- Tests: 29 new (`tests/test_worker_runtime*.py`, in-memory fake queue, fake models / `gh` / Docker, local git repo). Full suite 155 passed + 1 skipped on SQLite, 156 passed on a throwaway PostgreSQL 16 + pgvector database.
+
 ## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
 - PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
 - On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
