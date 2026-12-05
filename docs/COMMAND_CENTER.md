@@ -44,7 +44,16 @@ browser ──► Next.js dashboard (127.0.0.1:3000) ──/api/*──► Core 
 | Activity Feed | The audit log, live, with filters and search |
 | System Settings | Pause switch, spending limits with meters, system state (worker, database, uptime) |
 
-Workflow Engine, Knowledge Base, Obsidian, GitHub, MCP and Analytics show a plain "coming in the second pass" page instead of invented data.
+## Pages (second pass, 2026-12-05)
+
+| Page | What it does |
+|---|---|
+| Workflow Engine | Pick a request; see it as a graph: Director → each real step → QA reviews → rework loops → Founder review. Node state, timing and the event list come from the tasks table and the audit log (`GET /workflow/{id}`), reloaded on every live event for that request. The edge into a step that is working right now is animated. Long plans wrap into rows of four. Click a step for its events, summary and time taken. Read-only: workflow editing comes last. |
+| Knowledge Base | Index status (docs, sections, verified share, search mode, last sync, warning when a `reindex` is needed); hybrid search showing each result's citation anchor, label, match type (exact / meaning / keyword) and claim-level labels; docs and notes with filters and one-click Confirm / Mark assumption; agent proposals waiting; Sync now (shows unreadable notes when the sync stops and the index is kept). |
+| Analytics | 7 / 30 / 90 days: requests, steps, QA pass rate, run times, API calls and estimated spend; per-day charts for work and cost; usage by provider; cost by agent; steps by status; knowledge by kind and label, proposals waiting; failures. |
+| Approvals | Memory-note proposals are shown as title, vault path and excerpt, with what approve / reject will do. |
+
+Obsidian, GitHub and MCP still show a plain "coming later" page instead of invented data.
 
 ## API added for the dashboard
 
@@ -54,6 +63,9 @@ Workflow Engine, Knowledge Base, Obsidian, GitHub, MCP and Analytics show a plai
 | `GET /events` | Server-sent events from the audit log (`?after=<id>`, `Last-Event-ID`; `?once=true` returns one batch) |
 | `GET /analytics?days=7` | Totals counted from the database |
 | `GET /system` | Now also shows the background worker (running, queued) |
+| `GET /workflow/{root_id}` | One request as a graph: nodes (steps + Director + Founder), edges (plan, depends, reviews, rework, report), audit events (second pass) |
+| `GET /brain/status`, `GET /brain/search` | Knowledge Base page (see MEMORY_ARCHITECTURE.md) |
+| `GET /analytics` | Now also `api_usage.by_agent` and `knowledge.proposals_pending` |
 
 ## Known limits
 

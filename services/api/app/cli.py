@@ -3,7 +3,9 @@
   uv run python -m app.cli seed      add the founding agents, projects, integrations (idempotent)
   uv run python -m app.cli check     show database type and row counts
   uv run python -m app.cli load-docs copy docs/*.md + README.md into the knowledge base (re-run after edits)
-  uv run python -m app.cli brain-sync read the Company-Brain vault again (after editing notes in Obsidian)
+  uv run python -m app.cli brain-sync read the Company-Brain vault again (after editing notes in Obsidian);
+                                     all or nothing: an unreadable note keeps the last valid index
+  uv run python -m app.cli brain-status show what the search index holds and which model built it
   uv run python -m app.cli reindex   rebuild all search chunks + embeddings (e.g. after changing the model)
 """
 import sys
@@ -27,7 +29,11 @@ def main(argv: list[str]) -> int:
             print("knowledge docs:", load_docs(db, actor="founder:cli"))
             return 0
         if cmd == "brain-sync":
-            print("vault:", brain.sync_vault(db, actor="founder:cli"))
+            result = brain.sync_vault(db, actor="founder:cli", allow_empty="--allow-empty" in argv)
+            print("vault:", result)
+            return 1 if result.get("error") else 0
+        if cmd == "brain-status":
+            print("index:", brain.index_status(db))
             return 0
         if cmd == "reindex":
             print("chunks indexed:", brain.reindex_all(db))

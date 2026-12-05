@@ -118,9 +118,15 @@ export interface Analytics {
   api_usage: {
     calls: number;
     by_provider: { provider: string; calls: number; input_tokens: number; output_tokens: number; cost_usd: number }[];
+    by_agent?: { agent: string; calls: number; cost_usd: number }[];
   };
   costs: { spent_today_usd: number; spent_month_usd: number; caps: Caps; estimated: boolean };
-  knowledge: { by_kind: Record<string, number>; by_status: Record<string, number>; updated_in_window: number };
+  knowledge: {
+    by_kind: Record<string, number>;
+    by_status: Record<string, number>;
+    updated_in_window: number;
+    proposals_pending?: number;
+  };
   system: {
     api_started_at: string;
     uptime_seconds: number;
@@ -129,4 +135,93 @@ export interface Analytics {
     runner: { running: number | null; queued: number[] };
   };
   daily: { day: string; requests: number; steps_done: number; steps_failed: number; cost_usd: number; calls: number }[];
+}
+
+export interface Claim {
+  text: string;
+  label: string; // verified | assumption
+  source?: string;
+  date?: string;
+  note?: string;
+}
+
+export interface SearchHit {
+  doc_id: number;
+  title: string;
+  kind: string;
+  status: string;
+  heading: string;
+  text: string;
+  score: number;
+  match: string; // exact | semantic | keyword
+  matched: string[];
+  anchor: string;
+  label: string; // VERIFIED | ASSUMPTION
+  source: string;
+  claims: Claim[];
+}
+
+export interface KnowledgeDoc {
+  id: number;
+  scope: string;
+  project_id: number | null;
+  title: string;
+  body: string;
+  tags: string[];
+  version: number;
+  updated_at: string;
+  kind: string;
+  status: string;
+  verified_by: string | null;
+  source_path: string | null;
+}
+
+export interface BrainStatus {
+  docs: number;
+  chunks: number;
+  embedded_chunks: number;
+  by_status: Record<string, number>;
+  by_kind: Record<string, number>;
+  index_model: string | null;
+  index_updated: string | null;
+  current_model: string | null;
+  semantic: boolean;
+  reindex_needed: boolean;
+  last_sync: { at: string; ok: boolean; details: Record<string, unknown> } | null;
+}
+
+export interface SyncResult {
+  added: string[];
+  updated: string[];
+  renamed: [string, string][];
+  removed: string[];
+  unchanged: number;
+  refused: string[];
+  errors: { path: string; error: string }[];
+  error?: string;
+  index_kept?: boolean;
+}
+
+export interface WorkflowNode {
+  id: string;
+  type: string; // director | work | review | founder
+  label: string;
+  agent: string | null;
+  status: string;
+  round?: number;
+  attempts?: number;
+  summary?: string;
+  task_id?: number;
+  action?: string | null;
+  pending_approvals?: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+  events?: number;
+}
+
+export interface WorkflowGraph {
+  root: { id: number; title: string; status: string; project_id: number; created_at: string; summary: string };
+  nodes: WorkflowNode[];
+  edges: { source: string; target: string; kind: string }[];
+  events: { id: number; ts: string; actor: string; action: string; step: string | null; details: Record<string, unknown> }[];
 }

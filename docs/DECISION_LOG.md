@@ -2,6 +2,12 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Cloud prompts: keep sending both labels (decided)
+- **Question:** should long-term memory sent to cloud models (OpenAI Director, Anthropic Research / QA) contain only `verified` excerpts, as ChatGPT suggested in its review of 5 December?
+- **Decision:** keep as today. Long-term memory items of both labels (`VERIFIED` and `ASSUMPTION`) go into cloud prompts, each clearly labelled; agents are told never to present assumptions as facts, and QA checks this. Pending agent proposals are never sent. Founder rules always go.
+- **Reason:** agents can use recent, still-unconfirmed lessons as long as they flag them; QA citation checks catch assumptions presented as facts.
+- **Consequence:** no code change. Revisit if sensitive notes start going into the vault (option: verified-only for cloud providers).
+
 ## 2026-12-05 — Command Center: local dashboard, built in two passes
 - **Decision:** Next.js dashboard on this PC only (localhost). First pass: background runs, live events, cookie sign-in, analytics totals and seven working pages. Second pass: Workflow Engine, Analytics, Knowledge / Obsidian, GitHub, MCP; workflow editing last. Phone access comes with step 5, over a private network (Tailscale).
 - **Reason:** useful pages first; the animated workflow graph must be driven by real events, so the event stream had to exist before it.

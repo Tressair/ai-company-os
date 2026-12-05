@@ -151,6 +151,21 @@ Docs: docs/MEMORY_ARCHITECTURE.md.
 
 Docs: docs/COMMAND_CENTER.md.
 
+## Progress on milestone 3 hardening + Command Center second pass (overnight run 2026-12-05, draft PR #4)
+Items from docs/CHATGPT_REVIEW_2026-12-05.md, section B. Built and tested in the cloud workspace; waiting for the founder's review and merge.
+- [x] B1 Stack audit: LiteLLM, LangGraph, Qdrant, Redis, MinIO, Langfuse not used anywhere (docs/STACK_AUDIT.md)
+- [x] B2 Sync robustness: content hash, no re-embedding of unchanged notes, rename and delete handled, an incomplete scan keeps the last valid index; backup and rebuild steps documented
+- [x] B3 Hybrid search: exact identifiers (`#23`, `protect-main`, branch names) + meaning, one bounded function for the API and the agents
+- [x] B4 Citations: anchors (`path#heading`) and labels everywhere; Research cites; QA gets the cited excerpts and checks them
+- [x] B5 Claim-level labels: `[verified: source, date]` / `[assumption]` inside a note
+- [x] B6 Agents propose memory notes → approval → the founder verifies
+- [x] B7 Command Center second pass: Knowledge Base, Analytics, Workflow Engine graph (read-only)
+- [ ] Founder: merge PR #2 → PR #3 → PR #4; back up, apply migration 0005, `brain-sync` + `reindex`; run the PostgreSQL suite on the PC
+- [ ] Real end-to-end request (Director → Research → Developer → QA) that cites a verified claim and flags an assumption (costs API money: founder decision)
+- [ ] Later: Obsidian / GitHub / MCP pages, workflow editing, ESLint for the dashboard (needs new downloads)
+
+Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a throwaway PostgreSQL 16 + pgvector database in the cloud workspace. Dashboard: typecheck and production build pass.
+
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.

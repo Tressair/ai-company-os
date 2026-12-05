@@ -15,9 +15,11 @@ from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
 from .config import settings
-from .models import Agent, Approval, Artifact, Message, Project, Task, as_utc, utcnow
+from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
 
 ROOT_STOPPED = {"review", "done", "failed", "blocked"}
+MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
+MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
 CONTEXT_RESULT_CHARS = 24000  # all earlier-step results together (keeps prompts and cost bounded)
 
@@ -123,6 +125,8 @@ class Orchestrator:
         approval.decided_by = actor
         approval.decided_at = utcnow()
         approval.note = note
+        if approval.action_type == MEMORY_ACTION:
+            return self._decide_memory(approval, actor, note)
         task = approval.task
         root = self.db.get(Task, task.root_id)
         record(self.db, actor, "approval.decided", f"approval:{approval.id}",
@@ -141,10 +145,37 @@ class Orchestrator:
             self._launch(root.id)
         return approval
 
+    def _decide_memory(self, approval: Approval, actor: str, note: str) -> Approval:
+        """A proposed note: approve = verified and moved to its folder; reject = moved to
+        Proposals/Rejected and dropped from the index. The request itself is not affected."""
+        doc = self.db.get(KnowledgeDoc, approval.details.get("doc_id") or 0)
+        record(self.db, actor, "approval.decided", f"approval:{approval.id}",
+               {"decision": approval.status, "task": approval.task_id, "action": MEMORY_ACTION, "note": note})
+        if doc is None or doc.kind != "proposal":
+            approval.note = (note + " (the proposed note no longer exists)").strip()
+        else:
+            try:
+                if approval.status == "approved":
+                    brain.approve_proposal(self.db, doc, actor, note)
+                    approval.details = {**approval.details, "path": doc.source_path}
+                else:
+                    brain.reject_proposal(self.db, doc, actor, note)
+            except (brain.BrainError, OSError) as e:
+                self.db.rollback()
+                raise OrchestratorError(f"could not update the proposed note: {e}") from e
+        self.db.commit()
+        return approval
+
     def expire_approvals(self) -> int:
         now = utcnow()
         count = 0
         for a in list(self.db.scalars(select(Approval).where(Approval.status == "pending"))):
+            if as_utc(a.expires_at) <= now and a.action_type == MEMORY_ACTION:
+                # an unanswered proposal just stays an unapproved assumption in Proposals/
+                a.status, a.decided_by, a.decided_at = "expired", "system", now
+                record(self.db, "system", "approval.expired", f"approval:{a.id}", {"task": a.task_id})
+                count += 1
+                continue
             if as_utc(a.expires_at) <= now:
                 a.status = "expired"
                 a.decided_by = "system"
@@ -343,7 +374,8 @@ class Orchestrator:
             return False
         if d.outcome == "allow":
             return True
-        approvals = list(self.db.scalars(select(Approval).where(Approval.task_id == task.id)))
+        approvals = list(self.db.scalars(select(Approval).where(  # memory-note approvals never clear an action
+            Approval.task_id == task.id, Approval.action_type != MEMORY_ACTION)))
         if any(a.status == "approved" for a in approvals):
             return True
         if any(a.status == "pending" for a in approvals):
@@ -402,8 +434,16 @@ class Orchestrator:
     def _work_of(self, target: Task) -> dict:
         arts = self.db.scalars(select(Artifact.uri).where(Artifact.task_id == target.id))
         report = self._latest_report(target)
-        return {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
+        work = {"title": target.title, "summary": target.result_summary, "result": (report or "")[:20000],
                 "artifacts": list(arts)}
+        # Citations: the work and the steps it built on (e.g. Research) may cite knowledge as
+        # [source: <anchor>]. QA gets each cited excerpt with its label to check it supports the claim.
+        by_key = {t.step_key: t for t in self.db.scalars(select(Task).where(Task.root_id == target.root_id))}
+        upstream = [self._latest_report(by_key[k]) for k in target.depends_on if k in by_key]
+        cited = brain.resolve_citations(self.db, report, *upstream)
+        if cited:
+            work["cited_sources"] = cited
+        return work
 
     def _apply_work(self, task: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
         summary = str(result.get("summary", "")).strip() or "(no summary)"
@@ -412,6 +452,7 @@ class Orchestrator:
                   payload={k: v for k, v in result.items() if k != "body"})
         for art in result.get("artifacts", []) or []:
             self.db.add(Artifact(task_id=task.id, kind=art.get("kind", "file"), uri=str(art["uri"])))
+        self._propose_notes(task, agent, result.get("proposed_notes") or [])
         if task.action:
             record(self.db, f"agent:{agent.key}", "action.executed", f"task:{task.id}",
                    {"action": task.action, "simulated": bool(result.get("simulated"))})
@@ -421,6 +462,30 @@ class Orchestrator:
             if task.step_key in dep.depends_on and dep.status == "todo":
                 self._msg(dep, agent.key, "handoff", f"Input ready from '{task.title}': {summary[:300]}",
                           to_agent=dep.assignee_key, payload={"from_task": task.id})
+
+    def _propose_notes(self, task: Task, agent: Agent, proposals: list) -> None:
+        """Agents may propose notes for long-term memory. Each one lands in Proposals/ as an assumption
+        with a low-risk approval for the founder; the request carries on without waiting."""
+        root = self.db.get(Task, task.root_id)
+        for p in [p for p in proposals if isinstance(p, dict)][:MAX_PROPOSALS]:
+            try:
+                doc = brain.propose_note(self.db, agent.key, p.get("title", ""), p.get("body", ""),
+                                         kind=str(p.get("kind") or "note"), project=root.project.key,
+                                         request_id=root.id)
+            except brain.BrainError as e:
+                record(self.db, f"agent:{agent.key}", "brain.proposal_refused", f"task:{task.id}",
+                       {"reason": str(e)[:200]})
+                continue
+            approval = Approval(
+                task_id=task.id, requested_by=agent.key, action_type=MEMORY_ACTION, risk="low",
+                details={"doc_id": doc.id, "path": doc.source_path, "title": doc.title, "request": root.title,
+                         "excerpt": doc.body[:600], "reversible": True,
+                         "reason": "Agent proposes a note for long-term memory; approve to mark it verified."},
+                expires_at=utcnow() + timedelta(hours=settings.approval_ttl_hours))
+            self.db.add(approval)
+            self.db.flush()
+            record(self.db, f"agent:{agent.key}", "approval.requested", f"approval:{approval.id}",
+                   {"task": task.id, "action": MEMORY_ACTION, "risk": "low", "doc": doc.id})
 
     def _apply_review(self, task: Task, root: Task, agent: Agent, result: dict, by_key: dict[str, Task]) -> None:
         verdict = str(result["verdict"]).upper()

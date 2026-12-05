@@ -195,7 +195,7 @@ def test_openai_usage_counts_cached_separately(db):
     fake = FakeOpenAI()
     strategy = {"key": "strategy", "name": "Strategy Agent", "role": "", "model_provider": "openai", "model_id": ""}
     out = OpenAIAdapter(Meter(db), client=fake).execute(strategy, TASK, [])
-    assert out == {"summary": "s", "body": "b", "simulated": False}
+    assert out == {"summary": "s", "body": "b", "simulated": False, "proposed_notes": []}
     assert fake.calls[0]["model"] == settings.openai_default_model
     assert fake.calls[0]["text"]["format"]["strict"] is True
     row = db.query(ModelUsage).one()

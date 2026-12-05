@@ -5,12 +5,12 @@ import json
 import time
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, control, pricing, runner, schemas
+from . import analytics, brain, budget, control, pricing, runner, schemas, workflow
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -150,6 +150,15 @@ def _task_detail(db: Session, task: Task) -> schemas.TaskDetail:
         subtasks=[schemas.TaskOut.model_validate(t) for t in subtasks],
         approvals=[schemas.ApprovalOut.model_validate(a) for a in approvals],
     )
+
+
+@app.get("/workflow/{root_id}")
+def get_workflow(root_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """One request as a graph (steps, dependencies, review and rework links) with its audit events."""
+    g = workflow.graph(db, root_id)
+    if g is None:
+        raise HTTPException(404, "request not found")
+    return g
 
 
 @app.get("/health")
@@ -402,21 +411,32 @@ def write_brain_note(body: schemas.NoteIn, db: Session = Depends(get_db), actor:
 
 
 @app.post("/brain/sync")
-def sync_brain(db: Session = Depends(get_db), actor: str = Depends(require_founder)):
-    """Read the vault again (after editing notes in Obsidian)."""
-    return brain.sync_vault(db, actor)
+def sync_brain(allow_empty: bool = False, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    """Read the vault again (after editing notes in Obsidian). All or nothing: if the vault cannot be read
+    completely, nothing changes, the last valid index is kept and the answer is 409 with the reason."""
+    result = brain.sync_vault(db, actor, allow_empty=allow_empty)
+    if result.get("error"):
+        return JSONResponse(status_code=409, content=result)
+    return result
+
+
+@app.get("/brain/status")
+def brain_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Index size, labels, which embedding model built it, last sync (Knowledge Base page)."""
+    return brain.index_status(db)
 
 
 @app.get("/brain/search", response_model=list[schemas.SearchHit])
 def search_brain(q: str = Query(min_length=2, max_length=500), project_key: str | None = None,
                  k: int = Query(6, ge=1, le=20), db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Hybrid search: exact identifiers (`#23`, `protect-main`, `agent/req-23-implement`) first, then
+    sections found by meaning (keywords if the local model is unavailable). Same function the agents use."""
     pid = _project(db, project_key).id if project_key else None
-    hits = brain.search(db, q, pid, k=k, min_score=0.0)
-    if hits is None:
-        raise HTTPException(503, "semantic search unavailable (local embedding model not loaded)")
+    hits = brain.hybrid_search(db, q, pid, k=k, min_score=0.0)
     return [schemas.SearchHit(doc_id=h["doc"].id, title=h["doc"].title, kind=h["doc"].kind,
                               status=h["doc"].status, heading=h["chunk"].heading, text=h["chunk"].text[:1500],
-                              score=h["score"]) for h in hits]
+                              score=h["score"], match=h["match"], matched=h["matched"], anchor=h["anchor"],
+                              label=h["label"], source=brain.source_of(h["doc"]), claims=h["claims"]) for h in hits]
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

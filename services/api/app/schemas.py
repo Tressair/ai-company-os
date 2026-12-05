@@ -169,6 +169,12 @@ class SearchHit(BaseModel):
     heading: str
     text: str
     score: float
+    match: str = "semantic"  # exact | semantic | keyword
+    matched: list[str] = Field(default_factory=list)  # identifiers found literally
+    anchor: str = ""  # citation: source#heading, e.g. "Decisions/2026-12-05 Use pgvector.md#Why"
+    label: str = ""  # VERIFIED | ASSUMPTION
+    source: str = ""  # vault path, repository path (docs/...) or knowledge:<id>
+    claims: list[dict] = Field(default_factory=list)  # claim-level labels inside this section
 
 
 class LoginIn(BaseModel):
