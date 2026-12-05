@@ -12,7 +12,7 @@ import { cx } from "./ui";
 export const NAV = [
   { href: "/", label: "Command Center", icon: "command" },
   { href: "/agents", label: "AI Agents", icon: "agents" },
-  { href: "/workflow", label: "Workflow Engine", icon: "workflow", later: true },
+  { href: "/workflow", label: "Workflow Engine", icon: "workflow" },
   { href: "/projects", label: "Projects", icon: "projects" },
   { href: "/tasks", label: "Task Manager", icon: "tasks" },
   { href: "/knowledge", label: "Knowledge Base", icon: "knowledge" },
@@ -21,7 +21,7 @@ export const NAV = [
   { href: "/mcp", label: "MCP Integrations", icon: "mcp", later: true },
   { href: "/activity", label: "Activity Feed", icon: "activity" },
   { href: "/approvals", label: "Approvals", icon: "approvals" },
-  { href: "/analytics", label: "Analytics", icon: "analytics", later: true },
+  { href: "/analytics", label: "Analytics", icon: "analytics" },
   { href: "/settings", label: "System Settings", icon: "settings" },
 ];
 

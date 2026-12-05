@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, control, pricing, runner, schemas
+from . import analytics, brain, budget, control, pricing, runner, schemas, workflow
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -150,6 +150,15 @@ def _task_detail(db: Session, task: Task) -> schemas.TaskDetail:
         subtasks=[schemas.TaskOut.model_validate(t) for t in subtasks],
         approvals=[schemas.ApprovalOut.model_validate(a) for a in approvals],
     )
+
+
+@app.get("/workflow/{root_id}")
+def get_workflow(root_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """One request as a graph (steps, dependencies, review and rework links) with its audit events."""
+    g = workflow.graph(db, root_id)
+    if g is None:
+        raise HTTPException(404, "request not found")
+    return g
 
 
 @app.get("/health")

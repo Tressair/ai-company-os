@@ -43,7 +43,7 @@ def summary(db: Session, days: int = 7) -> dict:
             durations.append((_utc(last) - _utc(root.created_at)).total_seconds())
     # API usage
     usage_rows = db.execute(select(ModelUsage.ts, ModelUsage.provider, ModelUsage.input_tokens,
-                                   ModelUsage.output_tokens, ModelUsage.cost_usd)
+                                   ModelUsage.output_tokens, ModelUsage.cost_usd, ModelUsage.agent_key)
                             .where(ModelUsage.ts >= since)).all()
     # failures and knowledge
     failures = dict(db.execute(select(AuditLog.action, func.count()).where(
@@ -67,7 +67,11 @@ def summary(db: Session, days: int = 7) -> dict:
         if k in series:
             series[k]["steps_done" if status == "done" else "steps_failed"] += 1
     by_provider: dict[str, dict] = {}
-    for ts, provider, tin, tout, cost in usage_rows:
+    by_agent: dict[str, dict] = {}
+    for ts, provider, tin, tout, cost, agent_key in usage_rows:
+        a = by_agent.setdefault(agent_key or "?", {"agent": agent_key or "?", "calls": 0, "cost_usd": 0.0})
+        a["calls"] += 1
+        a["cost_usd"] += float(cost or 0)
         k = _utc(ts).date().isoformat()
         if k in series:
             series[k]["cost_usd"] += float(cost or 0)
@@ -80,8 +84,11 @@ def summary(db: Session, days: int = 7) -> dict:
         p["cost_usd"] += float(cost or 0)
     for s in series.values():
         s["cost_usd"] = round(s["cost_usd"], 4)
-    for p in by_provider.values():
+    for p in list(by_provider.values()) + list(by_agent.values()):
         p["cost_usd"] = round(p["cost_usd"], 4)
+    # memory: agent proposals waiting for the founder, verified share
+    memory_pending = db.scalar(select(func.count()).select_from(Approval).where(
+        Approval.status == "pending", Approval.action_type == "memory_note")) or 0
 
     spend = budget.summary(db)
     return {
@@ -100,10 +107,12 @@ def summary(db: Session, days: int = 7) -> dict:
                               "avg": round(sum(durations) / len(durations), 1) if durations else None,
                               "max": round(max(durations), 1) if durations else None},
         "failures": failures,
-        "api_usage": {"calls": len(usage_rows), "by_provider": sorted(by_provider.values(), key=lambda p: -p["calls"])},
+        "api_usage": {"calls": len(usage_rows), "by_provider": sorted(by_provider.values(), key=lambda p: -p["calls"]),
+                      "by_agent": sorted(by_agent.values(), key=lambda a: -a["cost_usd"])},
         "costs": {"spent_today_usd": spend["spent_today_usd"], "spent_month_usd": spend["spent_month_usd"],
                   "caps": spend["caps"], "estimated": True},
-        "knowledge": {"by_kind": kinds, "by_status": statuses, "updated_in_window": knowledge_updates},
+        "knowledge": {"by_kind": kinds, "by_status": statuses, "updated_in_window": knowledge_updates,
+                      "proposals_pending": memory_pending},
         "system": {"api_started_at": STARTED_AT.isoformat(),
                    "uptime_seconds": int((now - STARTED_AT).total_seconds()),
                    "database": db.bind.dialect.name, "paused": control.is_paused(db), "runner": runner.state()},
