@@ -48,7 +48,7 @@ browser ──► Next.js dashboard (127.0.0.1:3000) ──/api/*──► Core 
 
 | Page | What it does |
 |---|---|
-| Workflow Engine | Pick a request; see it as a graph: Director → each real step → QA reviews → rework loops → Founder review. Node state, timing and the event list come from the tasks table and the audit log (`GET /workflow/{id}`), reloaded on every live event for that request. The edge into a step that is working right now is animated. Long plans wrap into rows of four. Click a step for its events, summary and time taken. Read-only: workflow editing comes last. |
+| Workflow Engine | Pick a request; see it as a graph: Director → each real step → QA reviews → rework loops → Founder review. Node state, timing and the event list come from the tasks table and the audit log (`GET /workflow/{id}`), reloaded on every live event for that request. The edge into a step that is working right now is animated. Long plans wrap into rows of four. Click a step for its events, summary and time taken. The graph itself is read-only; the plan is edited in the card below it (see Workflow editing). |
 | Knowledge Base | Index status (docs, sections, verified share, search mode, last sync, warning when a `reindex` is needed); hybrid search showing each result's citation anchor, label, match type (exact / meaning / keyword) and claim-level labels; docs and notes with filters and one-click Confirm / Mark assumption; agent proposals waiting; Sync now (shows unreadable notes when the sync stops and the index is kept). |
 | Analytics | 7 / 30 / 90 days: requests, steps, QA pass rate, run times, API calls and estimated spend; per-day charts for work and cost; usage by provider; cost by agent; steps by status; knowledge by kind and label, proposals waiting; failures. |
 | Approvals | Memory-note proposals are shown as title, vault path and excerpt, with what approve / reject will do. |
@@ -74,8 +74,18 @@ Every page in the menu is now a working page.
 | `GET /analytics?days=7` | Totals counted from the database |
 | `GET /system` | Now also shows the background worker (running, queued) |
 | `GET /workflow/{root_id}` | One request as a graph: nodes (steps + Director + Founder), edges (plan, depends, reviews, rework, report), audit events (second pass) |
+| `GET /tasks/{id}/plan`, `PUT /tasks/{id}/plan`, `POST /tasks/{id}/start` | Read, edit and start a request's plan (see Workflow editing) |
 | `GET /brain/status`, `GET /brain/search` | Knowledge Base page (see MEMORY_ARCHITECTURE.md) |
 | `GET /analytics` | Now also `api_usage.by_agent` and `knowledge.proposals_pending` |
+
+## Workflow editing (2026-12-05)
+
+- **Review before it runs:** "Let me review the plan first" on the Command Center. The Director plans, nothing runs, and the request waits as *plan to review* (Task Manager filter and banner). Press **Start** on the Workflow Engine page when the plan is right.
+- **Edit plan** (under the graph): change a step's title, agent, instructions and what it starts after; choose what a QA review checks; add steps and QA reviews; remove steps. Optional note, kept in the log.
+- **Locked steps:** anything started, finished, retried, in a rework round or waiting for approval cannot be changed or removed. Editing is refused while a step is running, and once the request is in review, done, failed or stopped.
+- **Approval gates stay with the Director:** deploy / publish / payment gates cannot be added, removed or moved by an edit; a gate sent by the editor is ignored.
+- **Checked before saving:** active agents only, no unknown or circular dependencies, unique keys (`#` is reserved for rework rounds), every QA review points at a step. A refused plan changes nothing.
+- **Audit:** `plan.ready_for_review`, `plan.edited` (added / removed / changed + note), `plan.started`. Saving an unchanged plan records nothing.
 
 ## Known limits
 

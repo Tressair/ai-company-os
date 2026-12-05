@@ -45,14 +45,15 @@ function NewRequest() {
   const projects = useLiveData(() => api<Project[]>("/projects"), (e) => e.action.startsWith("project."));
   const [text, setText] = useState("");
   const [project, setProject] = useState("os");
-  const [sent, setSent] = useState<Task | null>(null);
+  const [reviewPlan, setReviewPlan] = useState(false);
+  const [sent, setSent] = useState<(Task & { reviewPlan: boolean }) | null>(null);
   const { busy, error, run } = useAction();
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     await run(async () => {
-      const t = await api<Task>("/requests", { method: "POST", json: { project_key: project, text } });
-      setSent(t);
+      const t = await api<Task>("/requests", { method: "POST", json: { project_key: project, text, review_plan: reviewPlan } });
+      setSent({ ...t, reviewPlan });
       setText("");
     });
   }
@@ -66,10 +67,14 @@ function NewRequest() {
           <select value={project} onChange={(e) => setProject(e.target.value)} className={cx(inputCls, "w-auto")}>
             {(projects.data ?? []).map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
           </select>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            <input type="checkbox" checked={reviewPlan} onChange={(e) => setReviewPlan(e.target.checked)} className="accent-cyan-400" />
+            Let me review the plan first
+          </label>
           <Button type="submit" busy={busy} disabled={text.trim().length < 3}>Send to Director</Button>
           {sent && (
-            <Link href={`/tasks?open=${sent.id}`} className="text-sm text-cyan-300 hover:underline">
-              Request #{sent.id} queued, follow it →
+            <Link href={sent.reviewPlan ? `/workflow?open=${sent.id}` : `/tasks?open=${sent.id}`} className="text-sm text-cyan-300 hover:underline">
+              {sent.reviewPlan ? `Request #${sent.id}: review its plan →` : `Request #${sent.id} queued, follow it →`}
             </Link>
           )}
         </div>

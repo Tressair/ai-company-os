@@ -7,7 +7,7 @@ LangGraph graph with checkpoints behind the same public methods.
 """
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from . import brain, control, knowledge, policy
@@ -15,9 +15,11 @@ from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
 from .config import settings
-from .models import Agent, Approval, Artifact, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
+from .models import Agent, Approval, Artifact, AuditLog, KnowledgeDoc, Message, Project, Task, as_utc, utcnow
 
-ROOT_STOPPED = {"review", "done", "failed", "blocked"}
+ROOT_STOPPED = {"review", "done", "failed", "blocked", "plan_review"}
+PLAN_EDITABLE = {"plan_review", "in_progress", "blocked"}  # request states in which the founder may edit the plan
+PLAN_FIELDS = ("agent", "title", "description", "depends_on", "kind", "reviews")
 MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
 MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
@@ -57,6 +59,32 @@ def validate_plan(steps: list[dict], agent_keys: set[str]) -> None:
         seen.add(key)
 
 
+def dependency_order(steps: list[dict]) -> list[dict]:
+    """Steps in an order where every step comes after the steps it depends on or reviews (stable:
+    keeps the given order where it can). Raises ValueError on a cycle or an unknown step."""
+    keys = [s.get("key") for s in steps]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate step key")
+    by_key = {s["key"]: s for s in steps}
+    done: list[dict] = []
+    placed: set[str] = set()
+    pending = list(steps)
+    while pending:
+        for s in pending:
+            needs = list(s.get("depends_on", [])) + ([s["reviews"]] if s.get("reviews") else [])
+            unknown = [k for k in needs if k not in by_key]
+            if unknown:
+                raise ValueError(f"step {s['key']!r}: depends on unknown step {unknown[0]!r}")
+            if all(k in placed for k in needs):
+                done.append(s)
+                placed.add(s["key"])
+                pending.remove(s)
+                break
+        else:
+            raise ValueError("the steps depend on each other in a circle")
+    return done
+
+
 class Orchestrator:
     def __init__(self, db: Session, adapter: ModelAdapter | None = None, launcher=None):
         """`launcher(root_id)` runs a request after submit / approve / resume / unpause. Default: run it
@@ -88,7 +116,7 @@ class Orchestrator:
         record(self.db, "agent:director", "task.blocked", f"task:{root.id}", {"reason": reason})
 
     # ---------- public API ----------
-    def submit_request(self, project: Project, text: str, actor: str = "founder") -> Task:
+    def submit_request(self, project: Project, text: str, actor: str = "founder", review_plan: bool = False) -> Task:
         director = self._agent("director")
         title = text.strip().splitlines()[0][:120] if text.strip() else "Request"
         root = Task(project_id=project.id, title=title, description=text, assignee_agent_id=director.id,
@@ -96,8 +124,10 @@ class Orchestrator:
         self.db.add(root)
         self.db.flush()
         root.root_id = root.id
-        self._msg(root, actor, "instruction", text, to_agent="director")
-        record(self.db, actor, "request.submitted", f"task:{root.id}", {"project": project.key})
+        self._msg(root, actor, "instruction", text, to_agent="director",
+                  payload={"review_plan": True} if review_plan else None)
+        record(self.db, actor, "request.submitted", f"task:{root.id}",
+               {"project": project.key, **({"review_plan": True} if review_plan else {})})
         self.db.commit()
         self._launch(root.id)
         return root
@@ -265,6 +295,127 @@ class Orchestrator:
                            status="assumption", actor="agent:director")
 
     # ---------- the loop ----------
+    # ---------- plan editing (founder) ----------
+    def plan_of(self, root_id: int) -> tuple[Task, list[dict]]:
+        """The request's plan as editable steps (in dependency order), each with `locked` and why."""
+        root = self.db.get(Task, root_id)
+        if root is None or root.kind != "root":
+            raise OrchestratorError("request not found")
+        children = self._children(root_id)
+        base = [c for c in children if "#" not in c.step_key]
+        reworked = {c.step_key.split("#")[0] for c in children if "#" in c.step_key}
+        started = set(self.db.scalars(select(AuditLog.target).where(
+            AuditLog.action == "task.started", AuditLog.target.in_([f"task:{c.id}" for c in base] or ["-"]))))
+        steps = []
+        for c in base:
+            why = self._lock_reason(c, reworked, f"task:{c.id}" in started)
+            steps.append({"key": c.step_key, "agent": c.assignee_key, "title": c.title, "description": c.description,
+                          "depends_on": list(c.depends_on or []), "kind": c.kind, "reviews": c.reviews_key,
+                          "action": c.action, "status": c.status, "task_id": c.id,
+                          "locked": why is not None, "locked_reason": why})
+        return root, dependency_order(steps) if steps else steps
+
+    @staticmethod
+    def _lock_reason(task: Task, reworked: set[str], ever_started: bool = False) -> str | None:
+        if task.status != "todo":
+            return {"in_progress": "running", "done": "finished", "awaiting_approval": "waiting for approval",
+                    "failed": "failed"}.get(task.status, task.status)
+        if task.attempts or ever_started:
+            return "already tried"
+        if task.step_key in reworked:
+            return "has a rework round"
+        return None
+
+    def edit_plan(self, root_id: int, steps: list[dict], actor: str = "founder", note: str = "") -> dict:
+        """Founder changes the steps that have not started: title, instructions, agent, dependencies;
+        adds or removes steps. Steps that started, finished, wait for approval or were reworked are
+        locked. Approval gates (`action`) are never set or removed here: only the Director sets them,
+        and an existing step keeps its own."""
+        root, current = self.plan_of(root_id)
+        if root.status not in PLAN_EDITABLE:
+            raise ConflictError(f"request is '{root.status}': the plan can only be edited while it waits for "
+                                "review, runs or is blocked")
+        if not current:
+            raise ConflictError("the Director has not planned this request yet")
+        old = {s["key"]: s for s in current}
+        new = [{"key": s["key"], "agent": s["agent"], "title": s["title"].strip(),
+                "description": s.get("description", "") or "", "depends_on": list(s.get("depends_on") or []),
+                "kind": s.get("kind", "work"), "reviews": s.get("reviews") or None} for s in steps]
+        new_keys = {s["key"] for s in new}
+        for key, s in old.items():
+            if s["locked"]:
+                if key not in new_keys:
+                    raise ConflictError(f"step '{key}' is {s['locked_reason']} and cannot be removed")
+                mine = next(n for n in new if n["key"] == key)
+                if any(mine[f] != (s[f] or None if f == "reviews" else s[f]) for f in PLAN_FIELDS):
+                    raise ConflictError(f"step '{key}' is {s['locked_reason']} and cannot be changed")
+        for n in new:
+            n["action"] = old[n["key"]]["action"] if n["key"] in old else None  # gates come only from the Director
+            if n["kind"] != "review":
+                n["reviews"] = None
+        try:
+            ordered = dependency_order(new)
+            agents = {a.key for a in self.db.scalars(select(Agent).where(Agent.status == "active"))}
+            validate_plan(ordered, agents)
+        except ValueError as e:
+            raise OrchestratorError(f"invalid plan: {e}") from e
+
+        removed = [k for k in old if k not in new_keys]
+        added = [n["key"] for n in ordered if n["key"] not in old]
+        changed = [n["key"] for n in ordered if n["key"] in old and not old[n["key"]]["locked"]
+                   and any(n[f] != (old[n["key"]][f] or None if f == "reviews" else old[n["key"]][f])
+                           for f in PLAN_FIELDS)]
+        if not (removed or added or changed):
+            return {"added": [], "removed": [], "changed": []}
+        agent_ids = {a.key: a.id for a in self.db.scalars(select(Agent))}
+        # Only rows that are still untouched are changed: if the worker started a step meanwhile,
+        # nothing is written and the founder is told to look again.
+        for key in removed:
+            tid = old[key]["task_id"]
+            self.db.execute(delete(Message).where(Message.task_id == tid))
+            if self.db.execute(delete(Task).where(Task.id == tid, Task.status == "todo", Task.attempts == 0)).rowcount != 1:
+                self.db.rollback()
+                raise ConflictError(f"step '{key}' started meanwhile; reload and try again")
+        for key in changed:
+            n = next(x for x in ordered if x["key"] == key)
+            res = self.db.execute(update(Task).where(Task.id == old[key]["task_id"], Task.status == "todo",
+                                                     Task.attempts == 0).values(
+                title=n["title"][:300], description=n["description"], assignee_agent_id=agent_ids[n["agent"]],
+                depends_on=n["depends_on"], kind=n["kind"], reviews_key=n["reviews"]))
+            if res.rowcount != 1:
+                self.db.rollback()
+                raise ConflictError(f"step '{key}' started meanwhile; reload and try again")
+        for n in ordered:
+            if n["key"] in added:
+                self.db.add(Task(project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=n["key"],
+                                 title=n["title"][:300], description=n["description"],
+                                 assignee_agent_id=agent_ids[n["agent"]], depends_on=n["depends_on"],
+                                 kind=n["kind"], reviews_key=n["reviews"], action=None, priority=root.priority))
+        diff = {"added": added, "removed": removed, "changed": changed}
+        summary = "; ".join(f"{k}: {', '.join(v)}" for k, v in diff.items() if v)
+        self._msg(root, actor, "instruction", f"Plan edited by the founder ({summary}). {note}".strip(),
+                  to_agent="director", payload={"plan_edit": diff})
+        record(self.db, actor, "plan.edited", f"task:{root.id}", {**diff, "note": note[:500]})
+        self.db.commit()
+        self.db.expire_all()
+        if root.status == "in_progress":
+            self._launch(root.id)  # new or changed steps may be runnable now
+        return diff
+
+    def start(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
+        """Founder reviewed the plan: the request starts running."""
+        root = self.db.get(Task, root_id)
+        if root is None or root.kind != "root":
+            raise OrchestratorError("request not found")
+        if root.status != "plan_review":
+            raise ConflictError(f"request is '{root.status}', only a plan waiting for review can be started")
+        root.status = "in_progress"
+        self._msg(root, actor, "instruction", f"Plan approved by the founder. {note}".strip(), to_agent="director")
+        record(self.db, actor, "plan.started", f"task:{root.id}", {"note": note[:500]})
+        self.db.commit()
+        self._launch(root.id)
+        return root
+
     def continue_all(self) -> list[int]:
         """Run every request that is waiting to run (used after unpausing)."""
         roots = list(self.db.scalars(select(Task.id).where(
@@ -320,6 +471,14 @@ class Orchestrator:
         self._msg(root, "director", "report", "Plan:\n" + "\n".join(lines), to_agent="founder",
                   payload={"plan": steps})
         record(self.db, "agent:director", "task.planned", f"task:{root.id}", {"steps": len(steps)})
+        if self._wants_plan_review(root):
+            root.status = "plan_review"  # nothing runs until the founder presses Start
+            record(self.db, "agent:director", "plan.ready_for_review", f"task:{root.id}", {"steps": len(steps)})
+
+    def _wants_plan_review(self, root: Task) -> bool:
+        first = self.db.scalar(select(Message).where(Message.task_id == root.id, Message.type == "instruction")
+                               .order_by(Message.id).limit(1))
+        return bool(first and (first.payload or {}).get("review_plan"))
 
     def _execute(self, task: Task, root: Task, by_key: dict[str, Task]) -> None:
         agent = task.assignee

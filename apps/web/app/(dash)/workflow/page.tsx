@@ -9,10 +9,12 @@ import { api, duration, timeAgo, toDate } from "@/lib/api";
 import { actorName, eventLabel, eventTone, useLiveData } from "@/lib/live";
 import type { AuditEvent, Task, WorkflowGraph, WorkflowNode } from "@/lib/types";
 import { Card, Empty, ErrorNote, PageHeader, StatusBadge, cx, inputCls, toneDot } from "@/components/ui";
+import { PlanEditor } from "@/components/plan-editor";
 
 const touches = (e: AuditEvent) =>
   e.action.startsWith("task.") || e.action.startsWith("request.") || e.action.startsWith("review.") ||
-  e.action.startsWith("approval.") || e.action.startsWith("action.") || e.action === "policy.denied";
+  e.action.startsWith("approval.") || e.action.startsWith("action.") || e.action.startsWith("plan.") ||
+  e.action === "policy.denied";
 
 export default function WorkflowPage() {
   return (
@@ -45,7 +47,7 @@ function Workflow() {
       <ErrorNote error={roots.error} />
       {roots.data?.length === 0 && <Card><Empty>No requests yet. Send one from the Command Center and watch it here.</Empty></Card>}
       {open && <Graph rootId={open} />}
-      <p className="mt-4 text-xs text-slate-500">Editing workflows comes later; this view only shows what really happened.</p>
+      <p className="mt-4 text-xs text-slate-500">The graph shows what really happened. Steps that have not started can be changed in the plan below the graph.</p>
     </>
   );
 }
@@ -156,7 +158,8 @@ function Graph({ rootId }: { rootId: number }) {
 
   return (
     <div className="grid gap-4 xl:grid-cols-4">
-      <Card className="xl:col-span-3" title={<span>#{data.root.id} · {data.root.title}</span>}
+      <div className="space-y-4 xl:col-span-3">
+      <Card title={<span>#{data.root.id} · {data.root.title}</span>}
         action={<div className="flex items-center gap-2"><StatusBadge status={data.root.status} />
           <Link href={`/tasks?open=${data.root.id}`} className="text-xs text-cyan-300 hover:underline">Task Manager →</Link></div>}>
         <div className="overflow-hidden rounded-xl border border-white/5 bg-navy-950/60" style={{ height: Math.min(900, 220 + bands * 180) }}>
@@ -175,6 +178,8 @@ function Graph({ rootId }: { rootId: number }) {
           <span className="ml-auto">click a step for its events</span>
         </div>
       </Card>
+      <PlanEditor rootId={data.root.id} onChanged={g.refresh} />
+      </div>
 
       <div className="space-y-4">
         {node && (
