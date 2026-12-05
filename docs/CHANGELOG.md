@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 lane 3: scheduler, health check, deployment (branch `milestone-5-scheduler-ops`, draft PR)
+- **Scheduler** (`services/api/app/job_scheduler/`, `python -m app.job_scheduler`): 5-field cron evaluated in each schedule's time zone (standard library only, no new dependency; daylight-saving gaps skipped, repeated hours fire once). One job per occurrence through `occurrence_key`, so two schedulers give one job. Missed runs after a restart: `run_once` = one catch-up job, `skip` = none (audited). Nothing is queued while the global pause is on, or for disabled schedules. Default schedules (`brain-sync-nightly`, `daily-report`) ship **disabled**. Cursors live in the existing `settings` table: no migration.
+- **Health check** (`python -m app.job_scheduler.health`): stale or missing worker heartbeats, stuck / backlogged / growing queue → JSON report, `health.alert` audit event, exit code 1 (2 if the check cannot run). Queue alerts are not raised while paused. Alert destination is pluggable; push / email is a founder decision.
+- **Deployment:** `infra/milestone5/` Compose overlay (api, worker, scheduler, on-demand health; 127.0.0.1 only, read-only non-root containers, no Docker socket) and a scripted restore drill in a throwaway PostgreSQL container (`restore-drill.sh` / `.ps1`). Guide: docs/milestone-5-operations.md.
+- Tests: 48 new (`tests/test_job_scheduler*.py`, against in-memory fakes of Lane 1's queue). `job_contract.py` unchanged.
 ## 2026-12-05 — Milestone 5, lane 1: durable PostgreSQL job queue (branch `milestone-5-postgres-queue`, draft PR)
 - New package `services/api/app/job_queue/`: `SqlJobQueue` implements the shared `JobQueue` contract (`app/job_contract.py`, unchanged). Jobs live in PostgreSQL, so nothing is lost when a worker or the API restarts.
 - Two workers can never hold a valid lease on the same job: `claim` uses `SELECT ... FOR UPDATE SKIP LOCKED` and hands out a fresh random lease token with an expiry time. `heartbeat`, `complete` and `fail` only work while that token is still the valid one; a worker that was too slow gets `StaleLease` and its result is not written.
