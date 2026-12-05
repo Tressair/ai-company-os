@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — PR #4 follow-ups (branch `fix/pr4-followups`)
+Found while checking the merged PR #4 on the founder's PC.
+- Tests: every test now runs with mock agents. Before, a test that used only the database read `MODEL_MODE=live` from `.env` and failed (`test_at_most_two_proposals_per_step`). It could not spend money (tests have no keys and $0 caps), but the suite depended on the founder's `.env`. Now 123 passed + 1 skipped with `MODEL_MODE=live` in `.env`.
+- Workflow page: the mouse wheel scrolls the page instead of zooming the graph (zoom with the +/- buttons or a pinch). The canvas height follows the drawn graph, so there is no empty band. The zoom buttons sit in a row under the graph instead of covering a step. Checked in a browser against a throwaway preview (mock agents, test database): a request with a QA rework round and an approval-gated deploy.
+
 ## 2026-12-05 — Milestone 3 hardening (overnight run, branch `milestone-3-hardening`, draft PR #4)
 Section B of docs/CHATGPT_REVIEW_2026-12-05.md, worked through in order. Nothing merged; the founder reviews.
 - **B1 Stack audit** (docs/STACK_AUDIT.md): LiteLLM, LangGraph, Qdrant, Redis, MinIO and Langfuse are not installed, configured or used anywhere. Starting commit `50dbf1e`; 77 passed + 1 skipped on SQLite, 78/78 on a throwaway PostgreSQL 16 + pgvector database.

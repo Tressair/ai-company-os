@@ -27,6 +27,7 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "brain_dir", tmp_path / "Company-Brain")  # never the real vault
     monkeypatch.setattr(settings, "embeddings_enabled", False)  # never load the real model in tests
     monkeypatch.setattr(settings, "background_runs", False)  # requests run inline, so tests see results at once
+    monkeypatch.setattr(settings, "model_mode", "mock")  # MODEL_MODE=live in .env must never reach a test
     from app import embeddings
     embeddings.set_embedder(None)  # keyword search by default; test_brain.py switches on a stand-in
     yield

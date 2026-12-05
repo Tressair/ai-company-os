@@ -84,7 +84,7 @@ const nodeTypes = { step: StepNode };
 const PER_BAND = 4; // long chains wrap into bands of 4 columns so the graph stays readable
 
 /** Columns by longest path from the Director; rows in plan order; wrapped into bands. */
-function layout(g: WorkflowGraph): { pos: Record<string, { x: number; y: number }>; bands: number } {
+function layout(g: WorkflowGraph): { pos: Record<string, { x: number; y: number }>; bands: number; width: number; height: number } {
   const depth: Record<string, number> = { director: 0 };
   const incoming = new Map<string, string[]>();
   for (const e of g.edges) incoming.set(e.target, [...(incoming.get(e.target) ?? []), e.source]);
@@ -114,7 +114,18 @@ function layout(g: WorkflowGraph): { pos: Record<string, { x: number; y: number 
     pos[n.id].x = (col % PER_BAND) * 260;
   }
   const maxCol = Math.max(0, ...Object.values(depth));
-  return { pos, bands: Math.floor(maxCol / PER_BAND) + 1 };
+  const bands = Math.floor(maxCol / PER_BAND) + 1;
+  const width = Math.min(maxCol + 1, PER_BAND) * 260 - 50; // 210px nodes, 50px gaps
+  const height = (bands - 1) * bandHeight + tallest * 130 - 20; // nodes are about 110px tall
+  return { pos, bands, width, height };
+}
+
+const CANVAS_W = 900; // usual canvas width on a laptop screen; the graph never scales above 1:1
+
+/** Canvas height that fits the drawn graph, so there is no empty band above or below it. */
+function canvasHeight(width: number, height: number): number {
+  const scale = Math.min(1, CANVAS_W / (width * 1.3)); // fitView padding 0.15 on each side
+  return Math.round(Math.min(760, Math.max(260, height * 1.3 * scale)));
 }
 
 const EDGE_STYLE: Record<string, { stroke: string; dash?: string; label?: string }> = {
@@ -128,12 +139,12 @@ function Graph({ rootId }: { rootId: number }) {
   useEffect(() => setSelected(null), [rootId]);
   const data = g.data;
 
-  const { nodes, edges, bands } = useMemo(() => {
-    if (!data) return { nodes: [] as Node<FlowData>[], edges: [] as Edge[], bands: 1 };
-    const { pos, bands } = layout(data);
+  const { nodes, edges, canvas } = useMemo(() => {
+    if (!data) return { nodes: [] as Node<FlowData>[], edges: [] as Edge[], canvas: 420 };
+    const { pos, width, height } = layout(data);
     const status = Object.fromEntries(data.nodes.map((n) => [n.id, n.status]));
     return {
-      bands,
+      canvas: canvasHeight(width, height),
       nodes: data.nodes.map((n) => ({ id: n.id, type: "step", position: pos[n.id], data: { n, selected: n.id === selected } })),
       edges: data.edges.map((e, i) => {
         const st = EDGE_STYLE[e.kind] ?? EDGE_STYLE.depends;
@@ -159,13 +170,15 @@ function Graph({ rootId }: { rootId: number }) {
       <Card className="xl:col-span-3" title={<span>#{data.root.id} · {data.root.title}</span>}
         action={<div className="flex items-center gap-2"><StatusBadge status={data.root.status} />
           <Link href={`/tasks?open=${data.root.id}`} className="text-xs text-cyan-300 hover:underline">Task Manager →</Link></div>}>
-        <div className="overflow-hidden rounded-xl border border-white/5 bg-navy-950/60" style={{ height: Math.min(900, 220 + bands * 180) }}>
+        <div className="overflow-hidden rounded-xl border border-white/5 bg-navy-950/60" style={{ height: canvas }}>
+          {/* The mouse wheel scrolls the page; zoom with the +/- buttons or a pinch. */}
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.15 }}
             nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+            zoomOnScroll={false} preventScrolling={false}
             onNodeClick={(_, n) => setSelected((s) => (s === n.id ? null : n.id))} proOptions={{ hideAttribution: true }}
             minZoom={0.3} maxZoom={1.5}>
             <Background color="#1e293b" gap={22} />
-            <Controls showInteractive={false} />
+            <Controls showInteractive={false} orientation="horizontal" />
           </ReactFlow>
         </div>
         <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-400">
