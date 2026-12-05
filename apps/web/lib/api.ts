@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public body?: unknown) {
     super(message);
   }
 }
@@ -21,14 +21,15 @@ export async function api<T = unknown>(path: string, init: Init = {}): Promise<T
   }
   if (!res.ok) {
     let msg = res.statusText || `HTTP ${res.status}`;
+    let body: unknown;
     try {
-      const body = await res.json();
-      const d = body?.detail;
+      body = await res.json();
+      const d = (body as { detail?: unknown })?.detail;
       msg = typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg ?? String(x)).join("; ") : msg;
     } catch {
       /* not JSON */
     }
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, body);
   }
   return (await res.json()) as T;
 }

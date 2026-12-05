@@ -27,6 +27,7 @@ def test_parse_claims():
     assert claims[2]["label"] == "assumption" and "source and a date" in claims[2]["note"]
     assert len(claims) == 3  # the plain line is not a claim: the note-level label covers it
     assert brain.parse_claims("no markers") == []
+    assert brain.parse_claims("Write `[assumption]` after a line.") == []  # example in inline code
 
 
 def test_proposals_cannot_verify_claims():

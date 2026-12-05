@@ -96,3 +96,11 @@ def test_search_endpoint_is_hybrid(client, notes):
     embeddings.set_embedder(None)  # no model: still answers (keywords), no 503
     r = client.get("/brain/search", params={"q": "spending caps"})
     assert r.status_code == 200 and r.json()[0]["match"] == "keyword"
+
+
+def test_exact_hits_prefer_vault_notes_over_project_docs(notes, tmp_path):
+    doc = tmp_path / "LOG.md"
+    doc.write_text("## Log\nprotect-main was mentioned in the changelog too.", encoding="utf-8")
+    knowledge.load_docs(notes, [doc])
+    hits = [h for h in brain.hybrid_search(notes, "protect-main", k=10) if h["match"] == "exact"]
+    assert hits[0]["doc"].source_path is not None and hits[-1]["doc"].title == "doc:LOG.md"

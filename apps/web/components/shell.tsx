@@ -15,7 +15,7 @@ export const NAV = [
   { href: "/workflow", label: "Workflow Engine", icon: "workflow", later: true },
   { href: "/projects", label: "Projects", icon: "projects" },
   { href: "/tasks", label: "Task Manager", icon: "tasks" },
-  { href: "/knowledge", label: "Knowledge Base", icon: "knowledge", later: true },
+  { href: "/knowledge", label: "Knowledge Base", icon: "knowledge" },
   { href: "/obsidian", label: "Obsidian Integration", icon: "obsidian", later: true },
   { href: "/github", label: "GitHub Integration", icon: "github", later: true },
   { href: "/mcp", label: "MCP Integrations", icon: "mcp", later: true },

@@ -18,7 +18,7 @@ export default function ApprovalsPage() {
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Agents stop and wait here before anything risky: deploys, spending, publishing, deleting." />
+      <PageHeader title="Approvals" subtitle="Agents stop and wait here before anything risky (deploys, spending, publishing, deleting) and when they propose a note for the company memory." />
       <div className="mb-4 flex gap-2">
         {([["pending", "Waiting"], ["", "History"]] as const).map(([v, label]) => (
           <button key={label} onClick={() => setTab(v)}
@@ -51,7 +51,7 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-base font-medium text-white">{a.action_type}</span>
+        <span className="text-base font-medium text-white">{a.action_type === "memory_note" ? "memory note" : a.action_type}</span>
         <span className={cx("rounded-full border px-2 py-0.5 text-xs", RISK[a.risk] ?? "border-white/10 bg-white/5 text-slate-300")}>{a.risk}</span>
         <span className="ml-auto"><StatusBadge status={a.status} /></span>
       </div>
@@ -60,7 +60,16 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
         <Link href={`/tasks?open=${a.task_id}`} className="text-cyan-300 hover:underline">step #{a.task_id}</Link>
         {a.status === "pending" && <> · expires in {hoursLeft < 1 ? "under an hour" : `${Math.round(hoursLeft)} h`}</>}
       </div>
-      <div className="mt-3"><Pre>{JSON.stringify(a.details, null, 2)}</Pre></div>
+      {a.action_type === "memory_note" ? (
+        <div className="mt-3 space-y-1 text-sm">
+          <div className="text-slate-200">Proposed note: <b>{String(a.details.title ?? "")}</b></div>
+          <div className="break-all font-mono text-[11px] text-slate-500">{String(a.details.path ?? "")}</div>
+          <Pre>{String(a.details.excerpt ?? "")}</Pre>
+          <p className="text-xs text-slate-400">Approve: the note becomes verified and agents can use it. Reject: it moves to Proposals/Rejected and is never used.</p>
+        </div>
+      ) : (
+        <div className="mt-3"><Pre>{JSON.stringify(a.details, null, 2)}</Pre></div>
+      )}
       {a.status === "pending" ? (
         <div className="mt-3 space-y-2">
           <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} placeholder="Note (optional)" />

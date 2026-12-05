@@ -108,6 +108,7 @@ def parse_claims(text: str, allow_verified: bool = True) -> list[dict]:
     """Claim markers in a section: one claim per line that carries a marker (the line without markers)."""
     out = []
     for line in text.splitlines():
+        line = re.sub(r"`[^`]*`", "", line)  # markers inside inline code are examples, not claims
         marks = list(CLAIM.finditer(line))
         if not marks:
             continue
@@ -329,7 +330,8 @@ def _exact(db: Session, idents: list[str], project_id: int | None, include_propo
                 continue
             entry = found.setdefault(chunk.id, (chunk, doc, []))
             entry[2].append(tok)
-    return sorted(found.values(), key=lambda e: (-len(e[2]), e[1].id, e[0].idx))
+    # most identifiers first; then vault notes (specific company memory) before long project docs
+    return sorted(found.values(), key=lambda e: (-len(e[2]), e[1].source_path is None, e[1].id, e[0].idx))
 
 
 def _keyword(db: Session, query: str, project_id: int | None, include_proposals: bool = False) -> list[tuple]:
