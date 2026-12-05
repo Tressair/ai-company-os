@@ -106,11 +106,12 @@ def test_bad_proposals_are_refused_and_limited(db):
         brain.approve_proposal(db, db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.kind == "rule")))
 
 
-def test_at_most_two_proposals_per_step(db):
+def test_at_most_two_proposals_per_step(db, monkeypatch):
     from app.models import Project
+    monkeypatch.setattr(settings, "model_mode", "mock")  # never the PC's .env mode: no planning without keys
     orch = Orchestrator(db)
     root = orch.submit_request(db.scalar(select(Project).where(Project.key == "os")), "Write notes")
-    task = db.scalar(select(Task).where(Task.root_id == root.id, Task.kind == "work"))
+    task = db.scalar(select(Task).where(Task.root_id == root.id, Task.kind == "work").order_by(Task.id).limit(1))
     orch._propose_notes(task, task.assignee, [{"title": f"N{i}", "body": "b"} for i in range(5)] + ["junk"])
     db.commit()
     assert db.scalar(select(Approval).where(Approval.action_type == MEMORY_ACTION).order_by(Approval.id.desc())) \
