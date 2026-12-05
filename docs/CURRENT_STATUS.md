@@ -167,7 +167,8 @@ Items from docs/CHATGPT_REVIEW_2026-12-05.md, section B. Built and tested in the
 - [ ] Founder: read and accept request #40 in the dashboard; review the memory proposal from run #26 ("merge and branch-push policy not documented")
 - [ ] Remove the old database volume `ai-company_pgdata` (founder confirms; cannot be undone)
 - [x] Obsidian, GitHub and MCP pages (read-only; branch `milestone-4-integration-pages`)
-- [ ] Later: workflow editing, ESLint for the dashboard (needs new downloads)
+- [x] Workflow editing: review the plan before it runs, edit steps that have not started, Start; audited (branch `milestone-4-workflow-editing`)
+- [ ] Later: ESLint for the dashboard (needs new downloads)
 
 Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a throwaway PostgreSQL 16 + pgvector database in the cloud workspace. Dashboard: typecheck and production build pass.
 

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { api, timeAgo } from "@/lib/api";
@@ -8,7 +9,7 @@ import type { AuditEvent, Task, TaskDetail } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Pre, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 const FILTERS = [
-  ["", "All"], ["in_progress", "Working"], ["review", "Ready for review"], ["blocked", "Blocked"], ["done", "Done"],
+  ["", "All"], ["plan_review", "Plan to review"], ["in_progress", "Working"], ["review", "Ready for review"], ["blocked", "Blocked"], ["done", "Done"],
 ] as const;
 
 const touches = (e: AuditEvent) =>
@@ -102,6 +103,12 @@ function Detail({ id, onClose }: { id: number; onClose: () => void }) {
         </div>
         <div className="mt-1 text-xs text-slate-400">{done} of {t.subtasks.length} steps done</div>
 
+        {t.status === "plan_review" && (
+          <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
+            The Director&apos;s plan is waiting for you. Nothing runs until you start it.{" "}
+            <Link href={`/workflow?open=${t.id}`} className="text-cyan-300 hover:underline">Review and start the plan →</Link>
+          </div>
+        )}
         {(t.status === "review" || t.status === "blocked") && (
           <div className="mt-4 space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
             <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls}

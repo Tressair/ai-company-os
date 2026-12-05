@@ -260,3 +260,27 @@ export interface ToolsView {
   mcp_servers: unknown[];
   checked_at: string;
 }
+
+export interface PlanStep {
+  key: string;
+  agent: string | null;
+  title: string;
+  description: string;
+  depends_on: string[];
+  kind: "work" | "review" | string;
+  reviews: string | null;
+  action: { type: string } | null;
+  status: string;
+  task_id: number;
+  locked: boolean;
+  locked_reason: string | null;
+}
+
+export interface Plan {
+  root_id: number;
+  status: string;
+  editable: boolean;
+  running_now: boolean;
+  steps: PlanStep[];
+  changes: { added: string[]; removed: string[]; changed: string[] } | null;
+}

@@ -100,6 +100,46 @@ class TaskDetail(TaskOut):
 class RequestIn(BaseModel):
     project_key: str = "os"
     text: str = Field(min_length=3, max_length=10000)
+    review_plan: bool = False  # the Director plans, then the request waits for the founder's Start
+
+
+class PlanStepIn(BaseModel):
+    key: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")  # no "#": that marks rework rounds
+    agent: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=10000)
+    depends_on: list[str] = Field(default_factory=list, max_length=30)
+    kind: Literal["work", "review"] = "work"
+    reviews: str | None = Field(default=None, max_length=64)
+
+
+class PlanIn(BaseModel):
+    steps: list[PlanStepIn] = Field(min_length=1, max_length=30)
+    note: str = Field(default="", max_length=2000)
+
+
+class PlanStepOut(BaseModel):
+    key: str
+    agent: str | None
+    title: str
+    description: str
+    depends_on: list[str]
+    kind: str
+    reviews: str | None
+    action: dict | None
+    status: str
+    task_id: int
+    locked: bool
+    locked_reason: str | None
+
+
+class PlanOut(BaseModel):
+    root_id: int
+    status: str
+    editable: bool
+    running_now: bool
+    steps: list[PlanStepOut]
+    changes: dict | None = None
 
 
 class DecisionIn(BaseModel):

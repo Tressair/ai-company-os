@@ -249,7 +249,7 @@ def update_project(key: str, body: schemas.ProjectPatch, db: Session = Depends(g
 @app.post("/requests", response_model=schemas.TaskDetail, status_code=201)
 def submit_request(body: schemas.RequestIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
     project = _project(db, body.project_key)
-    root = _orchestrator(db).submit_request(project, body.text, actor=actor)
+    root = _orchestrator(db).submit_request(project, body.text, actor=actor, review_plan=body.review_plan)
     db.refresh(root)
     return _task_detail(db, root)
 
@@ -302,6 +302,52 @@ def resume_task(task_id: int, body: schemas.ResumeIn, db: Session = Depends(get_
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
         raise HTTPException(422 if "redo" in str(e) else 404, str(e))
+    db.refresh(root)
+    return _task_detail(db, root)
+
+
+def _plan_out(db: Session, root_id: int, changes: dict | None = None) -> schemas.PlanOut:
+    try:
+        root, steps = _orchestrator(db).plan_of(root_id)
+    except OrchestratorError as e:
+        raise HTTPException(404, str(e))
+    from .orchestrator import PLAN_EDITABLE
+    return schemas.PlanOut(root_id=root.id, status=root.status, steps=steps, changes=changes,
+                           editable=root.status in PLAN_EDITABLE and bool(steps),
+                           running_now=runner.state()["running"] == root.id)
+
+
+@app.get("/tasks/{task_id}/plan", response_model=schemas.PlanOut)
+def get_plan(task_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """The request's steps for the plan editor, with which ones are locked and why."""
+    return _plan_out(db, task_id)
+
+
+@app.put("/tasks/{task_id}/plan", response_model=schemas.PlanOut)
+def edit_plan(task_id: int, body: schemas.PlanIn, db: Session = Depends(get_db),
+              actor: str = Depends(require_founder)):
+    """Founder edits the steps that have not started. Audited as plan.edited."""
+    if runner.state()["running"] == task_id:
+        raise HTTPException(409, "a step of this request is running right now; edit when it waits, or pause the system first")
+    try:
+        changes = _orchestrator(db).edit_plan(task_id, [s.model_dump() for s in body.steps], actor=actor, note=body.note)
+    except ConflictError as e:
+        raise HTTPException(409, str(e))
+    except OrchestratorError as e:
+        raise HTTPException(404 if "not found" in str(e) else 422, str(e))
+    return _plan_out(db, task_id, changes)
+
+
+@app.post("/tasks/{task_id}/start", response_model=schemas.TaskDetail)
+def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+               actor: str = Depends(require_founder)):
+    """Founder reviewed the plan: the request starts running."""
+    try:
+        root = _orchestrator(db).start(task_id, actor=actor, note=body.note)
+    except ConflictError as e:
+        raise HTTPException(409, str(e))
+    except OrchestratorError as e:
+        raise HTTPException(404, str(e))
     db.refresh(root)
     return _task_detail(db, root)
 

@@ -51,10 +51,11 @@ export function Stat({ label, value, hint, tone = "info", accent }: {
 const STATUS_TONE: Record<string, Tone> = {
   todo: "muted", in_progress: "info", awaiting_approval: "warn", review: "violet", done: "good",
   failed: "bad", blocked: "bad", pending: "warn", approved: "good", rejected: "bad", expired: "muted",
-  active: "good", inactive: "muted", verified: "good", assumption: "warn",
+  active: "good", inactive: "muted", verified: "good", assumption: "warn", plan_review: "warn",
 };
 const STATUS_LABEL: Record<string, string> = {
   todo: "waiting", in_progress: "working", awaiting_approval: "needs approval", review: "ready for review",
+  plan_review: "plan to review",
 };
 
 export function StatusBadge({ status, label }: { status: string; label?: string }) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-05 — Workflow editing (branch `milestone-4-workflow-editing`)
+- **Review the plan first:** new checkbox on the Command Center (`review_plan` on `POST /requests`). The request waits as `plan_review` after the Director plans; nothing runs until the founder presses Start (`POST /tasks/{id}/start`).
+- **Edit the plan:** `GET` / `PUT /tasks/{id}/plan` and a plan card under the Workflow Engine graph. Steps that have not started can be changed, added or removed; started, finished, retried and approval-waiting steps are locked. Approval gates come only from the Director. Validated (agents, dependencies, circles, keys, reviews) and applied only to steps still untouched, so a step that starts meanwhile makes the save fail instead of being overwritten.
+- Audited: `plan.ready_for_review`, `plan.edited`, `plan.started`. Task Manager: "Plan to review" filter and banner.
+- 10 new tests (`tests/test_plan_edit.py`). SQLite 144 passed + 1 skipped; PostgreSQL (`aico_test`) plan and connection tests 18 passed. Checked in the browser against the mock preview (test database, mock agents).
+
 ## 2026-12-05 — Command Center: Obsidian, GitHub and MCP pages (branch `milestone-4-integration-pages`)
 - Three new read-only API endpoints (`app/connections.py`): `GET /connections/obsidian`, `/connections/github`, `/connections/tools`. They read the vault folder, the database and settings only: no call to GitHub or any other outside service, nothing written, no key values (only "set" / "not set"), and only the vault folder's name, not its full path.
 - **Obsidian page:** notes per folder; new, edited and deleted notes since the last sync; last sync; proposals waiting; recently changed notes; sync history; Sync now (the sync card is now shared with the Knowledge Base page).
