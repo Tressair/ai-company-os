@@ -34,15 +34,18 @@ def test_plain_meter_lets_two_workers_pass_the_same_check(db, engine):
     """The gap this lane closes: without reservation both calls pass a check only one fits in."""
     set_caps(db, daily=EST * 1.5)
     s = sessions(engine)
-    a, b = Meter(s()), Meter(s())
+    sa, sb = s(), s()
+    a, b = Meter(sa), Meter(sb)
     a.guard(PRICED_MODEL, 3000, MAX_TOKENS)
     b.guard(PRICED_MODEL, 3000, MAX_TOKENS)  # passes too: nothing was recorded yet
+    sa.close()
+    sb.close()
 
 
 def test_reservation_makes_the_second_worker_wait_for_budget(db, engine):
     set_caps(db, daily=EST * 1.5)
     s = sessions(engine)
-    a, b = ReservingMeter(s(), s), ReservingMeter(s(), s)
+    a, b = ReservingMeter(None, s), ReservingMeter(None, s)
     a.bind(None, 1)
     b.bind(None, 2)
     a.guard(PRICED_MODEL, 3000, MAX_TOKENS)
@@ -58,7 +61,7 @@ def test_reservation_makes_the_second_worker_wait_for_budget(db, engine):
 def test_failed_call_frees_its_reservation_at_the_next_guard(db, engine):
     set_caps(db, daily=EST * 1.5)
     s = sessions(engine)
-    m = ReservingMeter(s(), s)
+    m = ReservingMeter(None, s)
     m.bind(None, 1)
     m.guard(PRICED_MODEL, 3000, MAX_TOKENS)
     m.guard(PRICED_MODEL, 3000, MAX_TOKENS)  # previous call never reported: its reservation is freed first
@@ -71,7 +74,7 @@ def test_many_threads_reserving_at_once_never_cross_the_cap(db, engine):
     errors = []
 
     def spend(root_id):
-        m = ReservingMeter(s(), s)
+        m = ReservingMeter(None, s)
         m.bind(None, root_id)
         try:
             while True:
