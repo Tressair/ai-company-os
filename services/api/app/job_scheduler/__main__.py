@@ -47,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
     except QueueNotAvailable as e:
         print(f"scheduler not started: {e}", file=sys.stderr)
         return 2
+    from ..job_queue import ensure_default_schedules
+    created = ensure_default_schedules(rt.session_factory)  # created disabled; the founder turns them on
+    if created:
+        log.info("default schedules created (disabled): %s", ", ".join(created))
     sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, audit_events(rt.session_factory))
 
     if a.once:

@@ -168,6 +168,16 @@ class SqlJobQueue:
             row = self._guarded(s, lease, now, {"lease_expires_at": expires})
             return Lease(job=row_to_job(row), token=lease.token, expires_at=expires)
 
+    def lease_held(self, lease: Lease) -> bool:
+        """Read-only check that `lease` still owns its job (same conditions as a heartbeat, no write).
+        The worker asks this right before committing a step: on SQLite a heartbeat (a write) at that
+        moment would wait on the step's own uncommitted write lock."""
+        now = self._now()
+        with self._sessions() as s:
+            return s.scalar(select(JobRow.id).where(
+                JobRow.id == lease.job.id, JobRow.state == JobState.LEASED.value,
+                JobRow.lease_token == lease.token, JobRow.lease_expires_at > now)) is not None
+
     def complete(self, lease: Lease, result: dict[str, Any] | None = None) -> Job:
         now = self._now()
         with self._sessions() as s, s.begin():

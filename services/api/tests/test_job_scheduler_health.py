@@ -177,6 +177,9 @@ API_DIR = Path(__file__).resolve().parents[1]
 def _run(tmp_path, *args):
     env = {"DATABASE_URL": f"sqlite:///{tmp_path / 'entrypoint.db'}", "PATH": os.environ.get("PATH", ""),
            "MODEL_MODE": "mock", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": ""}
+    for k in ("SYSTEMROOT", "WINDIR"):  # Windows: without these, Python cannot load its socket layer
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     return subprocess.run([sys.executable, "-m", *args], capture_output=True, text=True, timeout=60,
                           env=env, cwd=str(API_DIR))
 

@@ -17,8 +17,8 @@ class WorkerSettings(BaseSettings):
 
     # Name shown in leases and the audit log; default: host name + process id.
     id: str = ""
-    # Job kinds this worker runs. Only "request.run" exists in this lane.
-    kinds: str = "request.run"
+    # Job kinds this worker runs: request.run (agents) and the $0 maintenance jobs in system_jobs.py.
+    kinds: str = "request.run,brain.sync,report.daily"
     # A lease lasts this long; the worker renews it every heartbeat_s seconds (0 = a third of the lease).
     lease_seconds: int = 300
     heartbeat_s: float = 0.0
@@ -36,7 +36,7 @@ class WorkerSettings(BaseSettings):
     max_steps: int = 200
     # "module:function" returning a JobQueue (the PostgreSQL queue from lane 1, wired in the
     # integration PR). Called with no arguments.
-    queue_factory: str = ""
+    queue_factory: str = "app.job_queue:default_queue"
 
     def worker_id(self) -> str:
         return self.id or f"{socket.gethostname()}-{os.getpid()}"

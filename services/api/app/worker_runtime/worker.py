@@ -92,6 +92,23 @@ class LeaseKeeper:
             return False
         return True
 
+    def still_valid(self) -> bool:
+        """Does this worker still own the job? Read-only when the queue offers `lease_held` (the
+        PostgreSQL/SQLite queue does), otherwise a heartbeat without renewing the request lock."""
+        if self.lost():
+            return False
+        check = getattr(self.queue, "lease_held", None)
+        if check is None:
+            return self.beat(renew_lock=False)
+        try:
+            held = check(self.lease)
+        except Exception:  # a database hiccup: keep the lease until it really expires
+            log.exception("lease check failed for job %s", self.lease.job.id)
+            return True
+        if not held:
+            self._lost.set()
+        return held
+
     def _loop(self) -> None:
         while not self._stop.wait(self.every_s):
             if not self.beat():
@@ -111,7 +128,7 @@ class LeaseKeeper:
 class Worker:
     def __init__(self, queue: JobQueue, session_factory, cfg: WorkerSettings | None = None,
                  adapter_factory: Callable | None = None, root_lock: RootLock | None = None,
-                 heartbeat_thread: bool = True):
+                 heartbeat_thread: bool = True, heartbeats=None):
         self.queue = queue
         self.sessions = session_factory
         self.cfg = cfg or WorkerSettings()
@@ -121,6 +138,21 @@ class Worker:
         self.adapter_factory = adapter_factory
         self.root_lock = root_lock or RootLock(session_factory)
         self.heartbeat_thread = heartbeat_thread
+        # Worker liveness for the health check (SettingsHeartbeatStore); None = not reported.
+        self.heartbeats = heartbeats
+
+    def handled_kinds(self) -> list[str]:
+        from .system_jobs import HANDLERS
+        known = {REQUEST_RUN, *HANDLERS}
+        return [k for k in self.cfg.kind_list() if k in known]
+
+    def beat_alive(self) -> None:
+        if self.heartbeats is None:
+            return
+        try:
+            self.heartbeats.beat(self.worker_id)
+        except Exception:  # a database hiccup must not stop the worker; the health check notices
+            log.exception("could not record the worker heartbeat")
 
     # ---------- helpers ----------
     def is_paused(self) -> bool:
@@ -146,8 +178,10 @@ class Worker:
         """Claim and run at most one job. None = nothing claimed (paused, or queue empty)."""
         if self.is_paused():
             return None  # global pause: nothing new is dispatched
-        lease = self.queue.claim(self.worker_id, kinds=[k for k in self.cfg.kind_list() if k == REQUEST_RUN],
-                                 lease_seconds=self.cfg.lease_seconds)
+        kinds = self.handled_kinds()
+        if not kinds:
+            return None
+        lease = self.queue.claim(self.worker_id, kinds=kinds, lease_seconds=self.cfg.lease_seconds)
         if lease is None:
             return None
         return self.process(lease)
@@ -157,6 +191,7 @@ class Worker:
         log.info("worker %s started (kinds=%s, pause policy=%s)", self.worker_id, self.cfg.kinds,
                  self.cfg.pause_policy)
         while not stop.is_set():
+            self.beat_alive()  # also while idle or paused: the health check sees the worker is alive
             try:
                 report = self.run_once()
             except Exception:
@@ -172,6 +207,8 @@ class Worker:
 
     def process(self, lease: Lease) -> JobReport:
         job = lease.job
+        if job.kind != REQUEST_RUN:
+            return self.process_system(lease)
         root_id = job.payload.get("root_id") if isinstance(job.payload, dict) else None
         if job.kind != REQUEST_RUN or not isinstance(root_id, int) or isinstance(root_id, bool):
             return self._fail(lease, f"invalid job: kind {job.kind!r}, payload {job.payload!r}", retryable=False)
@@ -194,7 +231,7 @@ class Worker:
                     run = oa.OrchestratorRun(db, self.sessions, self.adapter_factory, actor=self.actor,
                                              max_steps=self.cfg.max_steps)
                     outcome = run.run(root_id, still_owned=keeper.beat,
-                                      lease_valid=lambda: keeper.beat(renew_lock=False))
+                                      lease_valid=keeper.still_valid)
                 except Exception as e:  # crash: recorded, the job is retried by the queue
                     log.exception("request %s crashed in job %s", root_id, job.id)
                     db.rollback()
@@ -209,6 +246,29 @@ class Worker:
             return report
         finally:
             db.close()
+
+    def process_system(self, lease: Lease) -> JobReport:
+        """A maintenance job (system_jobs.py): no model call, no request lock. The lease is renewed once
+        before the result is written, so a job reclaimed meanwhile writes nothing."""
+        from .system_jobs import HANDLERS, SystemJobError
+        job = lease.job
+        handler = HANDLERS.get(job.kind)
+        if handler is None:
+            return self._fail(lease, f"no handler for job kind {job.kind!r}", retryable=False)
+        db = self.sessions()
+        try:
+            try:
+                result = handler(db, job.payload if isinstance(job.payload, dict) else {}, self.actor)
+            except SystemJobError as e:
+                db.rollback()
+                return self._fail(lease, str(e), retryable=False)
+            except Exception as e:
+                db.rollback()
+                log.exception("job %s (%s) crashed", job.id, job.kind)
+                return self._fail(lease, f"{type(e).__name__}: {e}"[:300], retryable=True)
+        finally:
+            db.close()
+        return self._finish(lease, "completed", lambda l: self.queue.complete(l, result))
 
     # ---------- results ----------
     def _report(self, keeper: LeaseKeeper, out: oa.RunOutcome) -> JobReport:

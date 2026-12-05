@@ -44,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     queue = load_queue(cfg.queue_factory)
     from ..db import SessionLocal
     from .worker import Worker
-    worker = Worker(queue, SessionLocal, cfg)
+    from ..job_scheduler.store import SettingsHeartbeatStore
+    worker = Worker(queue, SessionLocal, cfg, heartbeats=SettingsHeartbeatStore(SessionLocal))
     if args.check:
         print(f"worker {worker.worker_id}: settings ok, queue stats {queue.stats()}, paused={worker.is_paused()}")
         return 0
