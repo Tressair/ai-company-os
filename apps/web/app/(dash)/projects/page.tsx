@@ -35,6 +35,8 @@ type TressairSnapshot =
   | {
       status: "available";
       generated_at: string;
+      age_hours: number;
+      stale: boolean;
       sample: boolean;
       paused: boolean;
       jobs: {
@@ -59,6 +61,12 @@ function TressairStatus() {
       {data?.status === "unavailable" && <p className="text-sm text-slate-400">The status snapshot could not be read.</p>}
       {data?.status === "available" && (
         <>
+          {data.stale && (
+            <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+              This snapshot is {data.age_hours >= 48 ? `${Math.floor(data.age_hours / 24)} days` : `${Math.round(data.age_hours)} hours`} old.
+              Jobs, pause state and late flags may no longer match n8n. Export a fresh snapshot to update it.
+            </div>
+          )}
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">
             <span>{data.sample ? "Sample snapshot" : "Snapshot"} from {toDate(data.generated_at).toLocaleString()}</span>
             <StatusBadge status={data.paused ? "blocked" : "active"} label={data.paused ? "Paused" : "Unpaused"} />

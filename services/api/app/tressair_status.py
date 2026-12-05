@@ -1,11 +1,14 @@
 """Project the status fields of a locally supplied Tressair dashboard snapshot."""
 
 from codecs import BOM_UTF8
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool, ValidationError
 
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
+# An export older than this is flagged on the panel: the jobs shown may no longer match n8n.
+STALE_AFTER = timedelta(days=1)
 
 
 class JobStatus(BaseModel):
@@ -29,7 +32,7 @@ class DashboardSnapshot(BaseModel):
     jobs: list[JobStatus]
 
 
-def read_snapshot(path: Path | None) -> dict:
+def read_snapshot(path: Path | None, now: datetime | None = None) -> dict:
     if path is None:
         return {"status": "unconfigured"}
 
@@ -42,9 +45,12 @@ def read_snapshot(path: Path | None) -> dict:
     except (OSError, ValidationError):
         return {"status": "unavailable"}
 
+    age = (now or datetime.now(timezone.utc)) - snapshot.generated_at
     return {
         "status": "available",
         "generated_at": snapshot.generated_at,
+        "age_hours": round(max(age.total_seconds(), 0) / 3600, 1),
+        "stale": age > STALE_AFTER,
         "sample": snapshot.sample,
         "paused": snapshot.control.paused,
         "jobs": snapshot.jobs,
