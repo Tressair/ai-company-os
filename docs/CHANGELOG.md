@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 lane 3: scheduler, health check, deployment (branch `milestone-5-scheduler-ops`, draft PR)
+- **Scheduler** (`services/api/app/job_scheduler/`, `python -m app.job_scheduler`): 5-field cron evaluated in each schedule's time zone (standard library only, no new dependency; daylight-saving gaps skipped, repeated hours fire once). One job per occurrence through `occurrence_key`, so two schedulers give one job. Missed runs after a restart: `run_once` = one catch-up job, `skip` = none (audited). Nothing is queued while the global pause is on, or for disabled schedules. Default schedules (`brain-sync-nightly`, `daily-report`) ship **disabled**. Cursors live in the existing `settings` table: no migration.
+- **Health check** (`python -m app.job_scheduler.health`): stale or missing worker heartbeats, stuck / backlogged / growing queue → JSON report, `health.alert` audit event, exit code 1 (2 if the check cannot run). Queue alerts are not raised while paused. Alert destination is pluggable; push / email is a founder decision.
+- **Deployment:** `infra/milestone5/` Compose overlay (api, worker, scheduler, on-demand health; 127.0.0.1 only, read-only non-root containers, no Docker socket) and a scripted restore drill in a throwaway PostgreSQL container (`restore-drill.sh` / `.ps1`). Guide: docs/milestone-5-operations.md.
+- Tests: 48 new (`tests/test_job_scheduler*.py`, against in-memory fakes of Lane 1's queue). `job_contract.py` unchanged.
+
 ## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
 - PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
 - On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
