@@ -32,7 +32,7 @@ Each item carries its layer (`memory`) and its label (`status`).
 
 ## Citations (added 2026-12-05)
 Every search result and every long-term memory item carries:
-- an **anchor**: where it comes from, as `source#heading`. Vault notes use their vault-relative path (`Decisions/2026-12-05 Use pgvector.md#Why`), project docs their repository path (`docs/SECURITY.md#7. Backup and recovery`), founder rules `knowledge:<id>`, earlier requests `request #<id>`;
+- an **anchor**: where it comes from, as `source#heading`. Vault notes use their vault-relative path (`Decisions/2026-12-05 Use pgvector.md#Why`), project docs their repository path (`docs/SECURITY.md#7. Backup and recovery`), founder rules `knowledge:<id>`, earlier requests `request #<id>` (their latest report; VERIFIED once the founder accepted the request, otherwise ASSUMPTION);
 - its **label**: `VERIFIED` or `ASSUMPTION`.
 
 How agents use them:
