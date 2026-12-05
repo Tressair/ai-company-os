@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from app import brain, embeddings, knowledge
 from app.adapters import prompts
-from app.models import KnowledgeDoc, Message, Task
+from app.models import KnowledgeChunk, KnowledgeDoc, Message, Task
 
 
 @pytest.fixture()
@@ -97,3 +97,30 @@ def test_search_endpoint_returns_citation_fields(client, notes):
     hit = client.get("/brain/search", params={"q": "who merges draft pull requests"}).json()[0]
     assert hit["anchor"].endswith("#Who merges") and hit["label"] == "VERIFIED"
     assert hit["source"] == notes["verified"].source_path
+
+
+def test_citation_of_a_long_section_gives_qa_the_whole_section(db, notes):
+    """Found in the first real end-to-end run (request #26): a section longer than one search piece is
+    split into pieces that share one anchor. QA used to get only the first piece, cut to 1,200
+    characters, so correct citations of later text looked unsupported."""
+    filler = "Background sentence about the platform. " * 60  # ~2,400 characters
+    doc = brain.write_note(db, "note", "Long section",
+                           f"## Rules\n{filler}\nAgents may propose up to 2 notes per result.")
+    db.commit()
+    pieces = db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id)).all()
+    assert len(pieces) >= 2 and {p.heading for p in pieces} == {"Rules"}
+    cited = brain.resolve_citations(db, f"Up to 2 notes [source: {doc.source_path}#Rules].")
+    assert cited[0]["found"] and "propose up to 2 notes" in cited[0]["text"]
+    assert "cut" not in cited[0]
+
+
+def test_cited_excerpts_are_bounded_in_total(db, notes):
+    texts = []
+    for i in range(6):
+        d = brain.write_note(db, "note", f"Big {i}", "## Part\n" + ("Long text here. " * 280))  # ~4,500 chars
+        texts.append(f"[source: {d.source_path}#Part]")
+    db.commit()
+    cited = brain.resolve_citations(db, " ".join(texts))
+    assert all(len(c["text"]) <= brain.CITED_CHARS for c in cited)
+    assert sum(len(c["text"]) for c in cited) <= brain.CITED_TOTAL
+    assert "cut" in cited[0] and "shortened" in cited[0]["cut"]
