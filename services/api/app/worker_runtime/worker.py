@@ -307,4 +307,3 @@ class Worker:
                     {"outcome": out.status if out else "", "detail": detail[:300]})
         state = getattr(getattr(job, "state", None), "value", "")
         return JobReport(lease.job.id, action, out.status if out else "", detail, {"state": state})
-
