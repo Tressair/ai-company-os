@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5, lane 1: durable PostgreSQL job queue (branch `milestone-5-postgres-queue`, draft PR)
+- New package `services/api/app/job_queue/`: `SqlJobQueue` implements the shared `JobQueue` contract (`app/job_contract.py`, unchanged). Jobs live in PostgreSQL, so nothing is lost when a worker or the API restarts.
+- Two workers can never hold a valid lease on the same job: `claim` uses `SELECT ... FOR UPDATE SKIP LOCKED` and hands out a fresh random lease token with an expiry time. `heartbeat`, `complete` and `fail` only work while that token is still the valid one; a worker that was too slow gets `StaleLease` and its result is not written.
+- Same idempotency key → the same job (also when two producers race). Future jobs wait until they are due. Failed attempts retry with backoff (the given delay, then double, at most 6 hours) until `max_attempts`, then the job is `failed`. Attempts are stored in the database, so they survive restarts. `cancel` stops a job that has not finished. `recover_expired` puts jobs of crashed workers back in the queue (or marks them failed when no attempts are left). `stats` gives counts per state and how long the oldest due job has been waiting.
+- `ScheduleStore` for the `schedules` table: schedules start switched off; re-declaring a schedule in code never switches the founder's choice on or off. Remembers the last occurrence the scheduler queued (for lane 3's missed-run policy).
+- `app/job_queue/fake.py`: in-memory queue, schedule store and hand-moved clock for the worker and scheduler lanes' tests. The same tests run against the real queue and the fake, so they behave alike.
+- Migration **0006** (the only Milestone 5 migration) adds the `jobs` and `schedules` tables and touches nothing else. Not applied to the live database yet (founder).
+- Tests: 61 new (`tests/test_job_queue*.py`). SQLite 180 passed + 8 skipped (the PostgreSQL-only ones); a throwaway PostgreSQL 16 + pgvector in the cloud workspace: 188 passed, including threaded claim races, a crash-and-reclaim run and migration 0006 on a fresh and an existing database.
+
 ## 2026-12-05 — Section C with the founder: merges, PC run, first cited end-to-end request
 - PRs #2, #3, #4 merged into `main` (merge commits, private no-reply address). PR #5 fixed a test that read `MODEL_MODE` from the PC's `.env`.
 - On the PC (`infra\after-merge.cmd`): backup, migration 0005, index rebuilt with the local model (17 docs, 152 sections), SQLite 123 passed + 1 skipped, PostgreSQL 124 passed, dashboard build passed. A second sync reported everything unchanged.
