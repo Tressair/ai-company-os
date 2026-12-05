@@ -1,0 +1,54 @@
+name: API PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'services/api/**'
+      - '.github/workflows/api-postgresql.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/api/**'
+      - '.github/workflows/api-postgresql.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/api
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_test_only
+          POSTGRES_DB: aico_ci_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aico_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      REQUIRE_POSTGRES_TESTS: '1'
+      MODEL_MODE: mock
+      ANTHROPIC_API_KEY: ''
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+          working-directory: services/api
+      - name: Run PostgreSQL API suite
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/aico_ci_test
+        run: uv run --locked pytest -q -rs

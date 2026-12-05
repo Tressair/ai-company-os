@@ -226,6 +226,14 @@ class PauseIn(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ScheduleToggleIn(BaseModel):
+    enabled: bool
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
 class AgentPatch(BaseModel):
     model_provider: Literal["anthropic", "openai", "claude-code", "n8n", "mock"] | None = None
     model_id: str | None = Field(default=None, max_length=100)

@@ -1,0 +1,206 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, timeAgo, toDate } from "@/lib/api";
+import { useLiveData } from "@/lib/live";
+import type { OpsJob, OpsStatus } from "@/lib/types";
+import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
+
+// Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
+// and the health evaluation). Refreshed on every job, schedule, worker, health or pause event, and
+// every 15 s so heartbeat ages stay current.
+// Requests, approvals and task steps enqueue or move jobs without a job.* event of their own.
+const OPS_EVENT = (a: string) =>
+  a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("system.") || a.startsWith("health.") ||
+  a.startsWith("request.") || a.startsWith("approval.") || a.startsWith("plan.") || a.startsWith("task.") ||
+  a === "run.crashed" || a === "report.daily" || a === "brain.synced";
+
+export default function OperationsPage() {
+  const ops = useLiveData(() => api<OpsStatus>("/ops"), (e) => OPS_EVENT(e.action));
+  const s = ops.data;
+  const { refresh } = ops;
+  useEffect(() => {
+    const id = setInterval(refresh, 15000);
+    return () => clearInterval(id);
+  }, [refresh]);
+  return (
+    <>
+      <PageHeader title="Operations" subtitle="The 24/7 side: job queue, workers, schedules, health and the emergency stop." />
+      <ErrorNote error={ops.error} />
+      {s && !s.queue_installed && (
+        <Card title="Job queue not installed">
+          <p className="text-sm text-slate-300">{s.note}</p>
+          <p className="mt-2 text-xs text-slate-400">Requests still run inside the API (run mode <b>{s.run_mode}</b>). The emergency stop below still pauses everything.</p>
+        </Card>
+      )}
+      {s && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Overview s={s} />
+          <EmergencyStop s={s} onDone={ops.refresh} />
+          {s.queue_installed && <Workers s={s} />}
+          {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
+          {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Overview({ s }: { s: OpsStatus }) {
+  const q = s.queue ?? {};
+  const alerts = s.health?.alerts ?? [];
+  return (
+    <Card title="Overview" className="lg:col-span-2">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Run mode" value={s.run_mode} hint={s.run_mode === "queue" ? "durable jobs, separate worker" : "inside the API process"} />
+        <Stat label="Queued" value={q.queued ?? 0} hint={q.oldest_queued_s ? `oldest ${q.oldest_queued_s}s` : undefined} tone={(q.queued ?? 0) > 0 ? "warn" : "muted"} />
+        <Stat label="Running" value={q.leased ?? 0} tone="info" />
+        <Stat label="Failed" value={q.failed ?? 0} tone={(q.failed ?? 0) > 0 ? "bad" : "muted"} hint={`${q.succeeded ?? 0} succeeded`} />
+      </div>
+      {s.queue_installed && (
+        <div className={cx("mt-3 rounded-xl border p-3 text-sm", s.health?.ok ? "border-emerald-400/30 bg-emerald-400/5 text-emerald-200" : "border-rose-400/40 bg-rose-400/10 text-rose-200")}>
+          {s.health?.ok ? "Healthy: workers alive, queue draining." : `${alerts.length} alert(s)`}
+          {alerts.map((a, i) => (
+            <div key={i} className="mt-1 font-mono text-xs text-rose-100/90">{String(a.code)} {JSON.stringify({ ...a, code: undefined })}</div>
+          ))}
+          {s.health?.paused && <div className="mt-1 text-xs text-amber-200">Paused: queue alerts are not raised while the pause is on.</div>}
+        </div>
+      )}
+      <div className="mt-2 text-xs text-slate-500">checked {toDate(s.checked_at).toLocaleTimeString()}</div>
+    </Card>
+  );
+}
+
+function EmergencyStop({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const act = useAction();
+  const paused = s.pause.paused;
+  return (
+    <Card title="Emergency stop">
+      <p className="text-xs text-slate-400">
+        Switches the pause on and cancels every queued job. A running job finishes the step it is on, sends no new
+        model call and then stops. Nothing is deleted.
+      </p>
+      {paused ? (
+        <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          Paused{s.pause.reason ? `: ${s.pause.reason}` : ""}. Resume from System Settings.
+        </div>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <input value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} placeholder="Reason (optional)" />
+          {!confirm ? (
+            <Button variant="danger" onClick={() => setConfirm(true)}>Emergency stop…</Button>
+          ) : (
+            <div className="flex gap-2">
+              <Button variant="danger" busy={act.busy} onClick={() => act.run(async () => {
+                await api("/ops/emergency-stop", { method: "POST", json: { reason } });
+                setConfirm(false); setReason(""); onDone();
+              })}>Stop everything now</Button>
+              <Button variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
+function Workers({ s }: { s: OpsStatus }) {
+  const workers = s.workers ?? [];
+  return (
+    <Card title="Workers">
+      {workers.length === 0 ? <Empty>No worker has reported yet. Start one with <code>python -m app.worker_runtime</code>.</Empty> : (
+        <ul className="space-y-2">
+          {workers.map((w) => {
+            const stale = (w.seconds_ago ?? 0) > 180;
+            return (
+              <li key={w.id} className="flex items-center justify-between rounded-lg bg-white/[0.03] p-3 text-sm">
+                <span className="flex items-center gap-2"><span className={cx("h-2 w-2 rounded-full", stale ? "bg-rose-400" : "bg-emerald-400 animate-pulse-dot")} />{w.id}</span>
+                <span className={cx("text-xs", stale ? "text-rose-300" : "text-slate-400")}>{w.last_seen ? timeAgo(w.last_seen) : "never"}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function Schedules({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
+  const act = useAction();
+  const schedules = s.schedules ?? [];
+  return (
+    <Card title="Schedules" className="lg:col-span-2">
+      <p className="mb-2 text-xs text-slate-400">Every schedule starts switched off. Maintenance jobs (vault sync, daily report) send no model call and cost nothing.</p>
+      {schedules.length === 0 ? <Empty>No schedules yet. The scheduler creates the defaults (switched off) when it first starts.</Empty> : (
+        <table className="w-full text-sm [&_td]:pr-4 [&_th]:pr-4 [&_th]:font-normal [&_td:last-child]:pr-0">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Schedule</th><th>When</th><th>Last</th><th>Next</th><th /></tr></thead>
+          <tbody>
+            {schedules.map((x) => (
+              <tr key={x.key} className="border-t border-white/5">
+                <td className="py-2"><div className="text-white">{x.key}</div><div className="text-xs text-slate-500">{x.kind} · missed: {x.missed_run_policy}</div></td>
+                <td className="font-mono text-xs text-slate-300">{x.cron} <span className="text-slate-500">{x.tz}</span></td>
+                <td className="text-xs text-slate-400">{x.last_run_at ? timeAgo(x.last_run_at) : "never"}</td>
+                <td className="text-xs text-slate-400">{x.next_run_at ? toDate(x.next_run_at).toLocaleString() : "off"}</td>
+                <td className="text-right">
+                  <Button variant={x.enabled ? "ghost" : "good"} busy={act.busy} onClick={() => act.run(async () => {
+                    await api(`/ops/schedules/${encodeURIComponent(x.key)}`, { method: "POST", json: { enabled: !x.enabled } });
+                    onDone();
+                  })}>{x.enabled ? "Switch off" : "Switch on"}</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
+function jobLabel(j: OpsJob): string {
+  const p = j.payload as { root_id?: number; schedule_key?: string };
+  if (j.kind === "request.run" && p.root_id) return `request #${p.root_id}`;
+  return p.schedule_key ? `${j.kind} (${p.schedule_key})` : j.kind;
+}
+
+function Jobs({ jobs, onDone }: { jobs: OpsJob[]; onDone: () => void }) {
+  const act = useAction();
+  return (
+    <Card title="Recent jobs" className="lg:col-span-3">
+      {jobs.length === 0 ? <Empty>No jobs yet.</Empty> : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm [&_td]:pr-4 [&_th]:pr-4 [&_th]:font-normal [&_td:last-child]:pr-0">
+            <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">#</th><th>Job</th><th>State</th><th>Attempts</th><th>Worker</th><th>Created</th><th>Error / result</th><th /></tr></thead>
+            <tbody>
+              {jobs.map((j) => (
+                <tr key={j.id} className="border-t border-white/5 align-top">
+                  <td className="py-2 text-slate-500">{j.id}</td>
+                  <td className="text-white">{jobLabel(j)}</td>
+                  <td><StatusBadge status={j.state} /></td>
+                  <td className="text-slate-400">{j.attempts}/{j.max_attempts}</td>
+                  <td className="text-xs text-slate-400">{j.lease_owner ?? "—"}</td>
+                  <td className="text-xs text-slate-400">{j.created_at ? timeAgo(j.created_at) : ""}</td>
+                  <td className="max-w-md truncate text-xs text-slate-400" title={j.last_error ?? JSON.stringify(j.result ?? {})}>
+                    {j.last_error ?? (j.result ? JSON.stringify(j.result) : "")}
+                  </td>
+                  <td className="text-right">
+                    {j.state === "queued" && (
+                      <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
+                        await api(`/ops/jobs/${j.id}/cancel`, { method: "POST", json: { reason: "cancelled in the dashboard" } });
+                        onDone();
+                      })}>Cancel</Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}

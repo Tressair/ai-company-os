@@ -1,0 +1,71 @@
+# Milestone 5 overlay: the three 24/7 processes next to the existing PostgreSQL service.
+# Use it TOGETHER with the root file (paths below are relative to the repository root):
+#
+#   docker compose -f docker-compose.yml -f infra/milestone5/compose.yml config     # check only
+#   docker compose -f docker-compose.yml -f infra/milestone5/compose.yml up -d --build
+#   docker compose -f docker-compose.yml -f infra/milestone5/compose.yml run --rm health
+#
+# Rules kept from the base file: every port is bound to 127.0.0.1 (nothing reachable from the
+# network); values come from the git-ignored .env; PostgreSQL itself is unchanged.
+# Not started by anyone yet: which host runs this, and which schedules go live, are founder decisions
+# (docs/milestone-5-operations.md). All default schedules ship disabled.
+
+x-app: &app
+  build:
+    context: services/api
+    dockerfile: ../../infra/milestone5/Dockerfile
+  image: aico-app:m5
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-aico}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-aico}
+  depends_on:
+    postgres:
+      condition: service_healthy
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+
+services:
+  api:
+    <<: *app
+    container_name: ai-company-api
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8010"]
+    environment:
+      <<: *app-env
+      RUN_MODE: queue   # requests become durable jobs for the worker service below
+    ports:
+      - "127.0.0.1:${API_PORT:-8010}:8010"
+    volumes:
+      - ./Company-Brain:/srv/aico/Company-Brain
+      - ./.cache/models:/srv/aico/.cache/models
+
+  worker:
+    <<: *app
+    container_name: ai-company-worker
+    # Lane 2's worker. NOTE: the Docker socket is deliberately NOT mounted, so this container cannot
+    # start the isolated test runner or Claude Code. Developer jobs keep running on the PC until the
+    # founder decides how the worker host runs them (docs/milestone-5-operations.md, "Needs you").
+    command: ["python", "-m", "app.worker_runtime"]
+    volumes:
+      - ./Company-Brain:/srv/aico/Company-Brain
+      - ./.cache/models:/srv/aico/.cache/models
+    stop_grace_period: 2m   # let a running step finish its current call before the container stops
+
+  scheduler:
+    <<: *app
+    container_name: ai-company-scheduler
+    command: ["python", "-m", "app.job_scheduler", "--interval", "60"]
+    # Needs only the database. Safe to run two copies: one job per occurrence (occurrence_key).
+
+  health:
+    <<: *app
+    container_name: ai-company-health
+    restart: "no"
+    profiles: ["tools"]   # not started by `up`; run on demand or from the host's timer
+    command: ["python", "-m", "app.job_scheduler.health"]
