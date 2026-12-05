@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, connections, control, pricing, runner, schemas, tressair_status, workflow
+from . import analytics, brain, budget, connections, control, ops, pricing, runner, schemas, tressair_status, workflow
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -48,8 +48,20 @@ def require_founder(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)
     raise HTTPException(401, "invalid or missing token", headers={"WWW-Authenticate": "Bearer"})
 
 
+def _launcher():
+    """Where a request goes when it should run: the durable queue (run_mode=queue), the in-process
+    background thread (default), or inline (tests, background_runs off)."""
+    if not settings.background_runs:
+        return None
+    if settings.run_mode == "queue":
+        from .job_queue import SqlJobQueue
+        from .worker_runtime.launcher import make_launcher
+        return make_launcher(SqlJobQueue(runner.session_factory))
+    return runner.launch
+
+
 def _orchestrator(db: Session) -> Orchestrator:
-    return Orchestrator(db, launcher=runner.launch if settings.background_runs else None)
+    return Orchestrator(db, launcher=_launcher())
 
 
 @app.post("/auth/login")
@@ -201,7 +213,8 @@ def update_agent(key: str, body: schemas.AgentPatch, db: Session = Depends(get_d
 def system_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
     return {"pause": control.pause_state(db), "model_mode": settings.model_mode,
             "live_providers": sorted(settings.live_provider_set()),
-            "background_runs": settings.background_runs, "runner": runner.state()}
+            "background_runs": settings.background_runs, "run_mode": settings.run_mode,
+            "runner": runner.state()}
 
 
 @app.post("/system/pause")
@@ -209,6 +222,42 @@ def pause(body: schemas.PauseIn, db: Session = Depends(get_db), actor: str = Dep
     state = control.set_pause(db, body.paused, body.reason, actor)
     continued = [] if body.paused else _orchestrator(db).continue_all()
     return {"pause": state, "continued_requests": continued}
+
+
+# ---------- operations (Milestone 5): queue, workers, schedules, health, emergency stop ----------
+@app.get("/ops")
+def ops_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return ops.status(db)
+
+
+@app.post("/ops/schedules/{key}")
+def ops_schedule(key: str, body: schemas.ScheduleToggleIn, db: Session = Depends(get_db),
+                 actor: str = Depends(require_founder)):
+    try:
+        return ops.set_schedule(db, key, body.enabled, actor)
+    except ops.QueueNotInstalled as e:
+        raise HTTPException(409, str(e))
+    except KeyError:
+        raise HTTPException(404, f"schedule '{key}' not found")
+
+
+@app.post("/ops/jobs/{job_id}/cancel")
+def ops_cancel_job(job_id: int, body: schemas.ReasonIn | None = None, db: Session = Depends(get_db),
+                   actor: str = Depends(require_founder)):
+    try:
+        return ops.cancel_job(db, job_id, actor, (body.reason if body else "") or "")
+    except ops.QueueNotInstalled as e:
+        raise HTTPException(409, str(e))
+    except KeyError:
+        raise HTTPException(404, f"job {job_id} not found")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/ops/emergency-stop")
+def ops_emergency_stop(body: schemas.ReasonIn | None = None, db: Session = Depends(get_db),
+                       actor: str = Depends(require_founder)):
+    return ops.emergency_stop(db, actor, (body.reason if body else "") or "")
 
 
 @app.get("/projects", response_model=list[schemas.ProjectOut])
