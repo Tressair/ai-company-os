@@ -22,7 +22,7 @@ NOTE_CHARS = 4000  # per always-included note (same limit QA gets for a cited ru
 SECTION_CHARS = 4000  # per section: the whole section, as QA sees it when the section is cited
 DOCS_CHARS = 14000  # all selected doc sections together
 WORKING_ITEMS = 3  # layer 2: latest finished requests of the same project
-WORKING_CHARS = 1500  # per earlier request
+WORKING_CHARS = brain.REQUEST_CHARS  # per earlier request (same text QA gets when it is cited)
 LONG_TERM_ITEMS = 8  # sections from hybrid search (then cut to DOCS_CHARS)
 
 
@@ -82,6 +82,7 @@ def working_memory(db: Session, project_id: int | None, exclude_root: int | None
                            .order_by(Message.id.desc()).limit(1)) or r.result_summary
         state = "accepted by the founder" if r.status == "done" else "waiting for founder acceptance"
         out.append({"memory": "working", "knowledge": f"Earlier request #{r.id} ({state}): {r.title[:120]}",
+                    "status": "VERIFIED" if r.status == "done" else "ASSUMPTION (not verified)",
                     "anchor": f"request #{r.id}", "body": report[:WORKING_CHARS]})
     return out
 

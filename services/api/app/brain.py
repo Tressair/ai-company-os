@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from . import embeddings
 from .audit import looks_secret, record
 from .config import settings
-from .models import AuditLog, KnowledgeChunk, KnowledgeDoc, Project, Setting, as_utc, utcnow
+from .models import AuditLog, KnowledgeChunk, KnowledgeDoc, Message, Project, Setting, Task, as_utc, utcnow
 
 FOLDERS = {"decision": "Decisions", "lesson": "Lessons-Learned", "project": "Projects", "agent": "Agents",
            "daily": "Daily", "note": "Notes", "proposal": "Proposals"}
@@ -204,6 +204,19 @@ CITE = re.compile(r"\[source:\s*([^\]\n]{1,400}?)\s*\]", re.IGNORECASE)
 MAX_CITATIONS = 10
 CITED_CHARS = 4000  # per cited section (a section can span several search pieces with the same heading)
 CITED_TOTAL = 16000  # all cited excerpts together, so QA's prompt stays bounded
+REQUEST_CHARS = 1500  # an earlier request's report, as working memory shows it (and QA gets when cited)
+_REQUEST = re.compile(r"^request\s*#(\d+)$", re.IGNORECASE)
+
+
+def request_excerpt(db: Session, root_id: int) -> tuple[str, str] | None:
+    """An earlier request cited as `request #<id>` (working memory): its latest report and a label.
+    Accepted by the founder = VERIFIED; anything else = ASSUMPTION."""
+    root = db.get(Task, root_id)
+    if root is None or root.kind != "root":
+        return None
+    report = db.scalar(select(Message.body).where(Message.task_id == root.id, Message.type == "report")
+                       .order_by(Message.id.desc()).limit(1)) or root.result_summary
+    return report[:REQUEST_CHARS], ("VERIFIED" if root.status == "done" else "ASSUMPTION")
 _ANCHOR = re.compile(r"^(.+?\.md|knowledge:\d+)(?:#(.*))?$", re.IGNORECASE)
 
 
@@ -274,6 +287,15 @@ def resolve_citations(db: Session, *texts: str) -> list[dict]:
             if ref in seen:
                 continue
             seen.add(ref)
+            req = _REQUEST.match(ref)
+            if req:  # an earlier request from working memory
+                found = request_excerpt(db, int(req.group(1)))
+                out.append({"anchor": ref, "found": False} if found is None else
+                           {"anchor": ref, "found": True, "label": found[1], "text": found[0][:max(0, budget)]})
+                budget -= len(out[-1].get("text", ""))
+                if len(out) >= MAX_CITATIONS:
+                    return out
+                continue
             hit = find_anchor(db, ref)
             if hit is None:
                 out.append({"anchor": ref, "found": False})
