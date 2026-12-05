@@ -38,3 +38,29 @@ both the `jobs` and `schedules` tables; lanes 2 and 3 add no migrations.
 ## Done when
 Full PostgreSQL suite green; one scheduled four-agent job survives a deliberate worker restart; spend, pause
 behaviour, QA outcome and exactly one draft PR recorded.
+
+## Integration (branch `milestone-5-integration`, 2026-12-05)
+Lanes #13, #14, #15 merged on top of `main` (CHANGELOG conflicts kept every entry), plus the wiring:
+- `app/job_queue/wiring.py`: `build_queue`, `build_schedule_source` (seeds the default schedules
+  insert-only and **disabled**; never overwrites a schedule the founder changed), `default_queue`.
+- Worker defaults to the durable queue (`WORKER_QUEUE_FACTORY=app.job_queue:default_queue`) and writes
+  the liveness heartbeat the health check reads.
+- Maintenance kinds (`app/worker_runtime/maintenance.py`): `brain.sync` runs `brain.sync_vault` with no
+  model call. Only runs on a worker whose `WORKER_KINDS` lists it. `report.daily` has no handler yet,
+  so its schedule must stay disabled.
+- `services/api/app/main.py` is **not** changed: the API still runs requests through the in-process
+  `runner.py`. Switching the API to enqueue `request.run` jobs (`make_launcher`) is the cut-over step,
+  done after the founder has run the worker on the PC.
+
+Checked: 280 passed / 9 skipped on SQLite; **288 passed / 1 skipped on PostgreSQL 16 + pgvector**
+(includes the concurrent-claim tests); migration 0006 up, down, up on a fresh database; the scheduler,
+worker `--check` and health entry points run against PostgreSQL.
+
+### Cut-over (founder, on the PC)
+1. Backup, then `uv run alembic upgrade head` (applies 0006).
+2. Terminal A: `uv run python -m app.worker_runtime` (add `WORKER_KINDS=request.run,brain.sync` to
+   `.env` to let it run vault syncs). Terminal B: `uv run python -m app.job_scheduler`.
+3. Enable a schedule (e.g. `brain-sync-nightly`) once you want it.
+4. Done-when test: one real request through the worker, stop the worker mid-run, start it again,
+   check one draft PR, spend inside the caps, QA outcome recorded (small API cost).
+5. Then the follow-up PR switches the API from `runner.launch` to `make_launcher(default_queue())`.

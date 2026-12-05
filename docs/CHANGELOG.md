@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 — Milestone 5 integration (queue + worker + scheduler wired together)
+- Lanes 1–3 combined on `milestone-5-integration`. New `app/job_queue/wiring.py` (factories, default schedules seeded disabled and insert-only), worker uses the durable queue by default and writes a liveness heartbeat, `brain.sync` maintenance jobs.
+- Tests: 280 passed / 9 skipped (SQLite), 288 passed / 1 skipped (PostgreSQL 16 + pgvector); migration 0006 up/down/up checked. `main.py` unchanged: the API still uses `runner.py` until the cut-over.
+
 ## 2026-12-05 — Workflow editing (branch `milestone-4-workflow-editing`)
 - **Review the plan first:** new checkbox on the Command Center (`review_plan` on `POST /requests`). The request waits as `plan_review` after the Director plans; nothing runs until the founder presses Start (`POST /tasks/{id}/start`).
 - **Edit the plan:** `GET` / `PUT /tasks/{id}/plan` and a plan card under the Workflow Engine graph. Steps that have not started can be changed, added or removed; started, finished, retried and approval-waiting steps are locked. Approval gates come only from the Director. Validated (agents, dependencies, circles, keys, reviews) and applied only to steps still untouched, so a step that starts meanwhile makes the save fail instead of being overwritten.

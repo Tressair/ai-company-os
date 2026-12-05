@@ -317,7 +317,7 @@ def test_entry_point_runs_once_with_a_queue_factory(monkeypatch, capsys):
     monkeypatch.setattr("app.db.SessionLocal", None, raising=False)  # never touch the real database
 
     class Stub:
-        def __init__(self, queue, sessions, cfg):
+        def __init__(self, queue, sessions, cfg, **_extra):
             self.worker_id, self.queue = "stub", queue
 
         def is_paused(self):

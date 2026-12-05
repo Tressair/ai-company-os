@@ -10,5 +10,7 @@ Tests in other lanes use `app.job_queue.fake.InMemoryJobQueue` / `InMemorySchedu
 from .models import JobRow, ScheduleRow
 from .queue import SqlJobQueue, backoff_seconds
 from .schedules import ScheduleStore
+from .wiring import StoreScheduleSource, build_queue, build_schedule_source, default_queue
 
-__all__ = ["JobRow", "ScheduleRow", "SqlJobQueue", "ScheduleStore", "backoff_seconds"]
+__all__ = ["JobRow", "ScheduleRow", "SqlJobQueue", "ScheduleStore", "StoreScheduleSource", "backoff_seconds",
+           "build_queue", "build_schedule_source", "default_queue"]

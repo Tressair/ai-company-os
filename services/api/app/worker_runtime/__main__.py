@@ -1,7 +1,7 @@
 """Standalone worker: `python -m app.worker_runtime [--once] [--check]` (run from services/api).
 
-It needs a JobQueue. Set WORKER_QUEUE_FACTORY to "module:function" (the PostgreSQL queue from
-lane 1, wired in the integration PR). Ctrl+C / SIGTERM stops the worker after the current job;
+It uses the durable queue on the app database (WORKER_QUEUE_FACTORY, default
+"app.job_queue:default_queue") and writes a liveness heartbeat the health check reads. Ctrl+C / SIGTERM stops the worker after the current job;
 a second Ctrl+C stops it at once (the job's lease then expires and another worker continues it).
 """
 from __future__ import annotations
@@ -43,8 +43,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     queue = load_queue(cfg.queue_factory)
     from ..db import SessionLocal
+    from ..job_scheduler.store import SettingsHeartbeatStore
     from .worker import Worker
-    worker = Worker(queue, SessionLocal, cfg)
+    worker = Worker(queue, SessionLocal, cfg, liveness=SettingsHeartbeatStore(SessionLocal).beat)
     if args.check:
         print(f"worker {worker.worker_id}: settings ok, queue stats {queue.stats()}, paused={worker.is_paused()}")
         return 0

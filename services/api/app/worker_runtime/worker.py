@@ -111,7 +111,8 @@ class LeaseKeeper:
 class Worker:
     def __init__(self, queue: JobQueue, session_factory, cfg: WorkerSettings | None = None,
                  adapter_factory: Callable | None = None, root_lock: RootLock | None = None,
-                 heartbeat_thread: bool = True):
+                 heartbeat_thread: bool = True, liveness: Callable[[str], None] | None = None,
+                 maintenance: dict | None = None):
         self.queue = queue
         self.sessions = session_factory
         self.cfg = cfg or WorkerSettings()
@@ -121,6 +122,12 @@ class Worker:
         self.adapter_factory = adapter_factory
         self.root_lock = root_lock or RootLock(session_factory)
         self.heartbeat_thread = heartbeat_thread
+        # liveness(worker_id): "this worker process is alive", read by the health check
+        # (SettingsHeartbeatStore.beat in production). Called every loop, also while idle or paused.
+        self.liveness = liveness
+        if maintenance is None:
+            from .maintenance import HANDLERS as maintenance
+        self.maintenance = maintenance
 
     # ---------- helpers ----------
     def is_paused(self) -> bool:
@@ -146,8 +153,8 @@ class Worker:
         """Claim and run at most one job. None = nothing claimed (paused, or queue empty)."""
         if self.is_paused():
             return None  # global pause: nothing new is dispatched
-        lease = self.queue.claim(self.worker_id, kinds=[k for k in self.cfg.kind_list() if k == REQUEST_RUN],
-                                 lease_seconds=self.cfg.lease_seconds)
+        kinds = [k for k in self.cfg.kind_list() if k == REQUEST_RUN or k in self.maintenance]
+        lease = self.queue.claim(self.worker_id, kinds=kinds, lease_seconds=self.cfg.lease_seconds)
         if lease is None:
             return None
         return self.process(lease)
@@ -157,6 +164,7 @@ class Worker:
         log.info("worker %s started (kinds=%s, pause policy=%s)", self.worker_id, self.cfg.kinds,
                  self.cfg.pause_policy)
         while not stop.is_set():
+            self._beat_liveness()
             try:
                 report = self.run_once()
             except Exception:
@@ -170,8 +178,40 @@ class Worker:
                 stop.wait(self.cfg.poll_s)
         log.info("worker %s stopped", self.worker_id)
 
+    def _beat_liveness(self) -> None:
+        if self.liveness is None:
+            return
+        try:
+            self.liveness(self.worker_id)
+        except Exception:  # a missed liveness beat must never stop the worker
+            log.exception("liveness heartbeat failed")
+
+    def _process_maintenance(self, lease: Lease) -> JobReport:
+        job = lease.job
+        handler = self.maintenance[job.kind]
+        payload = job.payload if isinstance(job.payload, dict) else {}
+        keeper = LeaseKeeper(self.queue, lease, self.cfg.lease_seconds, self.cfg.heartbeat_every(),
+                             thread=self.heartbeat_thread)
+        db = self.sessions()
+        try:
+            with keeper:
+                try:
+                    result = handler(db, payload, self.actor)
+                except Exception as e:
+                    db.rollback()
+                    log.exception("maintenance job %s (%s) failed", job.id, job.kind)
+                    return self._fail(keeper.lease, f"{type(e).__name__}: {e}"[:300], retryable=True)
+            if keeper.lost():
+                self._audit("job.lease_lost", f"job:{job.id}", {"kind": job.kind})
+                return JobReport(job.id, "lease_lost", "")
+            return self._finish(keeper.lease, "completed", lambda l: self.queue.complete(l, result))
+        finally:
+            db.close()
+
     def process(self, lease: Lease) -> JobReport:
         job = lease.job
+        if job.kind != REQUEST_RUN and job.kind in self.maintenance:
+            return self._process_maintenance(lease)
         root_id = job.payload.get("root_id") if isinstance(job.payload, dict) else None
         if job.kind != REQUEST_RUN or not isinstance(root_id, int) or isinstance(root_id, bool):
             return self._fail(lease, f"invalid job: kind {job.kind!r}, payload {job.payload!r}", retryable=False)

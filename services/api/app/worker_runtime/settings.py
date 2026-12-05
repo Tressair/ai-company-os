@@ -17,7 +17,8 @@ class WorkerSettings(BaseSettings):
 
     # Name shown in leases and the audit log; default: host name + process id.
     id: str = ""
-    # Job kinds this worker runs. Only "request.run" exists in this lane.
+    # Job kinds this worker runs: "request.run" and the maintenance kinds in maintenance.py
+    # (e.g. "brain.sync"). Add a kind here before enabling a schedule that produces it.
     kinds: str = "request.run"
     # A lease lasts this long; the worker renews it every heartbeat_s seconds (0 = a third of the lease).
     lease_seconds: int = 300
@@ -34,9 +35,9 @@ class WorkerSettings(BaseSettings):
     busy_retry_s: int = 30
     # Same safety limit as Orchestrator.run.
     max_steps: int = 200
-    # "module:function" returning a JobQueue (the PostgreSQL queue from lane 1, wired in the
-    # integration PR). Called with no arguments.
-    queue_factory: str = ""
+    # "module:function" returning a JobQueue, called with no arguments. Default: the durable queue
+    # on the app database (Milestone 5 integration).
+    queue_factory: str = "app.job_queue:default_queue"
 
     def worker_id(self) -> str:
         return self.id or f"{socket.gethostname()}-{os.getpid()}"

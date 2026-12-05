@@ -176,3 +176,13 @@ Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a thro
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.
 3. GitHub: founder runs `gh auth login` when milestone 2 starts.
+
+## Progress on milestone 5 — 24/7 operations (started 2026-12-05)
+Plan: docs/MILESTONE_5_PLAN.md (shared contract `app/job_contract.py`, PR #10, merged).
+- [x] Lane 1 durable PostgreSQL queue + `jobs`/`schedules` tables, migration 0006 (PR #13)
+- [x] Lane 2 worker runtime: leases, pause policy, budget reservation across workers, crash recovery without duplicate PRs (PR #15)
+- [x] Lane 3 scheduler (cron in schedule tz, one job per occurrence, missed-run policy), health check, Compose overlay, restore drill (PR #14)
+- [x] Integration wiring + tests on SQLite and PostgreSQL (milestone-5-integration)
+- [ ] Founder: backup, apply 0006, run worker + scheduler on the PC, done-when restart test
+- [ ] Cut-over: API enqueues `request.run` jobs instead of the in-process runner
+- [ ] Founder decisions: always-on host and cost, which schedules go live, alert destination, job retention
