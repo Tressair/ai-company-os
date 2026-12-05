@@ -3,7 +3,12 @@ from datetime import datetime, timezone
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from pgvector.sqlalchemy import Vector
+
 from .db import Base
+
+# pgvector column on PostgreSQL; plain JSON list on SQLite (tests, dev) where search runs in Python
+EMBEDDING = Vector(384).with_variant(JSON(), "sqlite")
 
 
 def utcnow() -> datetime:
@@ -115,6 +120,23 @@ class KnowledgeDoc(Base):
     tags: Mapped[list] = mapped_column(JSON, default=list)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    # Second brain (milestone 3)
+    kind: Mapped[str] = mapped_column(String(30), default="note")  # doc | rule | decision | lesson | note ...
+    status: Mapped[str] = mapped_column(String(20), default="assumption")  # verified | assumption
+    verified_by: Mapped[str | None] = mapped_column(String(100), nullable=True)  # founder | qa | test
+    source_path: Mapped[str | None] = mapped_column(String(500), nullable=True, unique=True)  # vault file
+
+
+class KnowledgeChunk(Base):
+    """A section of a knowledge doc with its embedding (semantic search)."""
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("knowledge_docs.id", ondelete="CASCADE"), index=True)
+    idx: Mapped[int] = mapped_column(Integer, default=0)
+    heading: Mapped[str] = mapped_column(String(300), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    embedding = mapped_column(EMBEDDING, nullable=True)
 
 
 class Approval(Base):

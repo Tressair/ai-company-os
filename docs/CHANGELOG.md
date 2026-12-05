@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-05 — Step 3 (second brain)
+- Founder approved two free downloads. Database moved to `pgvector/pgvector:pg16` (155 MB image): backup → new container on a new volume → restore → all 12 table counts identical, audit triggers present. Old volume `ai-company_pgdata` kept until the founder approves removing it.
+- Local embeddings: `fastembed` + `BAAI/bge-small-en-v1.5` (64 MB in `.cache/models`, git-ignored). Text never leaves the PC.
+- New `Company-Brain/` vault (Obsidian) with README and templates; `app/brain.py`: write notes (file + database + search index), path check (only inside the vault, never Tressair), credential check, founder edits read back by `brain-sync`.
+- Labels: every doc / note is `verified` (founder, test or QA) or `assumption`; agents are told never to present assumptions as facts. Existing docs and founder rules marked verified.
+- Three memory layers in every agent's context: short-term (this request), working (latest 3 finished requests of the project), long-term (semantic search; keyword fallback).
+- Automatic notes: Decision when the founder accepts a request; Lesson when QA rejected work that was then fixed.
+- API: `POST /brain/notes`, `POST /brain/sync`, `GET /brain/search`, `POST /knowledge/{id}/status`. CLI: `brain-sync`, `reindex`. Migration 0004 applied (backup first). `POST /knowledge` notes are standing rules (always given to agents).
+- Real check on PostgreSQL: questions worded differently from the docs found the right sections (spend control, backup and recovery, GitHub rules); 0.02 s per search after loading.
+- Tests: 67/67 on PostgreSQL (new: vault, labels, sync, search, layers, automatic notes).
+- New doc: docs/MEMORY_ARCHITECTURE.md.
+
 ## 2026-12-05 — Repository public, `main` protected
 - Founder decided to make `Tressair/ai-company-os` public so branch protection works on the free plan.
 - History rewritten before publishing: commits now use the GitHub no-reply address; the founder's name, local paths, the n8n instance address and Tressair operational details removed from every commit; no keys found anywhere. Backup of the old history kept locally (`backups/`, not uploaded).

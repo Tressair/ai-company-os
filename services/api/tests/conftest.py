@@ -16,7 +16,7 @@ TOKEN = "test-founder-token"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_settings(monkeypatch):
+def _isolated_settings(monkeypatch, tmp_path):
     """Tests never see real keys or budgets from .env, so they can never spend money."""
     from pydantic import SecretStr
     monkeypatch.setattr(settings, "anthropic_api_key", SecretStr(""))
@@ -24,6 +24,12 @@ def _isolated_settings(monkeypatch):
     for k in ("budget_monthly_usd", "budget_daily_usd", "budget_per_request_usd"):
         monkeypatch.setattr(settings, k, 0.0)
     monkeypatch.setattr(settings, "testrunner_enabled", False)  # unit tests never start containers
+    monkeypatch.setattr(settings, "brain_dir", tmp_path / "Company-Brain")  # never the real vault
+    monkeypatch.setattr(settings, "embeddings_enabled", False)  # never load the real model in tests
+    from app import embeddings
+    embeddings.set_embedder(None)  # keyword search by default; test_brain.py switches on a stand-in
+    yield
+    embeddings.set_embedder(None)
 
 
 @pytest.fixture()
@@ -33,6 +39,9 @@ def engine(tmp_path):
     if eng.dialect.name != "sqlite" and "test" not in (eng.url.database or ""):
         # Safety: the suite drops every table, so never run it against a real database.
         raise RuntimeError(f"refusing to run tests on database {eng.url.database!r}: name must contain 'test'")
+    if eng.dialect.name == "postgresql":
+        with eng.begin() as conn:
+            conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
     Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
     with eng.begin() as conn:

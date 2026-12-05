@@ -2,6 +2,14 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Memory: pgvector + local embeddings instead of Qdrant
+- **Decision:** semantic search with the pgvector extension inside the existing PostgreSQL, embeddings computed on this PC (fastembed, bge-small-en-v1.5). Founder approved the downloads (155 MB database image, ~115 MB library + model).
+- **Reason:** no extra service, same backups, $0 per use, no text sent to third parties.
+- **Consequence:** database image changed (dump / restore into a new volume). Qdrant only if volume or quality later requires it.
+
+## 2026-12-05 — Sandbox repository for agent test runs
+- **Decision:** agent test runs use the private `Tressair/ai-company-demo`, so experiments never touch the main repository.
+
 ## 2026-12-05 — Make the repository public (replaces "stay private" below)
 - **Decision:** make `Tressair/ai-company-os` public so GitHub branch protection works on the free plan.
 - **Before publishing:** full history rewritten (backup bundle kept locally in `backups/`): author set to the GitHub no-reply address; founder's name, local folder paths, the n8n instance address and Tressair operational details removed; history re-checked for keys (none).

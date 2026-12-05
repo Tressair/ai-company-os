@@ -23,3 +23,11 @@ def redact(value: Any) -> Any:
 
 def record(db: Session, actor: str, action: str, target: str = "", details: dict | None = None) -> None:
     db.add(AuditLog(actor=actor, action=action, target=target, details=redact(details or {})))
+
+
+_ASSIGNMENT = re.compile(r"(?im)^[ \t]*[A-Z][A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*\S")
+
+
+def looks_secret(text: str) -> bool:
+    """True if text seems to contain a credential (key-like value or NAME_KEY=value line)."""
+    return bool(_SECRET_VALUE.search(text) or _ASSIGNMENT.search(text))

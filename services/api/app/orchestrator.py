@@ -10,7 +10,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import control, knowledge, policy
+from . import brain, control, knowledge, policy
 from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
@@ -193,8 +193,42 @@ class Orchestrator:
         self._msg(root, actor, "review", f"Accepted by founder. {note}".strip(), to_agent="director",
                   payload={"verdict": "ACCEPTED"})
         record(self.db, actor, "request.accepted", f"task:{root.id}", {"note": note})
+        report = self._latest_report(root) or root.result_summary
+        self._remember(root, "decision", f"Accepted: {root.title}",
+                       f"The founder accepted request #{root.id}.\n\n## Founder note\n{note or '(none)'}\n\n"
+                       f"## Request\n{root.description[:3000]}\n\n## Result\n{report[:6000]}",
+                       status="verified", verified_by="founder", actor=actor)
         self.db.commit()
         return root
+
+    def _remember(self, root: Task, kind: str, title: str, body: str, **kw) -> None:
+        """Write a note to the Company-Brain vault. A memory failure never blocks the work itself."""
+        project = self.db.get(Project, root.project_id)
+        try:
+            with self.db.begin_nested():
+                brain.write_note(self.db, kind, title, body, project=project.key if project else None,
+                                 request_id=root.id, tags=[kind], **kw)
+        except Exception as e:
+            record(self.db, "system", "brain.write_failed", f"task:{root.id}", {"kind": kind, "error": str(e)[:300]})
+
+    def _lessons(self, root: Task, children: list[Task]) -> None:
+        """QA failed, the work was redone and then passed: record what went wrong and how it was fixed."""
+        by_key = {c.step_key: c for c in children}
+        for review in children:
+            if review.kind != "review" or not review.result_summary.startswith("FAIL"):
+                continue
+            nxt = by_key.get(f"{review.step_key.split('#')[0]}#{review.round + 1}")
+            if nxt is None or not nxt.result_summary.startswith("PASS"):
+                continue
+            work = by_key.get(nxt.reviews_key or "")
+            base = (work.title.split(": ", 1)[-1] if work else review.title)[:150]
+            self._remember(root, "lesson", f"Lesson: {base}",
+                           f"While working on request #{root.id} ({root.title[:200]}), QA rejected round "
+                           f"{review.round} of '{base}'.\n\n## What QA found\n{review.result_summary[:3000]}\n\n"
+                           f"## How it was fixed (round {nxt.round}, then QA PASS)\n"
+                           f"{(work.result_summary if work else '')[:3000]}\n\n"
+                           "## Status\nAssumption until the founder confirms the lesson is general.",
+                           status="assumption", actor="agent:director")
 
     # ---------- the loop ----------
     def continue_all(self) -> list[int]:
@@ -338,7 +372,7 @@ class Orchestrator:
             seen.add(dep.step_key)
             if dep.kind == "review" and dep.reviews_key in by_key:
                 add(by_key[dep.reviews_key])  # the reviewed work first, then the verdict
-            item = {"step": dep.step_key, "agent": dep.assignee_key, "title": dep.title,
+            item = {"memory": "short-term", "step": dep.step_key, "agent": dep.assignee_key, "title": dep.title,
                     "summary": dep.result_summary}
             if dep.kind != "review":
                 result = self._latest_report(dep)
@@ -352,7 +386,7 @@ class Orchestrator:
                 add(by_key[k])
         root = self.db.get(Task, task.root_id)
         query = f"{task.title}\n{task.description}\n{root.description if root else ''}"
-        ctx += knowledge.select_context(self.db, task.project_id, query)
+        ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id)
         return ctx
 
     def _latest_report(self, task: Task) -> str:
@@ -443,3 +477,4 @@ class Orchestrator:
         self._msg(root, "director", "report", "Final report\n" + summary + "\n" + "\n".join(lines),
                   to_agent="founder", payload={"steps": len(children)})
         record(self.db, "agent:director", "task.consolidated", f"task:{root.id}", {"steps": len(children)})
+        self._lessons(root, children)

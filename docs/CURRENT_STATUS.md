@@ -125,6 +125,19 @@ The approved architecture stays (database = shared brain; agents communicate onl
 
 **Milestone 2 is met**, including branch protection on `main`. Next: milestone 3 (second brain).
 
+## Progress on milestone 3 (approved 2026-12-05)
+- [x] Database switched to PostgreSQL 16 + pgvector (dump / restore into a new volume; all 12 table counts identical; old volume `ai-company_pgdata` kept as fallback)
+- [x] Local embedding model (fastembed, bge-small-en-v1.5, 64 MB) — runs on this PC, $0 per use
+- [x] `Company-Brain` vault (Decisions, Lessons-Learned, Projects, Agents, Daily, Notes, Templates); writes only inside it
+- [x] Verified / assumption labels on every doc and note; only founder / test / QA can verify
+- [x] Three memory layers in every agent's context (short-term, working, long-term) + founder rules
+- [x] Semantic search (pgvector) with keyword fallback; 85 sections indexed; checked with real questions
+- [x] Automatic Decision note when the founder accepts a request; Lesson note after QA rework
+- [ ] First real Decision / Lesson notes: appear when the founder accepts a request (e.g. #1, #14, #23)
+- [ ] Founder: open `Company-Brain` in Obsidian ("Open folder as vault")
+
+Docs: docs/MEMORY_ARCHITECTURE.md.
+
 ## Open founder decisions
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.

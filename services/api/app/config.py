@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     testrunner_image: str = "aico-testrunner:1"
     testrunner_timeout_s: int = 180
 
+    # Second brain: Obsidian vault (agents write only here) + local embeddings for semantic search
+    brain_dir: Path = PROJECT_ROOT / "Company-Brain"
+    embeddings_enabled: bool = True
+    embed_model: str = "BAAI/bge-small-en-v1.5"  # runs on this PC; text never leaves it
+    embed_dim: int = 384
+    models_dir: Path = PROJECT_ROOT / ".cache" / "models"
+
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
 

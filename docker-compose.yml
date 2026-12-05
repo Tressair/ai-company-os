@@ -4,7 +4,9 @@ name: ai-company
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # PostgreSQL 16 + pgvector (semantic search). Switched from postgres:16-alpine on 2026-12-05 by
+    # dump/restore into a new volume (the alpine and debian builds sort text differently).
+    image: pgvector/pgvector:pg16
     container_name: ai-company-postgres
     restart: unless-stopped
     environment:
@@ -14,7 +16,7 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgvector_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aico} -d ${POSTGRES_DB:-aico}"]
       interval: 5s
@@ -22,4 +24,6 @@ services:
       retries: 20
 
 volumes:
+  pgvector_data:
+  # Old alpine data (before 2026-12-05). Kept as a fallback until the founder approves removing it.
   pgdata:
