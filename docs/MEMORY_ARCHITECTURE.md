@@ -6,7 +6,7 @@ _Built in milestone 3 (2026-12-05). Code: `services/api/app/brain.py`, `knowledg
 | Part | What | Where |
 |---|---|---|
 | Vault | Human-readable notes (Markdown, Obsidian), history in Git | `Company-Brain/` in this repository |
-| Knowledge base | Copy of every note and project doc, with labels | PostgreSQL table `knowledge_docs` |
+| Knowledge base | Copy of every note and project doc, with labels and a content hash | PostgreSQL table `knowledge_docs` |
 | Search index | Each doc split into sections (≤ 1,500 characters) + a 384-number embedding per section | PostgreSQL table `knowledge_chunks` (pgvector, HNSW cosine index) |
 | Embedding model | `BAAI/bge-small-en-v1.5` (ONNX, via fastembed), runs on this PC; text never leaves it; $0 per use | `.cache/models/` (git-ignored, 64 MB) |
 
@@ -40,9 +40,35 @@ A failure to write memory never blocks the work; it is recorded in the audit log
 
 ## Keeping vault and database in line
 - Notes written by the system go to the file **and** the database at once.
-- After editing notes in Obsidian: `uv run python -m app.cli brain-sync` (or `POST /brain/sync`): new files are added, changed files re-indexed, deleted files removed. `Templates/`, `README.md` and hidden folders are skipped.
+- After editing notes in Obsidian: `uv run python -m app.cli brain-sync` (or `POST /brain/sync`): new files are added, changed files re-indexed, moved files moved, deleted files removed. `Templates/`, `README.md` and hidden folders are skipped.
 - After changing `docs/*.md`: `uv run python -m app.cli load-docs`.
-- After changing the embedding model: `uv run python -m app.cli reindex`.
+- After changing the embedding model: `uv run python -m app.cli reindex`. `brain-status` (or `GET /brain/status`) shows which model built the index and says `reindex_needed: true` when it differs from the current one.
+
+### How a sync behaves (hardened 2026-12-05)
+| Situation | What happens |
+|---|---|
+| File unchanged | Recognised by its content hash (sha256, line endings ignored). Skipped: nothing parsed, nothing embedded, no duplicates. |
+| File edited | Only that note is re-embedded. Its version goes up by one. |
+| File moved or renamed (same text) | The entry moves to the new path; the old path disappears from search. Nothing is embedded again if the title is in the front matter. |
+| File moved **and** edited | Counted as one note removed and one note added. |
+| File deleted | Its entry and its search sections are removed. |
+| Vault folder missing, a note unreadable (for example not valid UTF-8, or locked), or the vault suddenly empty while the index has notes | **Nothing changes.** The whole vault is read before the database is touched. The last valid index is kept, `brain.sync_failed` is written to the audit log, the API answers 409 and the CLI exits with 1. Fix the file and run the sync again. To really empty the index, use `brain-sync --allow-empty` (API: `?allow_empty=true`). |
+| Embedding model crashes half-way | Everything from that sync is undone (one database transaction). The last valid index stays. |
+| A note looks like it contains a credential | Refused (listed under `refused`); it is not indexed. |
+
+### Back up the vault and rebuild the index
+The vault (Markdown) is the source; the database index can always be rebuilt from it.
+1. **Back up the vault.** It is a folder of Markdown files inside the repository: commit it to Git (`git add Company-Brain` + commit on a branch), or copy the folder somewhere safe. The nightly database backup (`infra/backup.ps1`) also contains the indexed copy, but not files that were never synced.
+2. **Back up the database** before any migration: `powershell -File infra\backup.ps1`.
+3. **Rebuild the index from Markdown** (for example after restoring an old database, or if the index looks wrong):
+   ```powershell
+   cd services/api
+   uv run python -m app.cli load-docs    # docs/*.md + README.md
+   uv run python -m app.cli brain-sync   # Company-Brain notes (adds, updates, moves, removes)
+   uv run python -m app.cli reindex      # recompute every embedding with the current model
+   uv run python -m app.cli brain-status # check: docs, chunks, model, last sync
+   ```
+   `reindex` is only needed when the model changed or the index format changed; `brain-sync` alone is enough after normal edits.
 
 ## Safety
 - The system writes only inside `Company-Brain/` (path check; anything outside, non-`.md` files and the Tressair vault are refused). Agents themselves never open vault files.
@@ -53,7 +79,8 @@ A failure to write memory never blocks the work; it is recorded in the audit log
 | Endpoint | Purpose |
 |---|---|
 | `POST /brain/notes` | Founder writes a note (verified by default) |
-| `POST /brain/sync` | Read the vault again |
+| `POST /brain/sync` | Read the vault again (409 + reason if the scan was incomplete; the index is kept) |
+| `GET /brain/status` | Index size, labels, model that built it, `reindex_needed`, last sync |
 | `GET /brain/search?q=…` | Semantic search (for checking what agents would find) |
 | `POST /knowledge/{id}/status` | Mark verified / assumption |
 | `GET /knowledge` | All docs and notes with labels |

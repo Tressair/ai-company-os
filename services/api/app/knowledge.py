@@ -46,18 +46,24 @@ def load_docs(db: Session, paths: list[Path] | None = None, actor: str = "system
             result["refused"].append(path.name)
             continue
         doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.title == title, KnowledgeDoc.scope == "global"))
+        digest = brain.content_hash(body)
+        if doc is not None and doc.content_hash == digest:  # unchanged: no comparison, no embedding
+            result["unchanged"].append(path.name)
+            continue
         if doc is None:
             doc = KnowledgeDoc(scope="global", title=title, body=body, tags=[DOC_TAG], kind="doc",
-                               status="verified", verified_by="founder")
+                               status="verified", verified_by="founder", content_hash=digest)
             db.add(doc)
             db.flush()
             brain.index_doc(db, doc)
             result["added"].append(path.name)
         elif doc.body != body:
             doc.body, doc.version, doc.updated_at = body, doc.version + 1, utcnow()
+            doc.content_hash = digest
             brain.index_doc(db, doc)
             result["updated"].append(path.name)
-        else:
+        else:  # same text, hash not stored yet (rows from before migration 0005)
+            doc.content_hash = digest
             result["unchanged"].append(path.name)
     record(db, actor, "knowledge.docs_loaded", "knowledge", result)
     db.commit()

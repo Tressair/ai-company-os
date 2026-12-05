@@ -58,6 +58,7 @@ def test_sync_reads_founder_edits_and_deletions(db):
     assert brain.sync_vault(db)["updated"] == ["Projects/Pricing.md"]
     doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.source_path == "Projects/Pricing.md"))
     assert doc.status == "verified" and "USD" in doc.body and doc.version == 2
+    (vault / "Projects" / "Other.md").write_text("Another note.", encoding="utf-8")  # vault not empty
     note.unlink()
     assert brain.sync_vault(db)["removed"] == ["Projects/Pricing.md"]
     assert db.scalar(select(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id)) is None

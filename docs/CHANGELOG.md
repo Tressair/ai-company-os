@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Milestone 3 hardening (overnight run, branch `milestone-3-hardening`, draft PR #4)
+Section B of docs/CHATGPT_REVIEW_2026-12-05.md, worked through in order. Nothing merged; the founder reviews.
+- **B1 Stack audit** (docs/STACK_AUDIT.md): LiteLLM, LangGraph, Qdrant, Redis, MinIO and Langfuse are not installed, configured or used anywhere. Starting commit `50dbf1e`; 77 passed + 1 skipped on SQLite, 78/78 on a throwaway PostgreSQL 16 + pgvector database.
+- **B2 Sync robustness:** every knowledge doc stores a content hash (migration 0005, `content_hash`). An unchanged sync embeds nothing and creates no duplicates; an edit re-embeds only that note; a moved / renamed note keeps its entry under the new path; a deleted note is removed. The whole vault is read before anything changes: a missing folder, an unreadable note, a suddenly empty vault or a crash while embedding keeps the last valid index (audit `brain.sync_failed`, API 409, CLI exit 1). New `GET /brain/status` and CLI `brain-status` (index size, labels, which model built the index, `reindex_needed`). Backup and rebuild steps in docs/MEMORY_ARCHITECTURE.md. 12 new tests (`tests/test_sync.py`).
+
 ## 2026-12-05 — ChatGPT review handed to Claude Code
 - ChatGPT merged three older planning chats with the Claude Code status report. Its answer, plus a comparison with what is already built, is in docs/CHATGPT_REVIEW_2026-12-05.md.
 - Most of its Milestone 3 brief already exists. Real gaps (stack audit, sync robustness tests, hybrid search, citations, memory proposals, Command Center second pass) are listed there in order. "Only approved excerpts in cloud prompts" is an open founder decision.

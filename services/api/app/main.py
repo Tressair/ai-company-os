@@ -5,7 +5,7 @@ import json
 import time
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -402,9 +402,19 @@ def write_brain_note(body: schemas.NoteIn, db: Session = Depends(get_db), actor:
 
 
 @app.post("/brain/sync")
-def sync_brain(db: Session = Depends(get_db), actor: str = Depends(require_founder)):
-    """Read the vault again (after editing notes in Obsidian)."""
-    return brain.sync_vault(db, actor)
+def sync_brain(allow_empty: bool = False, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    """Read the vault again (after editing notes in Obsidian). All or nothing: if the vault cannot be read
+    completely, nothing changes, the last valid index is kept and the answer is 409 with the reason."""
+    result = brain.sync_vault(db, actor, allow_empty=allow_empty)
+    if result.get("error"):
+        return JSONResponse(status_code=409, content=result)
+    return result
+
+
+@app.get("/brain/status")
+def brain_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Index size, labels, which embedding model built it, last sync (Knowledge Base page)."""
+    return brain.index_status(db)
 
 
 @app.get("/brain/search", response_model=list[schemas.SearchHit])

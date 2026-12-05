@@ -13,17 +13,18 @@ Rules:
 - the vault is the human-readable source; the database copy (knowledge_docs + knowledge_chunks)
   is rebuilt from it by sync_vault(), so the founder's edits in Obsidian flow back to the agents.
 """
+import hashlib
 import json
 import re
 from pathlib import Path
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import embeddings
 from .audit import looks_secret, record
 from .config import settings
-from .models import KnowledgeChunk, KnowledgeDoc, Project, utcnow
+from .models import AuditLog, KnowledgeChunk, KnowledgeDoc, Project, Setting, as_utc, utcnow
 
 FOLDERS = {"decision": "Decisions", "lesson": "Lessons-Learned", "project": "Projects", "agent": "Agents",
            "daily": "Daily", "note": "Notes"}
@@ -117,6 +118,7 @@ def reindex_all(db: Session) -> int:
     n = 0
     for doc in db.scalars(select(KnowledgeDoc)):
         n += index_doc(db, doc)
+    note_index(db)
     db.commit()
     return n
 
@@ -151,7 +153,13 @@ def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
 
 
 # ---------- notes ----------
-def _upsert(db: Session, rel: str, meta: dict, body: str) -> tuple[KnowledgeDoc, bool]:
+def content_hash(text: str) -> str:
+    """sha256 of a note's text. Line endings are normalised so a Windows checkout hashes the same."""
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def _upsert(db: Session, rel: str, meta: dict, body: str, digest: str | None = None) -> tuple[KnowledgeDoc, bool]:
+    """Create or update the database copy of one vault note. Embeds only if the text or title changed."""
     doc = db.scalar(select(KnowledgeDoc).where(KnowledgeDoc.source_path == rel))
     status, verified_by = _clean_status(meta.get("status"), meta.get("verified_by"))
     project_id = None
@@ -162,11 +170,13 @@ def _upsert(db: Session, rel: str, meta: dict, body: str) -> tuple[KnowledgeDoc,
                   scope="project" if project_id else "global", project_id=project_id,
                   tags=[BRAIN_TAG] + [str(t) for t in (meta.get("tags") or []) if str(t) != BRAIN_TAG])
     if doc is None:
-        doc = KnowledgeDoc(source_path=rel, **fields)
+        doc = KnowledgeDoc(source_path=rel, content_hash=digest, **fields)
         db.add(doc)
         db.flush()
         index_doc(db, doc)
         return doc, True
+    if digest is not None:
+        doc.content_hash = digest
     changed = any(getattr(doc, k) != v for k, v in fields.items())
     if changed:
         body_changed = doc.body != body or doc.title != fields["title"]
@@ -195,8 +205,9 @@ def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "
             "project": project, "request": request_id, "created": utcnow().isoformat(timespec="seconds"),
             "author": actor, "tags": tags or []}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render(meta, body), encoding="utf-8")
-    doc, _ = _upsert(db, rel, meta, body.strip())
+    text = render(meta, body)
+    path.write_text(text, encoding="utf-8")
+    doc, _ = _upsert(db, rel, meta, body.strip(), content_hash(text))
     record(db, actor, "brain.note_written", f"knowledge:{doc.id}",
            {"path": rel, "kind": kind, "status": status, "request": request_id})
     return doc
@@ -214,35 +225,146 @@ def set_status(db: Session, doc: KnowledgeDoc, status: str, actor: str = "founde
         if path.is_file():
             meta, body = parse(path.read_text(encoding="utf-8"))
             meta["status"], meta["verified_by"] = doc.status, doc.verified_by
-            path.write_text(render(meta, body), encoding="utf-8")
+            text = render(meta, body)
+            path.write_text(text, encoding="utf-8")
+            doc.content_hash = content_hash(text)
     record(db, actor, "knowledge.status_changed", f"knowledge:{doc.id}", {"old": old, "new": doc.status})
     return doc
 
 
-def sync_vault(db: Session, actor: str = "system") -> dict:
-    """Bring the database in line with the vault files (founder edits in Obsidian, new / deleted notes)."""
-    root = vault()
-    result = {"added": [], "updated": [], "removed": [], "refused": []}
-    seen = set()
-    if root.is_dir():
-        for path in sorted(root.rglob("*.md")):
-            rel = path.relative_to(root).as_posix()
-            if rel.startswith((".", "_", "Templates/")) or "/." in rel or path.name.lower() == "readme.md":
-                continue
+def _skipped(rel: str, name: str) -> bool:
+    return rel.startswith((".", "_", "Templates/")) or "/." in rel or name.lower() == "readme.md"
+
+
+def _scan(root: Path) -> tuple[dict[str, str], list[str], list[dict]]:
+    """Read every note first, before anything in the database changes.
+    Returns (notes by vault-relative path, refused paths, unreadable files)."""
+    notes, refused, errors = {}, [], []
+    for path in sorted(root.rglob("*.md")):
+        rel = path.relative_to(root).as_posix()
+        if _skipped(rel, path.name):
+            continue
+        try:
             text = path.read_text(encoding="utf-8")
-            if looks_secret(text):
-                result["refused"].append(rel)
-                continue
-            seen.add(rel)
-            meta, body = parse(text)
-            doc, changed = _upsert(db, rel, meta, body)
-            if changed:
-                result["added" if doc.version == 1 else "updated"].append(rel)
-    for doc in db.scalars(select(KnowledgeDoc).where(KnowledgeDoc.source_path.is_not(None))):
-        if doc.source_path not in seen:
-            result["removed"].append(doc.source_path)
-            db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
-            db.delete(doc)
-    record(db, actor, "brain.synced", "brain", {k: len(v) for k, v in result.items()})
+        except (OSError, UnicodeDecodeError) as e:
+            errors.append({"path": rel, "error": type(e).__name__})
+            continue
+        if looks_secret(text):
+            refused.append(rel)
+            continue
+        notes[rel] = text
+    return notes, refused, errors
+
+
+def _abort(db: Session, actor: str, result: dict, reason: str) -> dict:
+    """Keep the last valid index: nothing is changed, the failure is audited."""
+    db.rollback()
+    result.update(error=reason, index_kept=True)
+    record(db, actor, "brain.sync_failed", "brain", {"reason": reason, "errors": result["errors"][:20]})
     db.commit()
     return result
+
+
+def sync_vault(db: Session, actor: str = "system", allow_empty: bool = False) -> dict:
+    """Bring the database in line with the vault files (founder edits in Obsidian, new / moved / deleted notes).
+
+    Robust by design (docs/MEMORY_ARCHITECTURE.md, "Keeping vault and database in line"):
+    - unchanged files (same content hash) are skipped: no parsing, no embedding, no duplicates;
+    - a moved / renamed file (same hash, new path) moves its entry: the old path disappears from search;
+    - deleted files are removed from the index;
+    - the whole vault is read before anything changes. If the folder is missing, any note cannot be read,
+      the vault suddenly looks empty, or indexing fails half-way, nothing is changed (all or nothing)
+      and the last valid index is kept.
+    """
+    root = vault()
+    result = {"added": [], "updated": [], "renamed": [], "removed": [], "unchanged": 0, "refused": [],
+              "errors": []}
+    if not root.is_dir():
+        return _abort(db, actor, result, "vault folder not found")
+    try:
+        notes, result["refused"], result["errors"] = _scan(root)
+    except OSError as e:
+        return _abort(db, actor, result, f"vault could not be listed ({type(e).__name__})")
+    if result["errors"]:
+        return _abort(db, actor, result, f"{len(result['errors'])} note(s) could not be read")
+    existing = {d.source_path: d for d in db.scalars(select(KnowledgeDoc).where(KnowledgeDoc.source_path.is_not(None)))}
+    if not notes and existing and not allow_empty:
+        return _abort(db, actor, result, "the vault looks empty but the index has notes (use allow_empty to clear)")
+    try:
+        missing = {d.content_hash: rel for rel, d in existing.items() if rel not in notes and d.content_hash}
+        moved = set()
+        for rel, text in notes.items():
+            digest = content_hash(text)
+            doc = existing.get(rel)
+            if doc is not None and doc.content_hash == digest:
+                result["unchanged"] += 1
+                continue
+            renamed = False
+            if doc is None and digest in missing:  # same text under a new path: a rename / move
+                old_rel = missing.pop(digest)
+                existing[old_rel].source_path = rel
+                db.flush()
+                moved.add(old_rel)
+                result["renamed"].append([old_rel, rel])
+                renamed = True
+            meta, body = parse(text)
+            _, changed = _upsert(db, rel, meta, body, digest)
+            if renamed:
+                continue
+            if doc is None:
+                result["added"].append(rel)
+            elif changed:
+                result["updated"].append(rel)
+            else:  # only whitespace or unknown front-matter changed: nothing to embed
+                result["unchanged"] += 1
+        for rel, doc in existing.items():
+            if rel not in notes and rel not in moved:
+                result["removed"].append(rel)
+                db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
+                db.delete(doc)
+        note_index(db)
+        record(db, actor, "brain.synced", "brain",
+               {k: (len(v) if isinstance(v, list) else v) for k, v in result.items()})
+        db.commit()
+    except Exception as e:  # e.g. the embedding model failed half-way: undo everything
+        return _abort(db, actor, result, f"indexing failed ({type(e).__name__}: {str(e)[:200]})")
+    return result
+
+
+# ---------- index identity ----------
+INDEX_KEY = "brain_index"
+
+
+def note_index(db: Session) -> None:
+    """Record which embedding model built the vectors (a model change needs `reindex`)."""
+    emb = embeddings.get_embedder()
+    info = {"model": emb.name if emb else None, "dim": emb.dim if emb else None,
+            "updated": utcnow().isoformat(timespec="seconds")}
+    row = db.get(Setting, INDEX_KEY)
+    if row is None:
+        db.add(Setting(key=INDEX_KEY, value=info))
+    else:
+        row.value = info
+
+
+def index_status(db: Session) -> dict:
+    """What the search index holds, which model built it, and whether a rebuild is needed."""
+    docs = db.scalar(select(func.count()).select_from(KnowledgeDoc)) or 0
+    chunks = db.scalar(select(func.count()).select_from(KnowledgeChunk)) or 0
+    embedded = db.scalar(select(func.count()).select_from(KnowledgeChunk)
+                         .where(KnowledgeChunk.embedding.is_not(None))) or 0
+    by_status = dict(db.execute(select(KnowledgeDoc.status, func.count()).group_by(KnowledgeDoc.status)).all())
+    by_kind = dict(db.execute(select(KnowledgeDoc.kind, func.count()).group_by(KnowledgeDoc.kind)).all())
+    row = db.get(Setting, INDEX_KEY)
+    built = (row.value if row else None) or {}
+    emb = embeddings.get_embedder()
+    current = emb.name if emb else None
+    last_sync = db.scalar(select(AuditLog).where(AuditLog.action.in_(("brain.synced", "brain.sync_failed")))
+                          .order_by(AuditLog.id.desc()).limit(1))
+    return {"docs": docs, "chunks": chunks, "embedded_chunks": embedded, "by_status": by_status,
+            "by_kind": by_kind, "index_model": built.get("model"), "index_updated": built.get("updated"),
+            "current_model": current, "semantic": emb is not None,
+            "reindex_needed": bool(current and built.get("model") and built["model"] != current),
+            "last_sync": None if last_sync is None else {
+                "at": as_utc(last_sync.ts).isoformat(timespec="seconds"), "ok": last_sync.action == "brain.synced",
+                "details": last_sync.details}}

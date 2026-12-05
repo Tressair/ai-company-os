@@ -125,6 +125,9 @@ class KnowledgeDoc(Base):
     status: Mapped[str] = mapped_column(String(20), default="assumption")  # verified | assumption
     verified_by: Mapped[str | None] = mapped_column(String(100), nullable=True)  # founder | qa | test
     source_path: Mapped[str | None] = mapped_column(String(500), nullable=True, unique=True)  # vault file
+    # Hardening (2026-12-05): sha256 of the source text. An unchanged file is skipped without any work;
+    # a moved file is recognised by its hash (rename) instead of being embedded again.
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
 
 class KnowledgeChunk(Base):

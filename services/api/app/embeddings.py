@@ -23,6 +23,7 @@ _failed = False
 
 class Embedder:
     dim: int
+    name: str = "unknown"  # recorded with the index: vectors from different models must not be mixed
 
     def embed(self, texts: list[str]) -> list[list[float]]:  # pragma: no cover - interface
         raise NotImplementedError
@@ -33,6 +34,7 @@ class FastEmbedder(Embedder):
         from fastembed import TextEmbedding  # imported lazily: loading takes ~1 s
         self._m = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
         self.dim = settings.embed_dim
+        self.name = model_name
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [[float(x) for x in v] for v in self._m.embed(texts)]
@@ -40,6 +42,8 @@ class FastEmbedder(Embedder):
 
 class HashEmbedder(Embedder):
     """Deterministic stand-in for tests: bag of hashed words, normalised. Not semantic."""
+    name = "hash-test"
+
     def __init__(self, dim: int = 384):
         self.dim = dim
 
