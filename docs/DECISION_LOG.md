@@ -2,15 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
-## Open decisions (waiting for the founder)
-
-### 2026-12-05 — Only approved excerpts in cloud-model prompts?
+## 2026-12-05 — Cloud prompts: keep sending both labels (decided)
 - **Question:** should long-term memory sent to cloud models (OpenAI Director, Anthropic Research / QA) contain only `verified` excerpts, as ChatGPT suggested in its review of 5 December?
-- **Today (unchanged):** long-term memory items of **both** labels (`VERIFIED` and `ASSUMPTION`) go into the prompts, each clearly labelled; agents are told never to present assumptions as facts, and QA checks this. Pending agent proposals are never sent (they are hidden until approved). Founder rules always go.
-- **Option A — keep as is:** agents see useful but unconfirmed notes (labelled), and can flag them as assumptions.
-- **Option B — verified only:** less text leaves the PC and agents cannot lean on unconfirmed notes, but recent lessons stay invisible until the founder approves them.
-- **Option C — per-destination switch:** verified-only for cloud providers, everything for local runs (needs a setting).
-- **Not decided.** The overnight run of 2026-12-05 did not change the behaviour.
+- **Decision:** keep as today. Long-term memory items of both labels (`VERIFIED` and `ASSUMPTION`) go into cloud prompts, each clearly labelled; agents are told never to present assumptions as facts, and QA checks this. Pending agent proposals are never sent. Founder rules always go.
+- **Reason:** agents can use recent, still-unconfirmed lessons as long as they flag them; QA citation checks catch assumptions presented as facts.
+- **Consequence:** no code change. Revisit if sensitive notes start going into the vault (option: verified-only for cloud providers).
 
 ## 2026-12-05 — Command Center: local dashboard, built in two passes
 - **Decision:** Next.js dashboard on this PC only (localhost). First pass: background runs, live events, cookie sign-in, analytics totals and seven working pages. Second pass: Workflow Engine, Analytics, Knowledge / Obsidian, GitHub, MCP; workflow editing last. Phone access comes with step 5, over a private network (Tailscale).

@@ -167,7 +167,6 @@ Items from docs/CHATGPT_REVIEW_2026-12-05.md, section B. Built and tested in the
 Tests at the end of the run: 123 passed + 1 skipped on SQLite; 124/124 on a throwaway PostgreSQL 16 + pgvector database in the cloud workspace. Dashboard: typecheck and production build pass.
 
 ## Open founder decisions
-0. Only approved (verified) excerpts in cloud-model prompts? See docs/DECISION_LOG.md, "Open decisions". Default unchanged.
 1. Approve this updated plan and the milestone order.
 2. Director on OpenAI: add `OPENAI_API_KEY` to `.env` (founder does it) — or keep Claude Opus as Director.
 3. GitHub: founder runs `gh auth login` when milestone 2 starts.
