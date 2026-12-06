@@ -2,6 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-05 — Milestone 5 review branch: PR #22
+- **Decision:** Milestone 5 is reviewed and merged through draft PR #22 (`codex/milestone-5-consolidated`). It holds the integration (#19), Codex's checks from #17 and the PostgreSQL CI run (#20), and the fix for the cancel-versus-claim race (#21).
+- **Closed:** #16 (parallel integration, superseded), lane PRs #13, #14 and #15 (contained in #22), and #19, #20 and #21 (contained in #22). Their branches are kept.
+- **Consequence:** later Milestone 5 work branches from #22's branch. Nothing is merged or switched on until the founder merges #22 and does the go-live steps in docs/NEXT_SESSION_HANDOFF.md.
+
 ## 2026-12-05 — Weekly review: Mondays 09:00 (Europe/Rome), confirmed
 - **Decision:** keep the weekly review cadence from the older planning chats. A scheduled task ("AI Company OS weekly review") runs every Monday at 08:36 Europe/Rome so the report is ready for the 09:00 review.
 - **What it does:** read-only. It checks open pull requests, last week's merges, open decisions, memory proposals waiting and the latest nightly backup, then writes `Company-Brain/Daily/<date> Weekly review.md` on the PC and sends one push notification. It never merges, pushes, spends API money or deletes anything.

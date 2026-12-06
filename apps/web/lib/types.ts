@@ -102,7 +102,48 @@ export interface SystemState {
   model_mode: string;
   live_providers: string[];
   background_runs: boolean;
+  run_mode?: "thread" | "queue";
   runner: { running: number | null; queued: number[] };
+}
+
+export interface OpsJob {
+  id: number;
+  kind: string;
+  state: "queued" | "leased" | "succeeded" | "failed" | "cancelled";
+  payload: Record<string, unknown>;
+  attempts: number;
+  max_attempts: number;
+  due_at: string | null;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  last_error: string | null;
+  result: Record<string, unknown> | null;
+  created_at: string | null;
+  finished_at: string | null;
+}
+
+export interface OpsSchedule {
+  key: string;
+  kind: string;
+  cron: string;
+  tz: string;
+  enabled: boolean;
+  missed_run_policy: string;
+  last_run_at: string | null;
+  next_run_at: string | null;
+}
+
+export interface OpsStatus {
+  run_mode: "thread" | "queue";
+  pause: SystemState["pause"];
+  queue_installed: boolean;
+  checked_at: string;
+  note?: string;
+  queue?: Record<string, number>;
+  health?: { ok: boolean; paused: boolean; alerts: Record<string, unknown>[]; workers: Record<string, number> };
+  workers?: { id: string; last_seen: string | null; seconds_ago: number | null }[];
+  schedules?: OpsSchedule[];
+  jobs?: OpsJob[];
 }
 
 export interface Analytics {

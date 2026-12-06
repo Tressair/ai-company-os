@@ -21,6 +21,7 @@ export const NAV = [
   { href: "/mcp", label: "MCP Integrations", icon: "mcp" },
   { href: "/activity", label: "Activity Feed", icon: "activity" },
   { href: "/approvals", label: "Approvals", icon: "approvals" },
+  { href: "/operations", label: "Operations", icon: "operations" },
   { href: "/analytics", label: "Analytics", icon: "analytics" },
   { href: "/settings", label: "System Settings", icon: "settings" },
 ];
