@@ -16,10 +16,17 @@ _Read this first in a new session, then resume from "Exact next step". Update it
      Operations page checked in the founder's Chrome (existing session): run mode `queue`, worker alive,
      "Healthy", no "migration missing" warning. (The dev overlay's "1 issue" is a hydration warning caused by
      the LanguageTool browser extension, not the app.)
-  6. Reliability test **blocked**: `reliability-24h.ps1 -Prepare` fails with exit 2 and prints `uv` help. The script
-     builds `$uvArgs` but calls `& uv @args` (PowerShell's empty automatic `$args`) in both the `-Prepare` and the
-     run branch. Fix: `@args` → `@uvArgs` (2 places). Not fixed yet: waiting for the founder. Nothing was created;
-     `aico_reliability` does not exist yet. `-Mode full` only after the founder says yes.
+  6. Reliability test: `-Prepare` first failed (exit 2, `uv` help): the script called `& uv @args` (PowerShell's
+     empty automatic `$args`) instead of `@uvArgs`. Fixed in draft PR #28 with the founder's go-ahead; `-Prepare` then
+     passed (`aico_reliability` migrated and seeded). The test reads `.env` from the repository root, so a worktree
+     run needs a local (git-ignored) copy of `.env`.
+     Dry run started 12:48 from the `elegant-gauss-ef41dc` worktree: run folder
+     `reliability\dry-20261206-1248` there. Result: see below once written.
+  7. **Memory check C2 was blind on Windows (fixed in #28):** the driver measured `sys.executable`, which in a uv
+     venv is a ~5 MB launcher that runs the real interpreter as a child (live: API 5 → 95 MB, worker 5 → 269 MB,
+     scheduler 5 → 75 MB). `procs.tree_rss_mb` now sums the process and its descendants; test
+     `tests/test_reliability_procs.py`. The 12:48 dry run still used the old code, so its C2 line proves nothing.
+  `-Mode full` only after the founder says yes.
 
 ## Test results at this checkpoint
 | Suite | Result |

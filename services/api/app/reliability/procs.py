@@ -58,11 +58,70 @@ class Proc:
             return False
 
     def rss_mb(self) -> float | None:
-        return rss_mb(self.pid) if self.alive() else None
+        return tree_rss_mb(self.pid) if self.alive() else None
+
+
+def child_pids(pid: int) -> list[int]:
+    """Direct children of a process, without extra packages."""
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        class PE32(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                        ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_char * 260)]
+        k32 = ctypes.windll.kernel32
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return []
+        try:
+            out, e = [], PE32()
+            e.dwSize = ctypes.sizeof(PE32)
+            ok = k32.Process32First(snap, ctypes.byref(e))
+            while ok:
+                if e.th32ParentProcessID == pid and e.th32ProcessID != pid:
+                    out.append(int(e.th32ProcessID))
+                ok = k32.Process32Next(snap, ctypes.byref(e))
+            return out
+        finally:
+            k32.CloseHandle(snap)
+    out = []
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            try:
+                # field 4 of /proc/<pid>/stat is the parent pid (after the ")" that ends the command name)
+                if int((d / "stat").read_text().rsplit(")", 1)[1].split()[1]) == pid:
+                    out.append(int(d.name))
+            except (OSError, IndexError, ValueError):
+                pass
+    return out
+
+
+def tree_rss_mb(pid: int | None) -> float | None:
+    """Memory of a process and all its descendants. On Windows `sys.executable` in a uv/venv environment is a
+    small launcher that runs the real interpreter as a child, so the launcher alone always reads about 5 MB."""
+    if pid is None:
+        return None
+    own = rss_mb(pid)
+    if own is None:
+        return None
+    total, seen, todo = own, {pid}, child_pids(pid)
+    while todo:
+        c = todo.pop()
+        if c in seen:
+            continue
+        seen.add(c)
+        total += rss_mb(c) or 0.0
+        todo.extend(child_pids(c))
+    return round(total, 1)
 
 
 def rss_mb(pid: int | None) -> float | None:
-    """Resident memory of a process in MB, without extra packages."""
+    """Resident memory of one process in MB, without extra packages."""
     if pid is None:
         return None
     try:
