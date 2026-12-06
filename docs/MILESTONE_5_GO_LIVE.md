@@ -21,15 +21,15 @@ $token = ((Get-Content .env | Select-String '^FOUNDER_TOKEN=').Line -split '=', 
 $h = @{ Authorization = "Bearer $token" }
 $api = 'http://127.0.0.1:8010'
 $pgUser = 'aico'; $pgDb = 'aico'   # change if your .env uses other POSTGRES_USER / POSTGRES_DB
-function Get-AicoCounts {
+function Get-AicoCounts([switch]$WithJobs) {
     $tables = 'projects','agents','tasks','messages','artifacts','knowledge_docs','knowledge_chunks','approvals','audit_log','integrations','model_usage','settings'
     $q = ($tables | ForEach-Object { "select '$_' as t, count(*) as n from $_" }) -join ' union all '
-    $q += " union all select 'jobs', count(*) from jobs where to_regclass('jobs') is not null"
+    if ($WithJobs) { $q += " union all select 'jobs', count(*) from jobs union all select 'schedules', count(*) from schedules" }
     docker exec ai-company-postgres psql -U $pgUser -d $pgDb -At -F ' ' -c $q
 }
 ```
 
-`Get-AicoCounts` only reads (exact `count(*)` per table). Before migration 0006 the `jobs` query errors harmlessly or prints nothing; that is expected.
+`Get-AicoCounts` only reads (exact `count(*)` per table). Add `-WithJobs` once migration 0006 is applied.
 
 ## 1. Get the merged code
 
@@ -96,7 +96,7 @@ docker exec ai-company-postgres psql -U aico -d aico -c "\dt (jobs|schedules)"
 
 - [ ] `alembic current` says `0006 (head)`.
 - [ ] `psql` lists both `jobs` and `schedules`.
-- [ ] `Get-AicoCounts | Tee-Object counts-after-0006.txt` matches `counts-before.txt` for every existing table (the migration adds tables and changes no rows), and `jobs` is `0`.
+- [ ] `Get-AicoCounts -WithJobs | Tee-Object counts-after-0006.txt` matches `counts-before.txt` for every existing table (the migration adds tables and changes no rows), and `jobs` and `schedules` are `0`.
 
 ## 6. Add the worker settings to `.env`
 
@@ -188,7 +188,7 @@ cd ..\..
 - [ ] Submit one small new request in Command Center. It shows as a job that goes `queued` → `leased` → `succeeded`, and the request reaches review or done as before. If `MODEL_MODE=live`, this costs real money, inside the usual $1 / $5 / $40 caps.
 - [ ] Optional durability check: while a job is running, press Ctrl+C **twice** in the worker window, start the worker again, and confirm the same request finishes with one branch / one draft PR (the lease runs out after up to 5 minutes, then the worker continues it).
 - [ ] Activity Feed shows the job events, and no `run.crashed` or `health.alert`.
-- [ ] Final counts: `Get-AicoCounts | Tee-Object counts-live.txt`. Existing tables grow only by the requests and events you just created; `jobs` equals the number of requests continued in step 10 plus your test request (plus one per re-claim, if you did the durability check).
+- [ ] Final counts: `Get-AicoCounts -WithJobs | Tee-Object counts-live.txt`. Existing tables grow only by the requests and events you just created; `schedules` is `2` (both disabled); `jobs` is at least the number of requests continued in step 10 plus your test request (an approval or unpause can add a job for the same request).
 
 **Live when** all boxes in steps 9 to 11 are ticked. Leave the three windows (API, worker, scheduler) running.
 
