@@ -1,10 +1,14 @@
 # Changelog
 
-## 2026-12-06 — 24-hour reliability test tooling (branch `claude/project-thread-e1nvqb`, draft PR into #22)
+## 2026-12-06 — 24-hour reliability test tooling (branch `claude/project-thread-e1nvqb`, PR #25)
 - New: `python -m app.reliability prepare|run|check` and `infra/milestone5/reliability-24h.ps1` (docs/RELIABILITY_TEST_24H.md). Runs against a separate `aico_reliability` database only, mock agents only ($0): load every 15 minutes, scheduled faults (worker kills, API / scheduler / PostgreSQL restarts, pause, emergency stop, second worker and scheduler, idle window), samples every minute, and a checker that prints PASS/FAIL per criterion.
 - Fixed: a killed worker left a `worker.stale` alert forever (heartbeats were never removed). A clean stop now removes the heartbeat; the health check lists a heartbeat older than `worker_gone_s` (15 min) as `gone` while another worker is alive.
 - Fixed: the worker's liveness heartbeat was only written between jobs, so a step longer than 3 minutes raised a false `worker.stale`. The lease thread now refreshes it.
 - New mock directive `[mock:slow:<seconds>]`; workers and the scheduler stop cleanly on Ctrl+Break (Windows).
+
+## 2026-12-06 — #22 merged; Milestone 5 restart acceptance test (branch `m5-restart-acceptance`, draft PR)
+- #22 merged into `main` (`3164769`) by Claude Code under the founder's one-time conditions: fresh throwaway `aico_test` with `REQUIRE_POSTGRES_TESTS=1`: 303 passed, 0 failed, 1 expected skip; GitHub CI green; review clean (founder-only auth on every route except login, logout and health; lease updates guarded by token and expiry; emergency stop pauses first, then cancels queued jobs race-safely; queue mode only enqueues; no secrets in tree or history).
+- New `tests/test_m5_restart_acceptance.py`: real queue, mock models through the real spend meter, the real Developer path against a local bare git repository (Claude Code CLI, `gh`, Docker faked). A worker is killed in the QA step after the Developer opened its draft PR; a new worker takes over. Six recorded PASS/FAIL lines: resume where it stopped, spend counted once, pause holds and resume works, QA result recorded, exactly one draft PR, emergency stop holds everything. Results in docs/M5_RESTART_ACCEPTANCE.md.
 
 ## 2026-12-05 — Milestone 5 consolidated in draft PR #22 (founder decision)
 - The founder chose one review branch: #22 (`codex/milestone-5-consolidated`) = #19 + #20 + #21. #13–#16 and #19–#21 closed; branches kept.
