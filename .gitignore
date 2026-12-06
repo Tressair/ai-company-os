@@ -25,3 +25,6 @@ workspaces/
 
 # local dev-server launch config (may point at scratch files)
 .claude/launch.json
+
+# 24-hour reliability test runs (logs and samples stay on the PC)
+/reliability/

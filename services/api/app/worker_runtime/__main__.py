@@ -63,8 +63,9 @@ def main(argv: list[str] | None = None) -> int:
         stop.set()
 
     signal.signal(signal.SIGINT, on_signal)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, on_signal)
+    for name in ("SIGTERM", "SIGBREAK"):  # SIGBREAK: Ctrl+Break on Windows (a clean stop from a script)
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
     worker.run_forever(stop)
     return 0
 

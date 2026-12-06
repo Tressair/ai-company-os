@@ -11,7 +11,7 @@ and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_S
 | 2 — GitHub delivery | done | request #23, draft PR in `Tressair/ai-company-demo`; `protect-main` ruleset |
 | 3 — Second brain + hardening | done, merged | PRs #2, #4, #6–#9; request #40 passed QA with citations |
 | 4 — Command Center | done, merged | PRs #3, #4, #11, #12 |
-| 5 — Autonomous operations | **in progress** | draft PR #22 (`codex/milestone-5-consolidated`), not merged |
+| 5 — Autonomous operations | **code merged, not live** | #22 merged (`3164769`); restart acceptance 6/6 PASS; live switch-over and 24-hour test not done |
 | 6 — First business integration (Tressé / Shopify) | not started (reserved) | — |
 
 ## Consolidation checkpoint (Milestones 3 and 4), verified 2026-12-05
@@ -47,14 +47,14 @@ SQLite 290 passed + 9 skipped; PostgreSQL 16 298 passed + 1 skipped; dashboard t
 On #22 (with #20 and #21): GitHub Actions, PostgreSQL 16 + pgvector, 303 passed + 1 skipped.
 Details in docs/NEXT_SESSION_HANDOFF.md (updated at each checkpoint).
 
-## Review branch: draft PR #22 (founder decision, 2026-12-05 evening)
-Milestone 5 is reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
+## #22 merged (2026-12-06)
+Milestone 5 was reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
 checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (#21). CI on #22: 303 passed,
 1 skipped. Closed as contained or superseded: #13, #14, #15, #16, #19, #20, #21 (branches kept).
 #18 (read-only Tressair snapshot in the Command Center) is separate and still open; Milestone 6 scope per the directive.
 
 ## Pending founder decisions
-1. **Merge #22** after review (decided: #22 is the Milestone 5 review branch).
+1. **Go live** (founder steps in docs/NEXT_SESSION_HANDOFF.md), then the 24-hour reliability test.
 2. **Cloud prompts and approved excerpts.** The directive calls this open, but docs/DECISION_LOG.md records a
    founder decision on 5 Dec: keep sending both labels, each marked. The code follows the log. Please confirm,
    or choose "verified only for cloud providers". Milestone 5 adds no new data path to any cloud model: the
