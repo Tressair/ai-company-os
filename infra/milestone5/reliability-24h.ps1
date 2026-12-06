@@ -32,7 +32,7 @@ try {
     if ($Prepare) {
         $uvArgs = @('run', '--locked', 'python', '-m', 'app.reliability', 'prepare')
         if ($Reset) { $uvArgs += '--reset' }
-        & uv @args
+        & uv @uvArgs
         exit $LASTEXITCODE
     }
     if ($Check) {
@@ -53,7 +53,7 @@ public static extern uint SetThreadExecutionState(uint esFlags);
               '--out', $out, '--port', $Port)
     if (-not $NoDbRestart) { $uvArgs += @('--db-restart-cmd', $DbRestartCmd) }
     Write-Output "Run folder: $out"
-    & uv @args
+    & uv @uvArgs
     $code = $LASTEXITCODE
     [Aico.Power]::SetThreadExecutionState([uint32]'0x80000000') | Out-Null
     if ($code -ne 0) { Write-Output "run ended with code $code (3 = aborted); checking anyway" }
