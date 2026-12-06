@@ -4,7 +4,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-06
-- **`main`:** `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
+- **`main`:** `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
   merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
 - **Go-live session (2026-12-06, branch `claude/milestone-5-reliability-test-847e90`):**
   1. Main checkout fast-forwarded `828baa0` → `15d0380` (no dependency changes). Docker 29.10.1, `ai-company-postgres` healthy.
@@ -47,6 +47,13 @@ _Read this first in a new session, then resume from "Exact next step". Update it
        the first request submitted while that process is alive.
      - Re-check of a copy of that run folder with the fixed checker: **PASS 18/18**; real worker growth after
        warm-up **+10.6 MB** (limit 50), API +1.0 MB, scheduler +0.1 MB. Watch the worker's slow creep over 24 h.
+  10. **Fresh dry run `reliability\dry-20261206-1526` (main checkout, `760c7bf` = #31 merged, one session only):
+      PASS 18/18**, not aborted. 208 jobs, 77 requests, 9 decisions, pickup p95 9.0 s, $0, 122 health checks,
+      PostgreSQL restart included; S1 2 catch-ups (outage + pause, as expected), S2 0. Memory per run (C2):
+      worker +11.4 MB after warm-up (~250-260 MB warm, limit +50), API +0.5 MB, scheduler flat or falling
+      (74.6 → 74.3 MB and 74.6 → 51.2 MB; the report prints "0 samples" because the checker only records the
+      sample count of a run that grew, a display quirk). Connections 6 → 8. The live stack (API 8010, worker,
+      scheduler) came through the PostgreSQL restart on its own: `/ops` health ok, no alerts.
   `-Mode full` only after the founder says yes.
 
 ## Test results at this checkpoint
@@ -111,10 +118,9 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-After the founder merges the checker-fix PR (`claude/reliability-checker-s1-c2`): **one** session runs a fresh
-1-hour dry run from the main checkout (`-Prepare -Reset`, then `-Mode dry`; nobody else resets while it runs) and
-records pass/fail, per-process memory and errors here. `-Mode full` (24 hours) only after the founder reviews that
-dry run and says yes. Phases 5.3–5.8 wait for the founder's go-ahead.
+The fresh dry run passed 18/18 (checkpoint item 10). Next: `-Mode full` (24 hours), **only after the founder says
+yes**, from the main checkout by **one** session (`-Prepare -Reset`, then `-Mode full`; nobody else resets while it
+runs). Watch the worker's slow memory creep over the 24 h. Phases 5.3–5.8 wait for the founder's go-ahead.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No
