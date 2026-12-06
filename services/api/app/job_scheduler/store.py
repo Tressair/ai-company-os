@@ -104,6 +104,15 @@ class SettingsHeartbeatStore:
                 row.value = {"at": _iso(at)}
             db.commit()
 
+    def forget(self, worker_id: str) -> None:
+        """A worker that stops cleanly removes its heartbeat, so the health check does not report it stale."""
+        from ..models import Setting
+        with self._sf() as db:
+            row = db.get(Setting, HEARTBEAT_PREFIX + worker_id)
+            if row is not None:
+                db.delete(row)
+                db.commit()
+
     def last_seen(self) -> dict[str, datetime]:
         from ..models import Setting
         with self._sf() as db:

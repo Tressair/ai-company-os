@@ -140,7 +140,7 @@ export interface OpsStatus {
   checked_at: string;
   note?: string;
   queue?: Record<string, number>;
-  health?: { ok: boolean; paused: boolean; alerts: Record<string, unknown>[]; workers: Record<string, number> };
+  health?: { ok: boolean; paused: boolean; alerts: Record<string, unknown>[]; workers: Record<string, number>; gone?: string[] };
   workers?: { id: string; last_seen: string | null; seconds_ago: number | null }[];
   schedules?: OpsSchedule[];
   jobs?: OpsJob[];

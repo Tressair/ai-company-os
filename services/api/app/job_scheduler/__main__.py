@@ -58,8 +58,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stop = threading.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: stop.set())
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):  # SIGBREAK: Ctrl+Break on Windows
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: stop.set())
     log.info("scheduler started (tick every %ss)", a.interval)
     while not stop.is_set():
         try:

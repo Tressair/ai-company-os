@@ -13,7 +13,7 @@ repository. The repository is the source of truth: anything marked done below is
 | Lane 3: scheduler, health check, Compose overlay, restore drill | built; PR #14 closed, contained in #22 | `app/job_scheduler/`, `infra/milestone5/` |
 | **Integration** (#19) + checks and PostgreSQL CI (#20) + cancel race fix (#21) | **merged** (#22, `3164769`, 2026-12-06) | see below |
 | Live switch-over on the PC (migration 0006, worker + scheduler running, `RUN_MODE=queue`) | **not done**: founder step | docs/milestone-5-operations.md |
-| 24-hour reliability test | **not done**: needs the live switch-over | below, phase 5.2 |
+| 24-hour reliability test | tooling built (separate test database, no switch-over needed); **not run yet** | docs/RELIABILITY_TEST_24H.md |
 
 The lanes were built in parallel against the contract on the morning of 5 December. The founder chose draft
 PR #22 as the single review branch: it contains all three lanes, the integration and the follow-ups.

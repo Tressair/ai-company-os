@@ -71,4 +71,4 @@ def test_scheduled_vault_sync_reaches_worker_and_health(engine, monkeypatch, cap
     assert health_main(["--stdout-only"]) == 0
     health = json.loads(capsys.readouterr().out)
     assert health["ok"]
-    assert set(health["workers"]) == {"entrypoint-test-worker"}
+    assert health["workers"] == {}  # the worker stopped cleanly and removed its own heartbeat

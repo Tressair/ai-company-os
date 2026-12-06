@@ -6,7 +6,9 @@ Run it standalone (exit code 0 = healthy, 1 = alert raised, 2 = the check itself
     uv run python -m app.job_scheduler.health --stdout-only
 
 Alerts:
-- worker.stale   a worker's last heartbeat is older than `worker_stale_s`
+- worker.stale   a worker's last heartbeat is older than `worker_stale_s`. A heartbeat older than
+                 `worker_gone_s` while another worker is alive is listed under `gone` instead: that worker
+                 was replaced (for example killed and restarted under a new process id), so it is not an alert.
 - worker.none    jobs are waiting and no worker has ever sent a heartbeat
 - queue.stuck    the oldest due queued job has waited longer than `queue_max_age_s`
 - queue.backlog  more than `queue_max_queued` jobs are queued
@@ -40,6 +42,7 @@ class Thresholds:
     queue_max_age_s: int = 900
     queue_max_queued: int = 50
     queue_growth_min: int = 10
+    worker_gone_s: int = 900   # stale this long while another worker is alive -> "gone", not an alert
 
 
 @dataclass
@@ -50,10 +53,11 @@ class HealthReport:
     alerts: list[dict[str, Any]] = field(default_factory=list)
     queue: dict[str, int] = field(default_factory=dict)
     workers: dict[str, float] = field(default_factory=dict)   # worker_id -> seconds since heartbeat
+    gone: list[str] = field(default_factory=list)  # replaced workers whose old heartbeat is ignored
 
     def as_dict(self) -> dict[str, Any]:
         return {"ok": self.ok, "checked_at": self.checked_at.isoformat(), "paused": self.paused,
-                "alerts": self.alerts, "queue": self.queue, "workers": self.workers}
+                "alerts": self.alerts, "queue": self.queue, "workers": self.workers, "gone": self.gone}
 
 
 def evaluate(stats: dict[str, int], heartbeats: dict[str, datetime], now: datetime, paused: bool,
@@ -62,8 +66,12 @@ def evaluate(stats: dict[str, int], heartbeats: dict[str, datetime], now: dateti
     t = thresholds
     alerts: list[dict[str, Any]] = []
     ages = {w: round((now - at).total_seconds(), 1) for w, at in sorted(heartbeats.items())}
+    someone_alive = any(age <= t.worker_stale_s for age in ages.values())
+    gone: list[str] = []
     for w, age in ages.items():
-        if age > t.worker_stale_s:
+        if age > t.worker_gone_s and someone_alive:
+            gone.append(w)  # replaced by a live worker: report it, do not alert forever
+        elif age > t.worker_stale_s:
             alerts.append({"code": "worker.stale", "worker": w, "seconds_since_heartbeat": age,
                            "limit_s": t.worker_stale_s})
     queued = int(stats.get("queued", 0))
@@ -79,7 +87,7 @@ def evaluate(stats: dict[str, int], heartbeats: dict[str, datetime], now: dateti
             alerts.append({"code": "queue.growing", "queued": queued, "previous": previous_queued,
                            "limit": t.queue_growth_min})
     return HealthReport(ok=not alerts, checked_at=now, paused=paused, alerts=alerts,
-                        queue={k: int(v or 0) for k, v in stats.items()}, workers=ages)
+                        queue={k: int(v or 0) for k, v in stats.items()}, workers=ages, gone=gone)
 
 
 # ---- alert destinations -------------------------------------------------------------------------
@@ -170,8 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--queue-max-age-s", type=int, default=Thresholds.queue_max_age_s)
     p.add_argument("--queue-max-queued", type=int, default=Thresholds.queue_max_queued)
     p.add_argument("--queue-growth-min", type=int, default=Thresholds.queue_growth_min)
+    p.add_argument("--worker-gone-s", type=int, default=Thresholds.worker_gone_s)
     a = p.parse_args(argv)
-    th = Thresholds(a.worker_stale_s, a.queue_max_age_s, a.queue_max_queued, a.queue_growth_min)
+    th = Thresholds(a.worker_stale_s, a.queue_max_age_s, a.queue_max_queued, a.queue_growth_min, a.worker_gone_s)
     try:
         from .wiring import load_runtime
         rt = load_runtime()
