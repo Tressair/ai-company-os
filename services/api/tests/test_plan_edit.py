@@ -156,3 +156,43 @@ def test_plan_endpoints_need_sign_in_and_unknown_request_is_404(client):
     assert client.get("/tasks/99999/plan").status_code == 404
     assert client.post("/tasks/99999/start", json={}).status_code == 404
     assert client.get("/tasks/1/plan", headers={"Authorization": ""}).status_code == 401
+
+
+def _lock(db):
+    from sqlalchemy.orm import sessionmaker
+    from app.worker_runtime.root_lock import RootLock
+    return RootLock(sessionmaker(bind=db.get_bind()))
+
+
+def test_plan_is_locked_while_a_queue_worker_runs_the_request(client, db):
+    """Queue mode: the worker runs the request in another process, so the plan editor checks the request
+    lock the worker holds instead of the API's own runner."""
+    root = client.post("/requests", json={"text": "Write the FAQ", "review_plan": True}).json()
+    lock = _lock(db)
+    assert lock.acquire(root["id"], "worker-a/job-1", 300)
+    plan = client.get(f"/tasks/{root['id']}/plan").json()
+    assert plan["running_now"] is True
+    steps = _steps(plan)
+    steps[0]["title"] = "Changed while a worker runs the request"
+    r = client.put(f"/tasks/{root['id']}/plan", json={"steps": steps})
+    assert r.status_code == 409 and "running right now" in r.json()["detail"]
+    assert _audit(db, "plan.edited") == []
+    assert lock.holder(root["id"])["owner"] == "worker-a/job-1"  # the worker's lock is left alone
+
+    lock.release(root["id"], "worker-a/job-1")
+    assert client.get(f"/tasks/{root['id']}/plan").json()["running_now"] is False
+    r = client.put(f"/tasks/{root['id']}/plan", json={"steps": steps})
+    assert r.status_code == 200, r.text
+    assert lock.holder(root["id"]) is None  # the editor releases the lock it took for the save
+
+
+def test_expired_worker_lock_does_not_block_the_plan(client, db):
+    from datetime import datetime, timedelta, timezone
+    from app.worker_runtime.root_lock import RootLock
+    from sqlalchemy.orm import sessionmaker
+    root = client.post("/requests", json={"text": "Write the FAQ", "review_plan": True}).json()
+    past = RootLock(sessionmaker(bind=db.get_bind()), clock=lambda: datetime.now(timezone.utc) - timedelta(hours=1))
+    assert past.acquire(root["id"], "dead-worker/job-1", 60)  # expired 59 minutes ago
+    plan = client.get(f"/tasks/{root['id']}/plan").json()
+    assert plan["running_now"] is False
+    assert client.put(f"/tasks/{root['id']}/plan", json={"steps": _steps(plan)}).status_code == 200

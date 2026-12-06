@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     #            applies migration 0006 and starts a worker)
     #   queue  = a durable job in PostgreSQL, run by `python -m app.worker_runtime` (survives restarts)
     run_mode: str = "thread"
+    tressair_status_file: Path | None = None
     session_days: int = 7  # how long a dashboard sign-in lasts
     events_poll_s: float = 1.0  # live event stream checks the audit log this often
 
