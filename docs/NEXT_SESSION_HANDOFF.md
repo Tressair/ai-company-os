@@ -21,7 +21,8 @@ _Read this first in a new session, then resume from "Exact next step". Update it
      passed (`aico_reliability` migrated and seeded). The test reads `.env` from the repository root, so a worktree
      run needs a local (git-ignored) copy of `.env`.
      Dry run started 12:48 from the `elegant-gauss-ef41dc` worktree: run folder
-     `reliability\dry-20261206-1248` there. Result: see below once written.
+     `reliability\dry-20261206-1248` there. It ran on the code before the C2 fix below, so its result is not used.
+     A fresh 1-hour dry run on the fixed code runs after #28 merges; its result goes in this file.
   7. **Memory check C2 was blind on Windows (fixed in #28):** the driver measured `sys.executable`, which in a uv
      venv is a ~5 MB launcher that runs the real interpreter as a child (live: API 5 → 95 MB, worker 5 → 269 MB,
      scheduler 5 → 75 MB). `procs.tree_rss_mb` now sums the process and its descendants; test
@@ -40,6 +41,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 | `m5-restart-acceptance`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 304 passed, 0 failed, 1 skipped (the same expected skip) |
 | `m5-health-held-jobs` (#27) merged with `main`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 359 passed, 0 failed, 0 skipped (the old always-skipped test was replaced by real fallback tests) |
 | Restart acceptance (6 lines) | 6/6 PASS on PostgreSQL and SQLite (docs/M5_RESTART_ACCEPTANCE.md) |
+| #28 (`18194f7`), Linux, SQLite | 345 passed, 16 skipped; reliability tests 17 passed. GitHub Actions PostgreSQL check green |
 | Dashboard `npm run typecheck` / `npm run build` | pass (17 routes including `/operations`) |
 
 How to run (from `services/api`): `uv run pytest -q`. For PostgreSQL, set `TEST_DATABASE_URL` to the `aico_test`
@@ -88,10 +90,11 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-If the founder has merged and gone live (steps 1–4): write `infra/milestone5/reliability-24h.ps1` (submits a mock
-request every 15 minutes, records job and step outcomes, checks for duplicates and open alerts) and start the
-24-hour test with `MODEL_MODE=mock`. Otherwise: phase 5.3, per-agent pause and enforcement of agent tool
-permissions in the policy gate, on a new branch from `main`. The founder asked not to start 5.3–5.8 yet: wait for the go-ahead. Keep it small, with tests first.
+After the founder merges #28: run a fresh 1-hour dry run of `infra/milestone5/reliability-24h.ps1` on the fixed code
+(`-Prepare`, then `-Mode dry`; one run at a time on `aico_reliability`) and record pass/fail, per-process memory
+(C2 now measures the whole process tree, so check the 50 MB growth limit against real numbers) and errors here.
+`-Mode full` (24 hours) only after the founder reviews the dry run and says yes. Phases 5.3–5.8 wait for the
+founder's go-ahead.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No
