@@ -4,7 +4,8 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-06
-- **`main`:** `15d0380` = #27 merged (health check for held jobs, queue fallback). Earlier: #22 = Milestone 5 code.
+- **`main`:** `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
+  merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
 - **Go-live session (2026-12-06, branch `claude/milestone-5-reliability-test-847e90`):**
   1. Main checkout fast-forwarded `828baa0` → `15d0380` (no dependency changes). Docker 29.10.1, `ai-company-postgres` healthy.
   2. Backup `backups\aico_2026-12-06_123630.dump`, 543,199 bytes, readable by `pg_restore -l`.
@@ -30,6 +31,22 @@ _Read this first in a new session, then resume from "Exact next step". Update it
      venv is a ~5 MB launcher that runs the real interpreter as a child (live: API 5 → 95 MB, worker 5 → 269 MB,
      scheduler 5 → 75 MB). `procs.tree_rss_mb` now sums the process and its descendants; test
      `tests/test_reliability_procs.py`. The 12:48 dry run still used the old code, so its C2 line proves nothing.
+  8. **Collision, 13:52–13:57:** three sessions were asked to run the fresh dry run on `main` `702e631` (#28 + #29)
+     within minutes. Each `-Prepare -Reset` drops `aico_reliability` under any run in progress: runs 1352 (aborted)
+     and 1354 (never started) are void. **One session only runs the reliability test; never reset while one runs.**
+  9. **Dry run `reliability\dry-20261206-1356` (main checkout, `702e631`, started by the session "Local session
+     (from a project)"): FAIL 16/18**, every system line PASS (207 jobs, 76 requests, pickup p95 2.2 s, $0,
+     PostgreSQL restart included). Both failures were checker false alarms, fixed on branch
+     `claude/reliability-checker-s1-c2`:
+     - **S1** "2 catch-up jobs, expected exactly 1": the scheduler was right (outage 13:06:50–13:12:23 → one
+       catch-up for 13:09; the pause 13:13:30–13:17:30 → one for 13:14). The checker matched catch-ups with
+       ±195 s on both sides, so the outage also claimed the pause's catch-up (#29 put the pause ~1 min after the
+       outage). Now each catch-up belongs to the first gap ending at or after its occurrence; overlapping gaps merge.
+     - **C2** "w1 grew 184.7 MB": a worker restarted in the idle window sits at 75 MB until its first request loads
+       the agent code (→ ~250 MB, the same one-off jump as every worker). The worker baseline now starts 60 s after
+       the first request submitted while that process is alive.
+     - Re-check of a copy of that run folder with the fixed checker: **PASS 18/18**; real worker growth after
+       warm-up **+10.6 MB** (limit 50), API +1.0 MB, scheduler +0.1 MB. Watch the worker's slow creep over 24 h.
   `-Mode full` only after the founder says yes.
 
 ## Test results at this checkpoint
@@ -45,6 +62,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 | `m5-health-held-jobs` (#27) merged with `main`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 359 passed, 0 failed, 0 skipped (the old always-skipped test was replaced by real fallback tests) |
 | Restart acceptance (6 lines) | 6/6 PASS on PostgreSQL and SQLite (docs/M5_RESTART_ACCEPTANCE.md) |
 | #28 (`18194f7`), Linux, SQLite | 345 passed, 16 skipped; reliability tests 17 passed. GitHub Actions PostgreSQL check green |
+| `claude/reliability-checker-s1-c2`, Windows, SQLite | 351 passed, 16 skipped (PostgreSQL-only), 0 failed |
 | Dashboard `npm run typecheck` / `npm run build` | pass (17 routes including `/operations`) |
 
 How to run (from `services/api`): `uv run pytest -q`. For PostgreSQL, set `TEST_DATABASE_URL` to the `aico_test`
@@ -93,11 +111,10 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-After the founder merges #28: run a fresh 1-hour dry run of `infra/milestone5/reliability-24h.ps1` on the fixed code
-(`-Prepare`, then `-Mode dry`; one run at a time on `aico_reliability`) and record pass/fail, per-process memory
-(C2 now measures the whole process tree, so check the 50 MB growth limit against real numbers) and errors here.
-`-Mode full` (24 hours) only after the founder reviews the dry run and says yes. Phases 5.3–5.8 wait for the
-founder's go-ahead.
+After the founder merges the checker-fix PR (`claude/reliability-checker-s1-c2`): **one** session runs a fresh
+1-hour dry run from the main checkout (`-Prepare -Reset`, then `-Mode dry`; nobody else resets while it runs) and
+records pass/fail, per-process memory and errors here. `-Mode full` (24 hours) only after the founder reviews that
+dry run and says yes. Phases 5.3–5.8 wait for the founder's go-ahead.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No

@@ -147,3 +147,51 @@ def test_profiles_are_consistent():
         stale = float(p.health_args[p.health_args.index("--worker-stale-s") + 1]) if p.health_args else 180
         assert all(f.down_s > stale for f in kills)  # long enough for worker.stale to show (H1)
     assert len({v.name for v in VARIANTS}) == len(VARIANTS)
+
+
+# ---- 2026-12-06 dry run 13:56: two checker false alarms ----
+
+def minute_jobs(minutes: range, catch_up: set[int] = frozenset(), skip: set[int] = frozenset()):
+    return [{"occurrence": at(m), "catch_up": m in catch_up} for m in minutes if m not in skip]
+
+
+def test_catch_up_of_the_next_gap_is_not_counted_twice():
+    """Scheduler down 13:06:50-13:12:23 (missed 07-09, one catch-up for 09), paused 13:13:30-13:17:30 a minute
+    later (its own catch-up for 14). Each gap owns one catch-up; the outage must not also claim 14."""
+    outage = Window("kill_scheduler", at(6) + timedelta(seconds=50), at(12) + timedelta(seconds=23))
+    pause = Window("pause", at(13) + timedelta(seconds=30), at(17) + timedelta(seconds=30))
+    jobs = minute_jobs(range(0, 60), catch_up={9, 14}, skip={7, 8})
+    assert check_schedule("* * * * *", "UTC", "run_once", jobs, [], [outage, pause], at(0), at(60), 15) == []
+
+
+def test_a_second_catch_up_for_the_same_gap_is_still_reported():
+    outage = Window("kill_scheduler", at(6) + timedelta(seconds=50), at(12) + timedelta(seconds=23))
+    jobs = minute_jobs(range(0, 60), catch_up={8, 9}, skip={7})
+    probs = check_schedule("* * * * *", "UTC", "run_once", jobs, [], [outage], at(0), at(60), 15)
+    assert any("2 catch-up jobs" in p for p in probs), probs
+
+
+def test_overlapping_gaps_count_as_one():
+    down = Window("kill_scheduler", at(10), at(20))
+    paused = Window("pause", at(15), at(25))
+    jobs = minute_jobs(range(0, 60), catch_up={22}, skip=set(range(11, 22)))
+    assert check_schedule("* * * * *", "UTC", "run_once", jobs, [], [down, paused], at(0), at(60), 15) == []
+
+
+def worker_samples(pid: int, start_min: float, values: list[float]):
+    return [{"type": "sample", "at": (at(start_min) + timedelta(seconds=10 * i)).isoformat(), "pids": {"w1": pid},
+             "rss_mb": {"w1": v}} for i, v in enumerate(values)]
+
+
+def test_rss_baseline_starts_after_the_first_request():
+    """A worker restarted in the idle window sits at 75 MB until its first request loads the agent code
+    (about 250 MB). That one-off jump is not growth."""
+    samples = worker_samples(3, 0, [75.0] * 30 + [249.0] * 60 + [255.0] * 30)
+    first_request = at(5)                                    # sample 30
+    assert rss_growth(samples, "w1")[0] > 150                # the old reading
+    assert rss_growth(samples, "w1", warm_events=[first_request])[0] == 6.0
+
+
+def test_rss_growth_after_warm_up_is_still_caught():
+    samples = worker_samples(4, 0, [75.0] * 10 + [250.0 + i for i in range(110)])
+    assert rss_growth(samples, "w1", warm_events=[at(1)])[0] > 50

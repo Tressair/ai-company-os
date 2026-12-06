@@ -74,6 +74,18 @@ def fault_windows(faults: list[dict]) -> list[Window]:
     return sorted(out, key=lambda w: w.start)
 
 
+def merge_windows(windows: Iterable[Window]) -> list[Window]:
+    """Overlapping windows become one (a scheduler that is down and paused at once has one gap)."""
+    out: list[Window] = []
+    for w in sorted(windows, key=lambda w: w.start):
+        if out and w.start <= out[-1].end:
+            last = out[-1]
+            out[-1] = Window(f"{last.name}+{w.name}", last.start, max(last.end, w.end))
+        else:
+            out.append(w)
+    return out
+
+
 def in_any(t: datetime, windows: Iterable[Window], before_s: float = 0, after_s: float = 0) -> bool:
     return any(w.contains(t, before_s, after_s) for w in windows)
 
@@ -87,6 +99,18 @@ def check_schedule(cron: str, tz: str, policy: str, jobs: list[dict], skipped_ev
     occurrence needs one catch-up job (run_once) or a missed_skipped event and no job (skip)."""
     problems: list[str] = []
     tol = SCHEDULER_GRACE_S + tick_s + 60
+    gaps = merge_windows(gaps)
+    # Each catch-up job belongs to exactly one gap: the first one to end at or after its occurrence (the
+    # scheduler writes a catch-up on its first tick after the gap, for an occurrence inside the gap). Matching
+    # with a tolerance on both sides instead let a gap claim the catch-up of the next gap a minute later.
+    owned: dict[int, list[dict]] = {}
+    for j in jobs:
+        if not j["catch_up"]:
+            continue
+        cands = [i for i, g in enumerate(gaps) if g.start - timedelta(seconds=tol) <= j["occurrence"]
+                 <= g.end + timedelta(seconds=tick_s + 5)]
+        if cands:
+            owned.setdefault(min(cands, key=lambda i: gaps[i].end), []).append(j)
     by_occ: dict[datetime, list[dict]] = {}
     for j in jobs:
         by_occ.setdefault(j["occurrence"], []).append(j)
@@ -104,15 +128,14 @@ def check_schedule(cron: str, tz: str, policy: str, jobs: list[dict], skipped_ev
             continue
         if o not in by_occ:
             problems.append(f"no job for {o:%Y-%m-%d %H:%M} (scheduler was up and not paused)")
-    for g in gaps:
+    for gi, g in enumerate(gaps):
         # The first tick after the gap runs at or after g.end - 5 s and truncates "now" to the minute; an
         # occurrence counts as missed only if it is more than the grace period older than that minute.
         # Anything less is enqueued late but on time (by design), so it must not be expected as a catch-up.
         first_tick = (g.end - timedelta(seconds=5)).replace(second=0, microsecond=0)
         clearly_missed = [o for o in occs if g.start + timedelta(seconds=tick_s) < o
                           and (first_tick - o).total_seconds() > SCHEDULER_GRACE_S]
-        catch_ups = [j for j in jobs if j["catch_up"] and g.start - timedelta(seconds=tol) <= j["occurrence"]
-                     <= g.end + timedelta(seconds=tol)]
+        catch_ups = owned.get(gi, [])
         label = f"{g.name} {g.start:%H:%M}-{g.end:%H:%M}"
         if policy == "run_once":
             if clearly_missed and len(catch_ups) != 1:
@@ -158,10 +181,15 @@ def stale_alert_seen(health: list[dict], worker: str, start: datetime, end: date
 
 # ---------- memory ----------
 
-def rss_growth(samples: list[dict], proc: str, warmup: int = 5) -> tuple[float, int]:
+def rss_growth(samples: list[dict], proc: str, warmup: int = 5, warm_events: list[datetime] | None = None,
+               warm_s: float = 60) -> tuple[float, int]:
     """Largest growth (MB) within one continuous run of the process (a restart begins a new run) and how many
-    samples that run had. Runs shorter than 4 x warmup samples are not judged."""
-    runs: list[list[float]] = []
+    samples that run had. Runs shorter than 4 x warmup samples are not judged.
+
+    warm_events (for workers: when requests were submitted): a worker loads the agent code with its first
+    request, a one-off jump of about 200 MB. A run's baseline therefore starts warm_s after the first event
+    that falls inside the run; a run with no such event is judged from its start as before."""
+    runs: list[list[tuple[datetime | None, float]]] = []
     pid = None
     for s in samples:
         if s.get("type") != "sample":
@@ -174,9 +202,15 @@ def rss_growth(samples: list[dict], proc: str, warmup: int = 5) -> tuple[float, 
         if p != pid:
             runs.append([])
             pid = p
-        runs[-1].append(r)
+        runs[-1].append((ts(s["at"]) if s.get("at") else None, r))
     worst, n = 0.0, 0
-    for run in runs:
+    for timed in runs:
+        if warm_events and timed[0][0] is not None:
+            t0, t1 = timed[0][0], timed[-1][0]
+            first = min((e for e in warm_events if t0 <= e <= t1), default=None)
+            if first is not None:
+                timed = [x for x in timed if x[0] >= first + timedelta(seconds=warm_s)]
+        run = [r for _, r in timed]
         if len(run) < 4 * warmup:
             continue
         head = statistics.median(run[warmup:2 * warmup])
@@ -471,8 +505,9 @@ def evaluate(out: Path, database_url: str) -> list[Result]:
 
     # ---- C2 memory and connections
     probs, det = [], []
+    submitted = [ts(x["at"]) for x in ledger if x["type"] == "request"]
     for proc in ("w1", "scheduler", "api"):
-        g, n = rss_growth(plain, proc)
+        g, n = rss_growth(plain, proc, warm_events=submitted if proc.startswith("w") else None)
         det.append(f"{proc} +{g} MB/{n} samples")
         if g > prof.rss_growth_mb:
             probs.append(f"{proc} memory grew {g} MB within one run (limit {prof.rss_growth_mb})")
