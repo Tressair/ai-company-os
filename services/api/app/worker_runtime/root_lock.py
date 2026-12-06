@@ -46,6 +46,14 @@ class RootLock:
         finally:
             s.close()
 
+    def held_by_other(self, root_id: int, owner: str = "") -> bool:
+        """Does someone other than `owner` hold a live (unexpired) lock on this request?"""
+        current = self.holder(root_id)
+        if not current or current.get("owner") == owner:
+            return False
+        expires = datetime.fromisoformat(current.get("expires_at", "1970-01-01T00:00:00+00:00"))
+        return expires > self._clock()
+
     def acquire(self, root_id: int, owner: str, ttl_s: int) -> bool:
         """Take (or renew) the lock. False if another live owner holds it."""
         value = {"owner": owner, "expires_at": (self._clock() + timedelta(seconds=ttl_s)).isoformat()}

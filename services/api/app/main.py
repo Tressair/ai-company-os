@@ -355,6 +355,21 @@ def resume_task(task_id: int, body: schemas.ResumeIn, db: Session = Depends(get_
     return _task_detail(db, root)
 
 
+PLAN_EDIT_LOCK_S = 60  # the plan editor holds the request lock this long at most while it saves
+
+
+def _request_lock(db: Session):
+    """The request lock queue workers take while they run a request (worker_runtime/root_lock.py)."""
+    from sqlalchemy.orm import sessionmaker
+    from .worker_runtime.root_lock import RootLock
+    return RootLock(sessionmaker(bind=db.get_bind(), expire_on_commit=False))
+
+
+def _running_now(db: Session, root_id: int) -> bool:
+    """A step of this request is running: in the API's own runner (thread mode) or in a queue worker."""
+    return runner.state()["running"] == root_id or _request_lock(db).held_by_other(root_id)
+
+
 def _plan_out(db: Session, root_id: int, changes: dict | None = None) -> schemas.PlanOut:
     try:
         root, steps = _orchestrator(db).plan_of(root_id)
@@ -363,7 +378,7 @@ def _plan_out(db: Session, root_id: int, changes: dict | None = None) -> schemas
     from .orchestrator import PLAN_EDITABLE
     return schemas.PlanOut(root_id=root.id, status=root.status, steps=steps, changes=changes,
                            editable=root.status in PLAN_EDITABLE and bool(steps),
-                           running_now=runner.state()["running"] == root.id)
+                           running_now=_running_now(db, root.id))
 
 
 @app.get("/tasks/{task_id}/plan", response_model=schemas.PlanOut)
@@ -376,14 +391,22 @@ def get_plan(task_id: int, db: Session = Depends(get_db), _: str = Depends(requi
 def edit_plan(task_id: int, body: schemas.PlanIn, db: Session = Depends(get_db),
               actor: str = Depends(require_founder)):
     """Founder edits the steps that have not started. Audited as plan.edited."""
+    running = "a step of this request is running right now; edit when it waits, or pause the system first"
     if runner.state()["running"] == task_id:
-        raise HTTPException(409, "a step of this request is running right now; edit when it waits, or pause the system first")
+        raise HTTPException(409, running)
+    # Queue mode: take the request lock for the edit, so no worker runs a step of this request while the
+    # plan changes (a worker that tries meanwhile gets "busy" and retries shortly).
+    lock, owner = _request_lock(db), f"api:plan-edit:{actor}"
+    if not lock.acquire(task_id, owner, PLAN_EDIT_LOCK_S):
+        raise HTTPException(409, running)
     try:
         changes = _orchestrator(db).edit_plan(task_id, [s.model_dump() for s in body.steps], actor=actor, note=body.note)
     except ConflictError as e:
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
         raise HTTPException(404 if "not found" in str(e) else 422, str(e))
+    finally:
+        lock.release(task_id, owner)
     return _plan_out(db, task_id, changes)
 
 
