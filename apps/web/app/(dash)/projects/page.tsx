@@ -57,8 +57,12 @@ function TressairStatus() {
       action={<Button variant="ghost" onClick={() => void refresh()}>Refresh snapshot</Button>}>
       <ErrorNote error={error} />
       {!error && !data && <p className="text-sm text-slate-400">Loading snapshot…</p>}
-      {data?.status === "unconfigured" && <p className="text-sm text-slate-400">No status snapshot configured.</p>}
-      {data?.status === "unavailable" && <p className="text-sm text-slate-400">The status snapshot could not be read.</p>}
+      {(data?.status === "unconfigured" || data?.status === "unavailable") && (
+        <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          Snapshot freshness cannot be verified.{" "}
+          {data.status === "unconfigured" ? "No status snapshot configured." : "The status snapshot could not be read or has a missing or invalid export timestamp."}
+        </div>
+      )}
       {data?.status === "available" && (
         <>
           {data.stale && (

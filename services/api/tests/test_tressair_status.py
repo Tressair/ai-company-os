@@ -61,6 +61,15 @@ def test_tressair_snapshot_reports_unavailable_without_leaking_source(client, tm
     assert client.get("/connections/tressair").json() == {"status": "unavailable"}
 
 
+@pytest.mark.parametrize("timestamp_fields", [{}, {"generated_at": "invalid"}, {"generated_at": "2026-12-05T09:00:00"}])
+def test_tressair_snapshot_rejects_missing_or_invalid_export_timestamp(client, tmp_path, monkeypatch, timestamp_fields):
+    path = tmp_path / "dashboard.json"
+    path.write_text(json.dumps({"control": {"paused": False}, "jobs": [], **timestamp_fields}), encoding="utf-8")
+    monkeypatch.setattr(settings, "tressair_status_file", path)
+
+    assert client.get("/connections/tressair").json() == {"status": "unavailable"}
+
+
 @pytest.mark.parametrize("age, stale", [
     (timedelta(hours=23, minutes=59), False),
     (timedelta(days=1), False),
