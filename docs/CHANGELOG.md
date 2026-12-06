@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-06 — #22 merged; Milestone 5 restart acceptance test (branch `m5-restart-acceptance`, draft PR)
+- #22 merged into `main` (`3164769`) by Claude Code under the founder's one-time conditions: fresh throwaway `aico_test` with `REQUIRE_POSTGRES_TESTS=1`: 303 passed, 0 failed, 1 expected skip; GitHub CI green; review clean (founder-only auth on every route except login, logout and health; lease updates guarded by token and expiry; emergency stop pauses first, then cancels queued jobs race-safely; queue mode only enqueues; no secrets in tree or history).
+- New `tests/test_m5_restart_acceptance.py`: real queue, mock models through the real spend meter, the real Developer path against a local bare git repository (Claude Code CLI, `gh`, Docker faked). A worker is killed in the QA step after the Developer opened its draft PR; a new worker takes over. Six recorded PASS/FAIL lines: resume where it stopped, spend counted once, pause holds and resume works, QA result recorded, exactly one draft PR, emergency stop holds everything. Results in docs/M5_RESTART_ACCEPTANCE.md.
+
 ## 2026-12-05 — Milestone 5 consolidated in draft PR #22 (founder decision)
 - The founder chose one review branch: #22 (`codex/milestone-5-consolidated`) = #19 + #20 + #21. #13–#16 and #19–#21 closed; branches kept.
 - From #20: Codex's checks from #17 (operational entry points end to end; expired-lease recovery and two worker processes racing for one job on PostgreSQL), `REQUIRE_POSTGRES_TESTS` guard, GitHub Actions run of the API suite on PostgreSQL 16 + pgvector.
