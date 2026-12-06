@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"invalid worker settings: {e}", file=sys.stderr)
         return 2
     queue = load_queue(cfg.queue_factory)
+    problem = getattr(queue, "schema_problem", lambda: None)()
+    if problem:  # not migrated yet: a clear message and exit 2, instead of failing on every loop
+        print(f"worker not started: {problem}: run `uv run alembic upgrade head` in services/api",
+              file=sys.stderr)
+        return 2
     from ..db import SessionLocal
     from .worker import Worker
     from ..job_scheduler.store import SettingsHeartbeatStore

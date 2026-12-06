@@ -21,7 +21,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -56,7 +56,21 @@ def row_to_job(row: JobRow) -> Job:
     )
 
 
-_NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None}
+UPGRADE_HINT = "run `uv run alembic upgrade head` in services/api"
+
+
+def schema_problem(bind) -> str | None:
+    """What is missing from this database for the job queue, or None if it is ready. The queue needs
+    migration 0006 (the `jobs` and `schedules` tables) and 0007 (`jobs.leased_at`)."""
+    insp = inspect(bind)
+    if not (insp.has_table("jobs") and insp.has_table("schedules")):
+        return "migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet"
+    if "leased_at" not in {c["name"] for c in insp.get_columns("jobs")}:
+        return "migration 0007 (jobs.leased_at) is not applied to this database yet"
+    return None
+
+
+_NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None, "leased_at": None}
 
 
 class SqlJobQueue:
@@ -67,6 +81,11 @@ class SqlJobQueue:
                  now: Callable[[], datetime] = utcnow):
         self._sessions = session_factory
         self._now = lambda: to_utc(now())
+
+    def schema_problem(self) -> str | None:
+        """None if the database has every table and column this queue uses (see schema_problem())."""
+        with self._sessions() as s:
+            return schema_problem(s.get_bind())
 
     # ---- producing -------------------------------------------------------------------------------
     def enqueue(self, spec: JobSpec) -> Job:
@@ -146,7 +165,7 @@ class SqlJobQueue:
                     update(JobRow)
                     .where(JobRow.id == job_id, JobRow.state == JobState.QUEUED.value)
                     .values(state=JobState.LEASED.value, attempts=JobRow.attempts + 1, lease_token=token,
-                            lease_owner=worker_id[:200], lease_expires_at=expires, updated_at=now)
+                            lease_owner=worker_id[:200], lease_expires_at=expires, leased_at=now, updated_at=now)
                     .execution_options(synchronize_session=False)
                 )
                 if res.rowcount == 1:
@@ -257,13 +276,17 @@ class SqlJobQueue:
             return dict(row.result) if row and row.result is not None else None
 
     def stats(self) -> dict[str, int]:
-        """Jobs per state (every state listed, zeros included) and `oldest_queued_s`: how long the
-        oldest due QUEUED job has been waiting, in whole seconds (0 if none is waiting)."""
+        """Jobs per state (every state listed, zeros included), `oldest_queued_s`: how long the
+        oldest due QUEUED job has been waiting, and `oldest_leased_s`: how long the longest-running
+        LEASED job has been held by one worker since its claim (heartbeats do not reset it).
+        Whole seconds, 0 if there is none."""
         now = self._now()
         with self._sessions() as s:
             counts = dict(s.execute(select(JobRow.state, func.count()).group_by(JobRow.state)).all())
             oldest = s.scalar(select(func.min(JobRow.due_at))
                               .where(JobRow.state == JobState.QUEUED.value, JobRow.due_at <= now))
+            held = s.scalar(select(func.min(JobRow.leased_at)).where(JobRow.state == JobState.LEASED.value))
         out = {st.value: int(counts.get(st.value, 0)) for st in JobState}
         out["oldest_queued_s"] = max(0, int((now - as_utc(oldest)).total_seconds())) if oldest else 0
+        out["oldest_leased_s"] = max(0, int((now - as_utc(held)).total_seconds())) if held else 0
         return out

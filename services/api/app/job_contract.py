@@ -66,7 +66,7 @@ class JobQueue(Protocol):
     def cancel(self, job_id: int, reason: str) -> Job: ...
     def recover_expired(self) -> int: ...   # returns expired leases moved back to QUEUED (or FAILED if out of attempts)
     def get(self, job_id: int) -> Job | None: ...
-    def stats(self) -> dict[str, int]: ...  # count per state + oldest due QUEUED age in seconds ("oldest_queued_s")
+    def stats(self) -> dict[str, int]: ...  # count per state + oldest due QUEUED age ("oldest_queued_s") + longest-held LEASED job ("oldest_leased_s"), seconds
 
 
 @dataclass(frozen=True)

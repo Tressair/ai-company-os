@@ -54,7 +54,8 @@ function Overview({ s }: { s: OpsStatus }) {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Run mode" value={s.run_mode} hint={s.run_mode === "queue" ? "durable jobs, separate worker" : "inside the API process"} />
         <Stat label="Queued" value={q.queued ?? 0} hint={q.oldest_queued_s ? `oldest ${q.oldest_queued_s}s` : undefined} tone={(q.queued ?? 0) > 0 ? "warn" : "muted"} />
-        <Stat label="Running" value={q.leased ?? 0} tone="info" />
+        <Stat label="Running" value={q.leased ?? 0} tone={(q.oldest_leased_s ?? 0) > 2700 ? "bad" : "info"}
+              hint={q.leased && q.oldest_leased_s ? `longest held ${Math.round(q.oldest_leased_s / 60)} min` : undefined} />
         <Stat label="Failed" value={q.failed ?? 0} tone={(q.failed ?? 0) > 0 ? "bad" : "muted"} hint={`${q.succeeded ?? 0} succeeded`} />
       </div>
       {s.queue_installed && (
@@ -109,15 +110,23 @@ function EmergencyStop({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
 
 function Workers({ s }: { s: OpsStatus }) {
   const workers = s.workers ?? [];
+  const gones = new Set(s.health?.gone ?? []);
   return (
     <Card title="Workers">
       {workers.length === 0 ? <Empty>No worker has reported yet. Start one with <code>python -m app.worker_runtime</code>.</Empty> : (
         <ul className="space-y-2">
           {workers.map((w) => {
-            const stale = (w.seconds_ago ?? 0) > 180;
+            // "gone": silent for a long time while another worker is alive, so it was replaced
+            // (for example killed and restarted under a new process id). Shown, but not an alert.
+            const gone = gones.has(w.id);
+            const stale = !gone && (w.seconds_ago ?? 0) > 180;
             return (
-              <li key={w.id} className="flex items-center justify-between rounded-lg bg-white/[0.03] p-3 text-sm">
-                <span className="flex items-center gap-2"><span className={cx("h-2 w-2 rounded-full", stale ? "bg-rose-400" : "bg-emerald-400 animate-pulse-dot")} />{w.id}</span>
+              <li key={w.id} className={cx("flex items-center justify-between rounded-lg bg-white/[0.03] p-3 text-sm", gone && "opacity-60")}>
+                <span className="flex items-center gap-2">
+                  <span className={cx("h-2 w-2 rounded-full", gone ? "bg-slate-500" : stale ? "bg-rose-400" : "bg-emerald-400 animate-pulse-dot")} />
+                  {w.id}
+                  {gone && <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">gone: replaced</span>}
+                </span>
                 <span className={cx("text-xs", stale ? "text-rose-300" : "text-slate-400")}>{w.last_seen ? timeAgo(w.last_seen) : "never"}</span>
               </li>
             );

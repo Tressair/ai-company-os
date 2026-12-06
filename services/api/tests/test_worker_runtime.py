@@ -1,7 +1,6 @@
 """Worker runtime (Milestone 5, lane 2) against the in-memory fake queue and fake model clients.
 No real provider is ever called; spend goes through the real meter with fake costs."""
 import threading
-import time
 
 import pytest
 from sqlalchemy import func, select
@@ -15,7 +14,7 @@ from app.worker_runtime import WorkerSettings, make_launcher
 from app.worker_runtime.root_lock import RootLock
 
 from fakes_jobqueue import FakeJobQueue
-from worker_helpers import Models, enqueue, make_worker, sessions, submit
+from worker_helpers import Models, enqueue, make_worker, sessions, submit, wait_for
 
 
 @pytest.fixture()
@@ -230,13 +229,17 @@ def test_heartbeat_thread_keeps_a_long_step_alive(db, engine, caps):
     beats = threading.Event()
 
     def slow_step():
-        start = len([c for c in q.calls if c[0] == "heartbeat"])
-        for _ in range(200):  # a long model call: time passes, the thread must renew the lease
+        # a long model call: time passes, and the thread must renew the lease. The fake clock moves
+        # 50 s (well inside the 300 s lease) only after the thread has renewed it, so a slow machine
+        # cannot let the lease expire between renewals.
+        def renewals():
+            return len([c for c in q.calls if c[0] == "heartbeat"])
+        start = renewals()
+        for n in range(1, 4):
             q.advance(50)
-            time.sleep(0.01)
-            if len([c for c in q.calls if c[0] == "heartbeat"]) - start >= 3:
-                beats.set()
+            if not wait_for(renewals, start + n):
                 return
+        beats.set()
 
     models = Models(hooks={"research": slow_step})
     job = enqueue(q, submit(db))

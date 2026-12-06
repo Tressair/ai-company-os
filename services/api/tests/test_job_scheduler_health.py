@@ -190,17 +190,8 @@ def test_scheduler_check_entry_point_validates_defaults(tmp_path):
     assert "brain-sync-nightly" in p.stdout and "enabled=False" in p.stdout
 
 
-def test_entry_points_exit_cleanly_without_the_queue(tmp_path):
-    try:
-        import app.job_queue  # noqa: F401
-        pytest.skip("lane 1 queue present: covered by integration tests")
-    except ModuleNotFoundError:
-        pass
-    p = _run(tmp_path, "app.job_scheduler", "--once")
-    assert p.returncode == 2 and "lane 1" in p.stderr
-    h = _run(tmp_path, "app.job_scheduler.health")
-    assert h.returncode == 2
-    assert json.loads(h.stdout)["ok"] is False
+# Entry points on a database without migrations 0006 / 0007: tests/test_queue_not_migrated.py
+# (it replaced a test here that only ran when the app.job_queue module was missing, i.e. never).
 
 
 def test_health_error_message_never_shows_a_database_password(monkeypatch, capsys):

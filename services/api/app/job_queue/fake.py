@@ -45,6 +45,7 @@ class _Rec:
     token: str | None = None
     owner: str | None = None
     expires_at: datetime | None = None
+    leased_at: datetime | None = None
     result: dict[str, Any] | None = None
 
 
@@ -85,6 +86,7 @@ class InMemoryJobQueue:
             rec.job = replace(rec.job, state=JobState.LEASED, attempts=rec.job.attempts + 1)
             rec.token, rec.owner = secrets.token_hex(16), worker_id
             rec.expires_at = now + timedelta(seconds=lease_seconds)
+            rec.leased_at = now
             return Lease(job=rec.job, token=rec.token, expires_at=rec.expires_at)
 
     def _valid(self, lease: Lease, now: datetime) -> _Rec:
@@ -96,7 +98,7 @@ class InMemoryJobQueue:
 
     @staticmethod
     def _release(rec: _Rec) -> None:
-        rec.token = rec.owner = rec.expires_at = None
+        rec.token = rec.owner = rec.expires_at = rec.leased_at = None
 
     def heartbeat(self, lease: Lease, lease_seconds: int = 300) -> Lease:
         if lease_seconds <= 0:
@@ -174,11 +176,15 @@ class InMemoryJobQueue:
         with self._lock:
             out = {st.value: 0 for st in JobState}
             oldest: datetime | None = None
+            held: datetime | None = None
             for rec in self._jobs.values():
                 out[rec.job.state.value] += 1
+                if rec.job.state == JobState.LEASED and rec.leased_at is not None:
+                    held = rec.leased_at if held is None else min(held, rec.leased_at)
                 if rec.job.state == JobState.QUEUED and rec.job.due_at <= now:
                     oldest = rec.job.due_at if oldest is None else min(oldest, rec.job.due_at)
         out["oldest_queued_s"] = max(0, int((now - oldest).total_seconds())) if oldest else 0
+        out["oldest_leased_s"] = max(0, int((now - held).total_seconds())) if held else 0
         return out
 
     # test helper: every job, oldest id first

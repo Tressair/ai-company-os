@@ -17,6 +17,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 | #22 in GitHub Actions, PostgreSQL 16 + pgvector | 303 passed, 1 skipped |
 | #22 before merge, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 303 passed, 0 failed, 1 skipped (the expected `test_job_scheduler_health.py:196`) |
 | `m5-restart-acceptance`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 304 passed, 0 failed, 1 skipped (the same expected skip) |
+| `m5-health-held-jobs` (#27) merged with `main`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 359 passed, 0 failed, 0 skipped (the old always-skipped test was replaced by real fallback tests) |
 | Restart acceptance (6 lines) | 6/6 PASS on PostgreSQL and SQLite (docs/M5_RESTART_ACCEPTANCE.md) |
 | Dashboard `npm run typecheck` / `npm run build` | pass (17 routes including `/operations`) |
 
@@ -42,7 +43,7 @@ database (the name must contain `test`; the suite drops its tables). Never point
 7. 2026-12-06: #22 merged under the founder's one-time conditions; restart acceptance test written (6/6 PASS).
 
 ## Not done (do not report as done)
-- Migration 0006 is **not** applied to the live `aico` database. No worker or scheduler is running. The API still
+- Migrations 0006 and 0007 are **not** applied to the live `aico` database. No worker or scheduler is running. The API still
   runs in `thread` mode.
 - The 24-hour reliability test has not been run on the PC. Tooling and plan: docs/RELIABILITY_TEST_24H.md (PR #25).
   Continuous operation is **not** production-ready until a full run passes.
@@ -59,7 +60,7 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
 
 ## Founder steps needed before going live (in order)
 1. Done: #22 merged. Review / merge the restart acceptance PR (test only).
-2. `infra\backup.ps1`, then from `services/api`: `uv run alembic upgrade head` (applies 0006).
+2. `infra\backup.ps1`, then from `services/api`: `uv run alembic upgrade head` (applies 0006 and 0007).
 3. Start `uv run python -m app.worker_runtime` and `uv run python -m app.job_scheduler` (two terminals or
    scheduled tasks). Check with `uv run python -m app.worker_runtime --check`.
 4. Add `RUN_MODE=queue` to `.env`, restart the API, open Command Center → Operations.

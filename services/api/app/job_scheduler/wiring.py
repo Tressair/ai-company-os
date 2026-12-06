@@ -55,7 +55,11 @@ def load_runtime(database_url: str | None = None, need_schedules: bool = False) 
     if not hasattr(jq, "build_queue") or (need_schedules and not hasattr(jq, "build_schedule_source")):
         raise QueueNotAvailable("app.job_queue does not offer build_queue / build_schedule_source yet "
                                 "(wired by the Milestone 5 integration PR)")
-    return Runtime(session_factory=sf, queue=jq.build_queue(sf),
+    queue = jq.build_queue(sf)
+    problem = getattr(queue, "schema_problem", lambda: None)()
+    if problem:  # the module is there but the database is not migrated: say so, do not crash later
+        raise QueueNotAvailable(f"{problem}: {jq.UPGRADE_HINT}")
+    return Runtime(session_factory=sf, queue=queue,
                    schedules=jq.build_schedule_source(sf) if need_schedules else None,
                    cursors=SettingsCursorStore(sf), heartbeats=SettingsHeartbeatStore(sf),
                    is_paused=paused_reader(sf))

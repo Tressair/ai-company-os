@@ -11,6 +11,10 @@ Alerts:
                  was replaced (for example killed and restarted under a new process id), so it is not an alert.
 - worker.none    jobs are waiting and no worker has ever sent a heartbeat
 - queue.stuck    the oldest due queued job has waited longer than `queue_max_age_s`
+- job.held_too_long  one worker has held a job longer than `job_max_leased_s` since claiming it. The
+                 worker's lease thread keeps the lease and its liveness heartbeat fresh even while a step
+                 hangs, so this is the alert that catches a hung step. Raised even while paused (a paused
+                 worker still finishes its current step, so a step that never ends is still a problem).
 - queue.backlog  more than `queue_max_queued` jobs are queued
 - queue.growing  the queued count rose by at least `queue_growth_min` since the previous check
 
@@ -43,6 +47,8 @@ class Thresholds:
     queue_max_queued: int = 50
     queue_growth_min: int = 10
     worker_gone_s: int = 900   # stale this long while another worker is alive -> "gone", not an alert
+    # longer than any step should take: Claude Code (15 min) or a model call with retries (~30 min)
+    job_max_leased_s: int = 2700
 
 
 @dataclass
@@ -78,6 +84,9 @@ def evaluate(stats: dict[str, int], heartbeats: dict[str, datetime], now: dateti
     oldest = int(stats.get("oldest_queued_s", 0) or 0)
     if not heartbeats and queued > 0:
         alerts.append({"code": "worker.none", "queued": queued})
+    held = int(stats.get("oldest_leased_s", 0) or 0)
+    if held > t.job_max_leased_s:
+        alerts.append({"code": "job.held_too_long", "oldest_leased_s": held, "limit_s": t.job_max_leased_s})
     if not paused:
         if oldest > t.queue_max_age_s:
             alerts.append({"code": "queue.stuck", "oldest_queued_s": oldest, "limit_s": t.queue_max_age_s})
@@ -179,8 +188,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--queue-max-queued", type=int, default=Thresholds.queue_max_queued)
     p.add_argument("--queue-growth-min", type=int, default=Thresholds.queue_growth_min)
     p.add_argument("--worker-gone-s", type=int, default=Thresholds.worker_gone_s)
+    p.add_argument("--job-max-leased-s", type=int, default=Thresholds.job_max_leased_s)
     a = p.parse_args(argv)
-    th = Thresholds(a.worker_stale_s, a.queue_max_age_s, a.queue_max_queued, a.queue_growth_min, a.worker_gone_s)
+    th = Thresholds(a.worker_stale_s, a.queue_max_age_s, a.queue_max_queued, a.queue_growth_min, a.worker_gone_s,
+                    a.job_max_leased_s)
     try:
         from .wiring import load_runtime
         rt = load_runtime()
