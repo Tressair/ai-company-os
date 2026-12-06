@@ -60,6 +60,18 @@ def test_skip_gap_needs_an_event_and_no_job():
     assert any("ran although" in p for p in bad)
 
 
+def test_short_gap_within_the_grace_period_is_on_time_not_missed():
+    # Dry run 6 Dec: scheduler down 11:10:30-11:13:53. The restart tick truncates to 11:13, so 11:11 and 11:12
+    # are within the 120 s grace and are enqueued as ordinary late jobs: no catch-up, no skip event expected.
+    start = datetime(2026, 12, 6, 11, 0, tzinfo=UTC)
+    gap = Window("kill_scheduler", datetime(2026, 12, 6, 11, 10, 30, tzinfo=UTC),
+                 datetime(2026, 12, 6, 11, 13, 53, tzinfo=UTC))
+    jobs = [{"occurrence": start + timedelta(minutes=m), "catch_up": False} for m in range(1, 30)]
+    for policy in ("run_once", "skip"):
+        assert check_schedule("* * * * *", "Europe/Rome", policy, jobs, [], [gap], start,
+                              start + timedelta(minutes=30), 15) == []
+
+
 def test_duplicate_and_off_grid_jobs_are_reported():
     jobs = hourly(5, 0, 4) + [{"occurrence": T0.replace(hour=1, minute=5), "catch_up": False},
                              {"occurrence": T0.replace(hour=2, minute=7), "catch_up": False}]

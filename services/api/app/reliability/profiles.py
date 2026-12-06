@@ -117,9 +117,9 @@ DRY = Profile(
     faults=(
         Fault(150, "kill_worker", down_s=60, target="w1"),
         Fault(450, "restart_api"),
-        Fault(600, "kill_scheduler", down_s=200),
+        Fault(600, "kill_scheduler", down_s=330),
         Fault(750, "approvals"),
-        Fault(900, "pause", down_s=150),
+        Fault(1000, "pause", down_s=240),
         Fault(1200, "start_extra"),
         Fault(1500, "stop_extra"),
         Fault(1650, "approvals"),

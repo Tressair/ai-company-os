@@ -105,8 +105,12 @@ def check_schedule(cron: str, tz: str, policy: str, jobs: list[dict], skipped_ev
         if o not in by_occ:
             problems.append(f"no job for {o:%Y-%m-%d %H:%M} (scheduler was up and not paused)")
     for g in gaps:
+        # The first tick after the gap runs at or after g.end - 5 s and truncates "now" to the minute; an
+        # occurrence counts as missed only if it is more than the grace period older than that minute.
+        # Anything less is enqueued late but on time (by design), so it must not be expected as a catch-up.
+        first_tick = (g.end - timedelta(seconds=5)).replace(second=0, microsecond=0)
         clearly_missed = [o for o in occs if g.start + timedelta(seconds=tick_s) < o
-                          and (g.end - o).total_seconds() > SCHEDULER_GRACE_S + tick_s]
+                          and (first_tick - o).total_seconds() > SCHEDULER_GRACE_S]
         catch_ups = [j for j in jobs if j["catch_up"] and g.start - timedelta(seconds=tol) <= j["occurrence"]
                      <= g.end + timedelta(seconds=tol)]
         label = f"{g.name} {g.start:%H:%M}-{g.end:%H:%M}"
