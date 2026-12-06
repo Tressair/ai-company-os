@@ -154,6 +154,17 @@ class Worker:
         except Exception:  # a database hiccup must not stop the worker; the health check notices
             log.exception("could not record the worker heartbeat")
 
+    def forget_alive(self) -> None:
+        """Clean stop: remove this worker's heartbeat (a killed worker cannot; the health check then
+        lists it as gone once a live worker replaces it)."""
+        forget = getattr(self.heartbeats, "forget", None)
+        if forget is None:
+            return
+        try:
+            forget(self.worker_id)
+        except Exception:
+            log.exception("could not remove the worker heartbeat")
+
     # ---------- helpers ----------
     def is_paused(self) -> bool:
         db = self.sessions()
@@ -203,6 +214,7 @@ class Worker:
                 except Exception:
                     log.exception("recover_expired failed")
                 stop.wait(self.cfg.poll_s)
+        self.forget_alive()
         log.info("worker %s stopped", self.worker_id)
 
     def process(self, lease: Lease) -> JobReport:
@@ -220,6 +232,9 @@ class Worker:
                 retry_in_seconds=self.cfg.busy_retry_s))
 
         def renew_lock() -> bool:
+            # also tell the health check this worker is alive: a long step (Claude Code may take 15 min)
+            # must not look like a dead worker
+            self.beat_alive()
             return self.root_lock.acquire(root_id, owner, self.cfg.lease_seconds)
 
         keeper = LeaseKeeper(self.queue, lease, self.cfg.lease_seconds, self.cfg.heartbeat_every(),

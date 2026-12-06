@@ -7,8 +7,13 @@ Test directives that can be put in a request text:
   [mock:error-once:<agent>]  that agent raises on its first attempt only
   [mock:payment]             adds a payment step (must be refused by policy)
   [mock:propose-note]        the research agent proposes a note for long-term memory
+  [mock:slow:<seconds>]      every agent step takes this long (at most 600 s); used by the
+                             24-hour reliability test so a worker kill lands inside a running step
 """
 import re
+import time
+
+MAX_SLOW_S = 600
 
 
 class MockError(RuntimeError):
@@ -47,6 +52,9 @@ class MockAdapter:
 
     def execute(self, agent: dict, task: dict, context: list[dict]) -> dict:
         request = task.get("request", "").lower()
+        slow = re.search(r"\[mock:slow:(\d{1,4})\]", request)
+        if slow:
+            time.sleep(min(int(slow.group(1)), MAX_SLOW_S))
         if f"[mock:error:{agent['key']}]" in request:
             raise MockError(f"simulated failure in {agent['key']}")
         if f"[mock:error-once:{agent['key']}]" in request and task.get("attempts", 0) == 0:

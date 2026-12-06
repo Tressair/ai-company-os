@@ -41,7 +41,8 @@ database (the name must contain `test`; the suite drops its tables). Never point
 ## Not done (do not report as done)
 - Migration 0006 is **not** applied to the live `aico` database. No worker or scheduler is running. The API still
   runs in `thread` mode.
-- The 24-hour reliability test has not been run. Continuous operation is **not** production-ready until it passes.
+- The 24-hour reliability test has not been run on the PC. Tooling and plan: docs/RELIABILITY_TEST_24H.md (draft PR into #22).
+  Continuous operation is **not** production-ready until a full run passes.
 - Directive items 5.3–5.8 (per-agent pause and tool permissions, escalations, event-driven jobs, department memory,
   model routing, extra dashboard views) have not been started.
 - The Operations page was checked in a browser against a throwaway preview only: scratch SQLite, mock agents,

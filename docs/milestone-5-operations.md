@@ -67,6 +67,10 @@ queued job) and the worker heartbeats, and raises:
 | `queue.backlog` | too many jobs waiting | 50 |
 | `queue.growing` | waiting jobs rose by this many since the previous check | +10 |
 
+A heartbeat older than 15 minutes (`--worker-gone-s`) while another worker is alive is listed under
+`gone` instead of raising `worker.stale`: that worker was replaced, for example killed and restarted under a
+new process id. With no live worker it keeps alerting. A worker that stops cleanly removes its own heartbeat.
+
 While paused, workers start nothing by design, so the three queue alerts are not raised (the numbers
 are still shown, with `paused: true`). A dead worker is still reported.
 

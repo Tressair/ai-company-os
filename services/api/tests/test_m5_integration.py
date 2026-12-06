@@ -320,12 +320,14 @@ def test_worker_heartbeat_is_visible_in_ops(client, db, engine, queue, clock):
             if "pc-worker-1" in beats.last_seen():
                 break
             threading.Event().wait(0.02)
+        status = client.get("/ops").json()  # while the worker runs
     finally:
         stop.set()
         t.join(5)
-    status = client.get("/ops").json()
     assert [x["id"] for x in status["workers"]] == ["pc-worker-1"]
     assert status["health"]["ok"] is True
+    # a clean stop removes the heartbeat, so a stopped worker is not reported stale later
+    assert client.get("/ops").json()["workers"] == []
 
 
 def test_ops_without_migration_0006(client, monkeypatch):
