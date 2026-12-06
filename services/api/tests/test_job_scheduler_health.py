@@ -174,13 +174,25 @@ def test_restore_drill_refuses_live_database_names():
 API_DIR = Path(__file__).resolve().parents[1]
 
 
-def _run(tmp_path, *args):
+def _run(tmp_path, module, *args, without_queue=False):
     env = {"DATABASE_URL": f"sqlite:///{tmp_path / 'entrypoint.db'}", "PATH": os.environ.get("PATH", ""),
            "MODEL_MODE": "mock", "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": ""}
     for k in ("SYSTEMROOT", "WINDIR"):  # Windows: without these, Python cannot load its socket layer
         if os.environ.get(k):
             env[k] = os.environ[k]
-    return subprocess.run([sys.executable, "-m", *args], capture_output=True, text=True, timeout=60,
+    command = ["-m", module, *args]
+    if without_queue:
+        # Block the import only in this subprocess and run the real module entry point.
+        runner = """
+import runpy
+import sys
+
+sys.modules["app.job_queue"] = None
+sys.argv.pop(0)
+runpy.run_module(sys.argv[0], run_name="__main__", alter_sys=True)
+"""
+        command = ["-c", runner, module, *args]
+    return subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=60,
                           env=env, cwd=str(API_DIR))
 
 
@@ -191,14 +203,9 @@ def test_scheduler_check_entry_point_validates_defaults(tmp_path):
 
 
 def test_entry_points_exit_cleanly_without_the_queue(tmp_path):
-    try:
-        import app.job_queue  # noqa: F401
-        pytest.skip("lane 1 queue present: covered by integration tests")
-    except ModuleNotFoundError:
-        pass
-    p = _run(tmp_path, "app.job_scheduler", "--once")
+    p = _run(tmp_path, "app.job_scheduler", "--once", without_queue=True)
     assert p.returncode == 2 and "lane 1" in p.stderr
-    h = _run(tmp_path, "app.job_scheduler.health")
+    h = _run(tmp_path, "app.job_scheduler.health", without_queue=True)
     assert h.returncode == 2
     assert json.loads(h.stdout)["ok"] is False
 
