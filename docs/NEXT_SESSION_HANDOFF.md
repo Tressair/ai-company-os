@@ -21,8 +21,11 @@ _Read this first in a new session, then resume from "Exact next step". Update it
      passed (`aico_reliability` migrated and seeded). The test reads `.env` from the repository root, so a worktree
      run needs a local (git-ignored) copy of `.env`.
      Dry run started 12:48 from the `elegant-gauss-ef41dc` worktree: run folder
-     `reliability\dry-20261206-1248` there. It ran on the code before the C2 fix below, so its result is not used.
-     A fresh 1-hour dry run on the fixed code runs after #28 merges; its result goes in this file.
+     `reliability\dry-20261206-1248` there. Finished 13:48: **PASS 18/18**, not aborted (209 jobs, 76 requests,
+     9 decisions, pickup p95 7.2 s, $0, 122 health checks, PostgreSQL restart included). It ran on the code before
+     the C2 fix below, so its C2 line (+0.1 MB, launcher only) proves nothing; every other line stands.
+     The live stack (API 8010, worker, scheduler) came through the PostgreSQL restart on its own: health ok.
+     A fresh 1-hour dry run on the fixed code runs after #28 merges, mainly for C2; its result goes in this file.
   7. **Memory check C2 was blind on Windows (fixed in #28):** the driver measured `sys.executable`, which in a uv
      venv is a ~5 MB launcher that runs the real interpreter as a child (live: API 5 → 95 MB, worker 5 → 269 MB,
      scheduler 5 → 75 MB). `procs.tree_rss_mb` now sums the process and its descendants; test
