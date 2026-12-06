@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-06 — Health check catches a hung step; flaky heartbeat tests fixed (branch `m5-health-held-jobs`, draft PR)
+- Review of #25 found that its long-step fix (the lease thread also reports the worker alive) hid a step that never ends: the job stayed leased and the worker looked alive, so no alert fired. New alert `job.held_too_long`: one worker has held a job longer than `job_max_leased_s` (default 2700 s, `--job-max-leased-s`) since claiming it; heartbeats do not reset it; raised even while paused.
+- Migration 0007: `jobs.leased_at` (one nullable column), set at claim and cleared with the lease. `stats()` reports `oldest_leased_s` (real and in-memory queue).
+- Fixed flaky tests `test_heartbeat_thread_keeps_a_long_step_alive` and `test_long_step_keeps_the_liveness_heartbeat_fresh` (failed about 1 run in 4 on PostgreSQL on Windows): the fake clock moved 50 s on a timer, so a slow heartbeat thread let the 300 s lease expire. The clock now moves only after each observed renewal (`worker_helpers.wait_for`).
+- Operations page: replaced workers are shown as "gone: replaced" (grey, not an alert); the Running tile shows how long the longest job has been held and turns red past 45 minutes.
+
 ## 2026-12-06 — 24-hour reliability test tooling (branch `claude/project-thread-e1nvqb`, PR #25)
 - New: `python -m app.reliability prepare|run|check` and `infra/milestone5/reliability-24h.ps1` (docs/RELIABILITY_TEST_24H.md). Runs against a separate `aico_reliability` database only, mock agents only ($0): load every 15 minutes, scheduled faults (worker kills, API / scheduler / PostgreSQL restarts, pause, emergency stop, second worker and scheduler, idle window), samples every minute, and a checker that prints PASS/FAIL per criterion.
 - Fixed: a killed worker left a `worker.stale` alert forever (heartbeats were never removed). A clean stop now removes the heartbeat; the health check lists a heartbeat older than `worker_gone_s` (15 min) as `gone` while another worker is alive.

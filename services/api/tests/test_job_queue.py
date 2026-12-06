@@ -253,7 +253,7 @@ def test_cancel(queue):
 # ---- stats ---------------------------------------------------------------------------------------------
 def test_stats(queue, clock):
     assert queue.stats() == {"queued": 0, "leased": 0, "succeeded": 0, "failed": 0, "cancelled": 0,
-                             "oldest_queued_s": 0}
+                             "oldest_queued_s": 0, "oldest_leased_s": 0}
     queue.enqueue(spec("old", due_at=T0 - timedelta(seconds=90)))
     queue.enqueue(spec("now"))
     queue.enqueue(spec("future", due_at=T0 + timedelta(hours=1)))  # not waiting yet: not counted in age

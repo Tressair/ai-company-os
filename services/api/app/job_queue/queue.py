@@ -56,7 +56,7 @@ def row_to_job(row: JobRow) -> Job:
     )
 
 
-_NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None}
+_NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None, "leased_at": None}
 
 
 class SqlJobQueue:
@@ -146,7 +146,7 @@ class SqlJobQueue:
                     update(JobRow)
                     .where(JobRow.id == job_id, JobRow.state == JobState.QUEUED.value)
                     .values(state=JobState.LEASED.value, attempts=JobRow.attempts + 1, lease_token=token,
-                            lease_owner=worker_id[:200], lease_expires_at=expires, updated_at=now)
+                            lease_owner=worker_id[:200], lease_expires_at=expires, leased_at=now, updated_at=now)
                     .execution_options(synchronize_session=False)
                 )
                 if res.rowcount == 1:
@@ -257,13 +257,17 @@ class SqlJobQueue:
             return dict(row.result) if row and row.result is not None else None
 
     def stats(self) -> dict[str, int]:
-        """Jobs per state (every state listed, zeros included) and `oldest_queued_s`: how long the
-        oldest due QUEUED job has been waiting, in whole seconds (0 if none is waiting)."""
+        """Jobs per state (every state listed, zeros included), `oldest_queued_s`: how long the
+        oldest due QUEUED job has been waiting, and `oldest_leased_s`: how long the longest-running
+        LEASED job has been held by one worker since its claim (heartbeats do not reset it).
+        Whole seconds, 0 if there is none."""
         now = self._now()
         with self._sessions() as s:
             counts = dict(s.execute(select(JobRow.state, func.count()).group_by(JobRow.state)).all())
             oldest = s.scalar(select(func.min(JobRow.due_at))
                               .where(JobRow.state == JobState.QUEUED.value, JobRow.due_at <= now))
+            held = s.scalar(select(func.min(JobRow.leased_at)).where(JobRow.state == JobState.LEASED.value))
         out = {st.value: int(counts.get(st.value, 0)) for st in JobState}
         out["oldest_queued_s"] = max(0, int((now - as_utc(oldest)).total_seconds())) if oldest else 0
+        out["oldest_leased_s"] = max(0, int((now - as_utc(held)).total_seconds())) if held else 0
         return out

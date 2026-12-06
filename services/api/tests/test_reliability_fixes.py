@@ -1,6 +1,5 @@
 """Fixes found while planning the 24-hour reliability test (docs/RELIABILITY_TEST_24H.md, F1 and F2)."""
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import sessionmaker
@@ -13,7 +12,7 @@ from app.job_scheduler.health import Thresholds, evaluate
 from app.job_scheduler.store import SettingsHeartbeatStore
 from app.worker_runtime import Worker, WorkerSettings
 from fakes_jobqueue import FakeJobQueue
-from worker_helpers import Models, enqueue, make_worker, submit
+from worker_helpers import Models, enqueue, make_worker, submit, wait_for
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
 
@@ -88,10 +87,11 @@ def test_long_step_keeps_the_liveness_heartbeat_fresh(db, engine):
     hb = RecordingHeartbeats()
 
     def slow_step():
-        for _ in range(200):  # a long model call: the lease thread must also report the worker alive
+        # a long model call: the lease thread must also report the worker alive. The fake clock moves
+        # 50 s (inside the 300 s lease) only after each renewal, so a slow machine cannot expire the lease.
+        for n in range(1, 4):
             q.advance(50)
-            time.sleep(0.01)
-            if len(hb.beats) >= 3:
+            if not wait_for(lambda: len(hb.beats), n):
                 return
 
     job = enqueue(q, submit(db))

@@ -64,6 +64,7 @@ queued job) and the worker heartbeats, and raises:
 | `worker.stale` | a worker has not sent a heartbeat for too long | 180 s |
 | `worker.none` | jobs are waiting and no worker has ever sent a heartbeat | — |
 | `queue.stuck` | the oldest due job has waited too long | 900 s |
+| `job.held_too_long` | one worker has held a job longer than this since claiming it: a hung step (the lease thread keeps the lease and the worker heartbeat fresh, so no other alert fires). Also raised while paused | 2700 s (`--job-max-leased-s`) |
 | `queue.backlog` | too many jobs waiting | 50 |
 | `queue.growing` | waiting jobs rose by this many since the previous check | +10 |
 

@@ -65,7 +65,7 @@ def status(db: Session) -> dict[str, Any]:
     out: dict[str, Any] = {"run_mode": settings.run_mode, "pause": control.pause_state(db),
                            "queue_installed": queue_installed(db), "checked_at": _iso(now)}
     if not out["queue_installed"]:
-        out["note"] = "migration 0006 (jobs, schedules) is not applied to this database yet"
+        out["note"] = "migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet"
         return out
     from .job_queue import JobRow, ScheduleStore, SqlJobQueue
     from .job_scheduler.health import evaluate
@@ -94,7 +94,7 @@ def status(db: Session) -> dict[str, Any]:
 
 def _require(db: Session) -> None:
     if not queue_installed(db):
-        raise QueueNotInstalled("migration 0006 (jobs, schedules) is not applied to this database yet")
+        raise QueueNotInstalled("migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet")
 
 
 def set_schedule(db: Session, key: str, enabled: bool, actor: str) -> dict[str, Any]:

@@ -75,6 +75,18 @@ class NoCallAdapter:
     execute = review = plan
 
 
+def wait_for(count, target: int, timeout_s: float = 20.0) -> bool:
+    """Wait (real time) until count() reaches target. For tests that move a fake clock while a
+    background thread works: move the clock only after the thread has caught up, never on a timer."""
+    import time
+    deadline = time.monotonic() + timeout_s
+    while count() < target:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.005)
+    return True
+
+
 def sessions(engine):
     return sessionmaker(bind=engine, expire_on_commit=False)
 
