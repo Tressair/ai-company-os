@@ -22,11 +22,30 @@ _Read this first in a new session, then resume from "Exact next step". Update it
      run needs a local (git-ignored) copy of `.env`.
      Dry run started 12:48 from the `elegant-gauss-ef41dc` worktree: run folder
      `reliability\dry-20261206-1248` there. It ran on the code before the C2 fix below, so its result is not used.
-     A fresh 1-hour dry run on the fixed code runs after #28 merges; its result goes in this file.
+     A fresh 1-hour dry run on the fixed code ran after #28 merged; result in item 8.
   7. **Memory check C2 was blind on Windows (fixed in #28):** the driver measured `sys.executable`, which in a uv
      venv is a ~5 MB launcher that runs the real interpreter as a child (live: API 5 → 95 MB, worker 5 → 269 MB,
      scheduler 5 → 75 MB). `procs.tree_rss_mb` now sums the process and its descendants; test
      `tests/test_reliability_procs.py`. The 12:48 dry run still used the old code, so its C2 line proves nothing.
+  8. **Dry run on fixed code: FAIL, 16/18 (not aborted).** Commit `702e631` (`main` with #28 and #29), run folder
+     `reliability\dry-20261206-1356` in the main checkout, 12:56:49 to 13:57:02 UTC.
+     - Passed: 207 jobs, 76 requests, 9 decisions, Q4 p95 2.2 s, cost $0, 122 health checks, I4 1.4 s.
+       7 tracebacks, all at deliberate faults.
+     - **S1 failed:** `kill_scheduler 13:06-13:12: 2 catch-up jobs, expected exactly 1`. The restarted scheduler's
+       first tick was 13:12:22 (22 s past the minute). Not yet known whether the scheduler enqueued a duplicate
+       catch-up (a real bug) or the checker's window in `app/reliability/check.py` counts one job too many.
+       Investigate from the run folder's job rows before changing either.
+     - **C2 failed:** worker `w1` +184.7 MB over 145 samples (limit 50). Scheduler +0.1 MB / 60 samples, API
+       +1.0 MB / 317 samples, DB connections 6 → 7. `w1` sits ~75 MB idle, jumps to ~248 MB at its first job, then
+       stays flat at 250–260 MB. Its last restart fell in an idle window, so the 5-sample warm-up baseline in
+       `rss_growth` was idle readings. This looks like one-time load at the first job, not a leak (real growth after
+       it is about 10 MB), but the checker as written fails it. A fix would take the baseline after the first job
+       (or after N jobs) rather than after N samples; not done.
+     - Earlier: the 12:48 run (worktree `elegant-gauss-ef41dc`, commit `4716717`) passed 18/18, but with the old C2
+       measurement, so it does not count.
+     - Collision: other sessions started dry runs at 13:52, 13:54 and 13:56; the 13:56 `-Prepare -Reset` wiped them.
+       Empty folders `dry-20261206-1352` and `-1354` are left from those. Only one session may run against
+       `aico_reliability` at a time.
   `-Mode full` only after the founder says yes.
 
 ## Test results at this checkpoint
@@ -90,10 +109,10 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-After the founder merges #28: run a fresh 1-hour dry run of `infra/milestone5/reliability-24h.ps1` on the fixed code
-(`-Prepare`, then `-Mode dry`; one run at a time on `aico_reliability`) and record pass/fail, per-process memory
-(C2 now measures the whole process tree, so check the 50 MB growth limit against real numbers) and errors here.
-`-Mode full` (24 hours) only after the founder reviews the dry run and says yes. Phases 5.3–5.8 wait for the
+The dry run on the fixed code failed 16/18 (see checkpoint item 8). Before any rerun: find out whether S1's second
+catch-up job is a scheduler bug or a checker miscount, and decide with the founder how C2 should set the worker's
+baseline (after its first job, not after idle samples). Fix in a draft PR, then rerun one 1-hour dry run (one session
+only). `-Mode full` (24 hours) only after the founder reviews a passing dry run and says yes. Phases 5.3–5.8 wait for the
 founder's go-ahead.
 
 ## Rules to keep
