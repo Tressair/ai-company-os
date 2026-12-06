@@ -2,6 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-06 — Claude Code may merge #22 (one-time, with conditions)
+- **Decision:** the founder allowed Claude Code to merge #22 itself, only if every test passes on a throwaway PostgreSQL database with the one expected skip, GitHub CI is green, and its review finds nothing blocking.
+- **Outcome:** all conditions held (303 passed, 0 failed, 1 expected skip on a fresh `aico_test`; CI green; review clean). Merged as `3164769`.
+- **Consequence:** this permission covered #22 only. Every other pull request stays draft-only; the founder merges.
+
 ## 2026-12-05 — Milestone 5 review branch: PR #22
 - **Decision:** Milestone 5 is reviewed and merged through draft PR #22 (`codex/milestone-5-consolidated`). It holds the integration (#19), Codex's checks from #17 and the PostgreSQL CI run (#20), and the fix for the cancel-versus-claim race (#21).
 - **Closed:** #16 (parallel integration, superseded), lane PRs #13, #14 and #15 (contained in #22), and #19, #20 and #21 (contained in #22). Their branches are kept.
