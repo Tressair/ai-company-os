@@ -1,6 +1,6 @@
 # Milestone 5 go-live checklist (founder's Windows PC)
 
-_For use after PR #22 (Milestone 5) is merged into `main`. Written 2026-12-06 from the code on `codex/milestone-5-consolidated` (commit `c416f5f`). Merge this PR after #22._
+_Written 2026-12-06 from the Milestone 5 code merged to `main` in #22 (merge commit `3164769`). Run it only with the founder at the PC: it changes the live database._
 
 What this does: moves request runs from the API's in-memory thread to the durable PostgreSQL job queue, with a separate worker and scheduler. Every default schedule stays **off**. Plan about 45 minutes. Each step says what you should see; if you don't see it, stop and go to **Rollback**.
 
@@ -10,7 +10,8 @@ All commands are PowerShell, run from the project folder unless a step says `ser
 
 ## 0. Before you start
 
-- [ ] PR #22 is merged into `main`.
+- [ ] PR #22 is merged into `main` (done 2026-12-06).
+- [ ] Any other open Milestone 5 PR that changes worker, scheduler or health-check code (at the time of writing #25) is either merged or deliberately left out. Go live from one known `main` commit and write its hash down.
 - [ ] Docker Desktop is running (its auto-start is off) and `docker ps` lists `ai-company-postgres` as healthy.
 - [ ] You know your `.env` is in the project folder (it holds `FOUNDER_TOKEN` and the database password).
 - [ ] Set up a helper for the API calls below (one PowerShell window, keep it open):
@@ -19,7 +20,16 @@ All commands are PowerShell, run from the project folder unless a step says `ser
 $token = ((Get-Content .env | Select-String '^FOUNDER_TOKEN=').Line -split '=', 2)[1].Trim()
 $h = @{ Authorization = "Bearer $token" }
 $api = 'http://127.0.0.1:8010'
+$pgUser = 'aico'; $pgDb = 'aico'   # change if your .env uses other POSTGRES_USER / POSTGRES_DB
+function Get-AicoCounts {
+    $tables = 'projects','agents','tasks','messages','artifacts','knowledge_docs','knowledge_chunks','approvals','audit_log','integrations','model_usage','settings'
+    $q = ($tables | ForEach-Object { "select '$_' as t, count(*) as n from $_" }) -join ' union all '
+    $q += " union all select 'jobs', count(*) from jobs where to_regclass('jobs') is not null"
+    docker exec ai-company-postgres psql -U $pgUser -d $pgDb -At -F ' ' -c $q
+}
 ```
+
+`Get-AicoCounts` only reads (exact `count(*)` per table). Before migration 0006 the `jobs` query errors harmlessly or prints nothing; that is expected.
 
 ## 1. Get the merged code
 
@@ -46,6 +56,7 @@ Invoke-RestMethod "$api/system/status" -Headers $h | ConvertTo-Json -Depth 5
 - [ ] `pause.paused` is `true`.
 - [ ] Repeat the status call until `runner.running` is empty and `runner.queued` is `[]`.
 - [ ] Note which requests are waiting (Command Center → Requests). When you unpause in step 10, **every** waiting request continues.
+- [ ] Record the starting counts: `Get-AicoCounts | Tee-Object counts-before.txt`. These are the numbers to compare against after the migration.
 
 ## 3. Stop the API and the dashboard
 
@@ -85,6 +96,7 @@ docker exec ai-company-postgres psql -U aico -d aico -c "\dt (jobs|schedules)"
 
 - [ ] `alembic current` says `0006 (head)`.
 - [ ] `psql` lists both `jobs` and `schedules`.
+- [ ] `Get-AicoCounts | Tee-Object counts-after-0006.txt` matches `counts-before.txt` for every existing table (the migration adds tables and changes no rows), and `jobs` is `0`.
 
 ## 6. Add the worker settings to `.env`
 
@@ -97,7 +109,7 @@ WORKER_PAUSE_POLICY=requeue
 
 - [ ] `WORKER_ID` is set **before** you run any worker command.
 
-Why: without it, the worker names itself `<computer name>-<process id>`, so each restart leaves an old name behind whose heartbeat never updates again, and the health check reports `worker.stale` for it forever. A fixed name avoids that.
+Why: without it, the worker names itself `<computer name>-<process id>`, a new name on every restart. On the #22 code a restarted worker's old name then shows as `worker.stale` forever; #25 (if merged) cleans that up, but a fixed name still keeps Operations and the audit log readable.
 
 ## 7. Start the worker (new PowerShell window, keep it open)
 
@@ -176,6 +188,7 @@ cd ..\..
 - [ ] Submit one small new request in Command Center. It shows as a job that goes `queued` → `leased` → `succeeded`, and the request reaches review or done as before. If `MODEL_MODE=live`, this costs real money, inside the usual $1 / $5 / $40 caps.
 - [ ] Optional durability check: while a job is running, press Ctrl+C **twice** in the worker window, start the worker again, and confirm the same request finishes with one branch / one draft PR (the lease runs out after up to 5 minutes, then the worker continues it).
 - [ ] Activity Feed shows the job events, and no `run.crashed` or `health.alert`.
+- [ ] Final counts: `Get-AicoCounts | Tee-Object counts-live.txt`. Existing tables grow only by the requests and events you just created; `jobs` equals the number of requests continued in step 10 plus your test request (plus one per re-claim, if you did the durability check).
 
 **Live when** all boxes in steps 9 to 11 are ticked. Leave the three windows (API, worker, scheduler) running.
 
