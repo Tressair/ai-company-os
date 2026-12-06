@@ -128,3 +128,19 @@ health check every 5 minutes. The Operations page of the API under test (port 80
 - **Slow mock steps (F2).** `[mock:slow:<seconds>]` makes every step of a mock request take that long, so a
   kill lands inside a running step.
 - Workers and the scheduler now also stop cleanly on Ctrl+Break (Windows), which the driver uses to stop `w2`.
+
+## Dry run in the cloud workspace (2026-12-06, 11:00-12:00 UTC)
+
+Linux, PostgreSQL 16 + pgvector, throwaway database, `--profile dry` with a real PostgreSQL restart. Every
+fault ran and recovered: worker kill mid-step (request resumed after 64 s, no finished step rerun), API
+restart, scheduler outage, pause, second worker and scheduler (stopped cleanly), idle-window worker kill,
+PostgreSQL restart, emergency stop. 76 requests, 9 approval decisions, 210 jobs, $0, no tracebacks.
+
+First report: 16/18. The two failures (S1, S2) were the checker's mistake: the scheduler outage was 3 min 23 s,
+and the restart tick truncates to the minute and allows 120 s of grace, so the missed minutes were correctly
+enqueued as late, on-time jobs and no catch-up was due. The checker now applies the same rule, and the dry
+profile's scheduler outage (5.5 min) and pause (4 min) are long enough to force a real catch-up. With the fix
+the same run reports **18/18 PASS**. A separate 5.5-minute scheduler outage on the same database gave exactly
+one catch-up job (`run_once`, 3 missed) and one `schedule.missed_skipped` event (`skip`).
+
+Not yet run on Windows: the PowerShell wrapper, Ctrl+Break stops and the memory reading via psapi.
