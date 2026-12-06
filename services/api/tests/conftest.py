@@ -38,6 +38,9 @@ def _isolated_settings(monkeypatch, tmp_path):
 def engine(tmp_path):
     url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
     eng = make_engine(url)
+    if os.environ.get("REQUIRE_POSTGRES_TESTS") == "1" and eng.dialect.name != "postgresql":
+        eng.dispose()
+        pytest.fail("REQUIRE_POSTGRES_TESTS=1 requires a PostgreSQL TEST_DATABASE_URL")
     if eng.dialect.name != "sqlite" and "test" not in (eng.url.database or ""):
         # Safety: the suite drops every table, so never run it against a real database.
         raise RuntimeError(f"refusing to run tests on database {eng.url.database!r}: name must contain 'test'")
