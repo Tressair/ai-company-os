@@ -21,7 +21,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -56,6 +56,20 @@ def row_to_job(row: JobRow) -> Job:
     )
 
 
+UPGRADE_HINT = "run `uv run alembic upgrade head` in services/api"
+
+
+def schema_problem(bind) -> str | None:
+    """What is missing from this database for the job queue, or None if it is ready. The queue needs
+    migration 0006 (the `jobs` and `schedules` tables) and 0007 (`jobs.leased_at`)."""
+    insp = inspect(bind)
+    if not (insp.has_table("jobs") and insp.has_table("schedules")):
+        return "migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet"
+    if "leased_at" not in {c["name"] for c in insp.get_columns("jobs")}:
+        return "migration 0007 (jobs.leased_at) is not applied to this database yet"
+    return None
+
+
 _NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None, "leased_at": None}
 
 
@@ -67,6 +81,11 @@ class SqlJobQueue:
                  now: Callable[[], datetime] = utcnow):
         self._sessions = session_factory
         self._now = lambda: to_utc(now())
+
+    def schema_problem(self) -> str | None:
+        """None if the database has every table and column this queue uses (see schema_problem())."""
+        with self._sessions() as s:
+            return schema_problem(s.get_bind())
 
     # ---- producing -------------------------------------------------------------------------------
     def enqueue(self, spec: JobSpec) -> Job:

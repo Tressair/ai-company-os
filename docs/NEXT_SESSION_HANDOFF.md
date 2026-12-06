@@ -17,6 +17,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 | #22 in GitHub Actions, PostgreSQL 16 + pgvector | 303 passed, 1 skipped |
 | #22 before merge, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 303 passed, 0 failed, 1 skipped (the expected `test_job_scheduler_health.py:196`) |
 | `m5-restart-acceptance`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 304 passed, 0 failed, 1 skipped (the same expected skip) |
+| `m5-health-held-jobs` (#27) merged with `main`, fresh throwaway `aico_test`, `REQUIRE_POSTGRES_TESTS=1` | 359 passed, 0 failed, 0 skipped (the old always-skipped test was replaced by real fallback tests) |
 | Restart acceptance (6 lines) | 6/6 PASS on PostgreSQL and SQLite (docs/M5_RESTART_ACCEPTANCE.md) |
 | Dashboard `npm run typecheck` / `npm run build` | pass (17 routes including `/operations`) |
 

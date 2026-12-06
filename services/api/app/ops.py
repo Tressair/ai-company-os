@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import inspect, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import control
@@ -33,9 +33,17 @@ class QueueNotInstalled(RuntimeError):
     pass
 
 
+def queue_problem(db: Session) -> str | None:
+    """What the database is missing for the job queue (migrations 0006 / 0007), or None."""
+    from .job_queue import schema_problem
+    return schema_problem(db.get_bind())
+
+
 def queue_installed(db: Session) -> bool:
-    insp = inspect(db.get_bind())
-    return insp.has_table("jobs") and insp.has_table("schedules")
+    return queue_problem(db) is None
+
+
+_NOT_INSTALLED = "migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet"
 
 
 def _sf(db: Session):
@@ -65,7 +73,7 @@ def status(db: Session) -> dict[str, Any]:
     out: dict[str, Any] = {"run_mode": settings.run_mode, "pause": control.pause_state(db),
                            "queue_installed": queue_installed(db), "checked_at": _iso(now)}
     if not out["queue_installed"]:
-        out["note"] = "migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet"
+        out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out
     from .job_queue import JobRow, ScheduleStore, SqlJobQueue
     from .job_scheduler.health import evaluate
@@ -94,7 +102,7 @@ def status(db: Session) -> dict[str, Any]:
 
 def _require(db: Session) -> None:
     if not queue_installed(db):
-        raise QueueNotInstalled("migrations 0006 and 0007 (jobs, schedules) are not applied to this database yet")
+        raise QueueNotInstalled(queue_problem(db) or _NOT_INSTALLED)
 
 
 def set_schedule(db: Session, key: str, enabled: bool, actor: str) -> dict[str, Any]:

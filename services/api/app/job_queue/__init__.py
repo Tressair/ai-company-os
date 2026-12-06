@@ -8,10 +8,11 @@
 Tests in other lanes use `app.job_queue.fake.InMemoryJobQueue` / `InMemoryScheduleStore` instead.
 """
 from .models import JobRow, ScheduleRow
-from .queue import SqlJobQueue, backoff_seconds
+from .queue import UPGRADE_HINT, SqlJobQueue, backoff_seconds, schema_problem
 from .schedules import ScheduleStore
 
-__all__ = ["JobRow", "ScheduleRow", "SqlJobQueue", "ScheduleStore", "backoff_seconds"]
+__all__ = ["JobRow", "ScheduleRow", "SqlJobQueue", "ScheduleStore", "UPGRADE_HINT", "backoff_seconds",
+           "schema_problem"]
 
 
 # ---------- integration wiring (Milestone 5 integration PR) ----------
