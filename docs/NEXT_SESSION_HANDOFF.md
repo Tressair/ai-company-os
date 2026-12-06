@@ -4,8 +4,22 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-06
-- **`main`:** `3164769` = #22 merged (Milestone 5 code: lanes #13–#15, integration #19, checks + CI #20, race fix #21).
-- **Open branch:** `m5-restart-acceptance` (draft PR): the restart acceptance test only. Not merged: the founder merges.
+- **`main`:** `15d0380` = #27 merged (health check for held jobs, queue fallback). Earlier: #22 = Milestone 5 code.
+- **Go-live session (2026-12-06, branch `claude/milestone-5-reliability-test-847e90`):**
+  1. Main checkout fast-forwarded `828baa0` → `15d0380` (no dependency changes). Docker 29.10.1, `ai-company-postgres` healthy.
+  2. Backup `backups\aico_2026-12-06_123630.dump`, 543,199 bytes, readable by `pg_restore -l`.
+  3. `alembic upgrade head` on live `aico`: 0005 → 0006 → 0007. Current revision `0007 (head)`.
+  4. Worker `CoreBookR5-3752` and scheduler running (Terminal-panel tabs). Default schedules created **disabled**.
+     `worker_runtime --check`: settings ok, queue empty, not paused.
+  5. `.env`: `RUN_MODE=queue` added (`MODEL_MODE=live` unchanged). API started on 8010, dashboard on 3000.
+     `GET /ops`: `run_mode=queue`, `queue_installed=true`, worker listed, health ok, no alerts.
+     Operations page checked in the founder's Chrome (existing session): run mode `queue`, worker alive,
+     "Healthy", no "migration missing" warning. (The dev overlay's "1 issue" is a hydration warning caused by
+     the LanguageTool browser extension, not the app.)
+  6. Reliability test **blocked**: `reliability-24h.ps1 -Prepare` fails with exit 2 and prints `uv` help. The script
+     builds `$uvArgs` but calls `& uv @args` (PowerShell's empty automatic `$args`) in both the `-Prepare` and the
+     run branch. Fix: `@args` → `@uvArgs` (2 places). Not fixed yet: waiting for the founder. Nothing was created;
+     `aico_reliability` does not exist yet. `-Mode full` only after the founder says yes.
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -43,8 +57,7 @@ database (the name must contain `test`; the suite drops its tables). Never point
 7. 2026-12-06: #22 merged under the founder's one-time conditions; restart acceptance test written (6/6 PASS).
 
 ## Not done (do not report as done)
-- Migrations 0006 and 0007 are **not** applied to the live `aico` database. No worker or scheduler is running. The API still
-  runs in `thread` mode.
+- (Done 2026-12-06, see checkpoint above: migrations 0006/0007 applied, worker + scheduler running, API in `queue` mode.)
 - The 24-hour reliability test has not been run on the PC. Tooling and plan: docs/RELIABILITY_TEST_24H.md (PR #25).
   Continuous operation is **not** production-ready until a full run passes.
 - Directive items 5.3–5.8 (per-agent pause and tool permissions, escalations, event-driven jobs, department memory,
