@@ -54,6 +54,30 @@ listens on 127.0.0.1 only. Nothing is reachable from the internet.
 Check the schedules without starting anything: `uv run python -m app.job_scheduler --check`.
 Run a single tick and see what it did: `uv run python -m app.job_scheduler --once`.
 
+### Event triggers (phase 5.5)
+
+Besides schedules, the scheduler process polls **event triggers** on every tick (`app/job_events.py`).
+An event becomes a job through the same queue, with the idempotency key `event:<type>:<id>`, so two
+scheduler copies or a restart still give one job per event.
+
+| Trigger | Event | Job | How it is found | Status |
+|---|---|---|---|---|
+| `vault-changed` | `vault.changed` | `brain.sync` | fingerprint of the vault notes (path, size, time); fires once the vault has been quiet for 2 minutes | disabled |
+| `pr-merged` | `pr.merged` | `review.followup` | the agents' pull requests from the last 30 days, checked with `gh pr view` at most every 10 minutes | disabled |
+
+- **Every trigger ships disabled.** Switch them in Operations → Event triggers (`POST /ops/triggers/{key}`,
+  founder only, audited `trigger.enabled` / `trigger.disabled`).
+- **No back-fill.** The first poll after switching on only records what is already there (the vault as
+  it is, the pull requests already merged). Switching off forgets that, so switching on again starts fresh.
+- **Pause.** While the global pause is on, nothing is polled or queued; a change made during the pause
+  is picked up after it.
+- **`review.followup`** is read-only and costs nothing: it reads the merged pull request with `gh pr view`
+  and records `review.followup` in the audit log (files changed, sensitive paths such as `infra/` or
+  `app/budget.py`, code without tests, large change, the request's QA verdict, and `needs_a_look`).
+  It posts nothing to GitHub and calls no model. The worker takes it by default (`WORKER_KINDS`).
+- Audit: `event.enqueued` per job, `trigger.failed` when a watcher fails (the other triggers keep going).
+- No migration: switches and watcher state are rows in the `settings` table.
+
 ## 3. Health check and alerts
 
 The health check reads the queue numbers (`stats()`: count per state and the age of the oldest due

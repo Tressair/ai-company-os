@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Milestone 5 phase 5.5: event-driven jobs
+- New `app/job_events.py`: events produce jobs through the same idempotent queue, key `event:<type>:<id>` (one job per event, also with two scheduler copies or a restart mid-tick). **No migration** (switches and watcher state are `settings` rows); the job contract is unchanged.
+- Two triggers, **both switched off**: `vault-changed` → `brain.sync` (vault fingerprint; fires once the vault has been quiet for 2 minutes, so an editing burst is one sync) and `pr-merged` → `review.followup` (the agents' pull requests from the last 30 days, `gh pr view` at most every 10 minutes; merged before switch-on is not an event, closed is never one).
+- Switching on never back-fills; switching off forgets the watcher's state; the global pause polls and queues nothing. A failing trigger is audited (`trigger.failed`) and does not stop the others.
+- New $0 job `review.followup` (no model, posts nothing): reads the merged pull request and records `review.followup` with files changed, sensitive paths, code without tests, large change and the request's QA verdict, plus `needs_a_look`. Not merged = fails without retry; gh unreadable = retried. Added to the default `WORKER_KINDS`.
+- The scheduler process ticks the triggers after the schedules (`--once` prints both). `GET /ops` lists `triggers`; founder-only `POST /ops/triggers/{key}` (audited). Operations page: new **Event triggers** card.
+- Tests: `tests/test_job_events.py` (24).
+
 ## 2026-12-07 — Scheduled tasks: output reaches the logs; watchdog repair loop fixed
 - `infra/milestone5/run-service.ps1`: each process now writes straight into `logs\<name>.log` through cmd.exe's own redirection (`PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`). Before, `& $exe @argv *>> $log` under `$ErrorActionPreference = 'Stop'` turned the program's first stderr line into a terminating error in Windows PowerShell 5.1: nothing reached the logs, the runner ended and the program kept writing to a pipe nobody read. On the PC the API task then stopped answering (18:42–18:59) and the worker stopped sending heartbeats.
 - `app/watchdog.py`: a `worker.stale` alert no longer restarts the worker while another worker is alive (the alert is then the leftover entry of a replaced worker, stale for up to 15 minutes; restarting only added one more, so the watchdog repaired the worker every run and escalated). The entry outlives the 10-minute startup grace of PR #46, so this is still needed with it.

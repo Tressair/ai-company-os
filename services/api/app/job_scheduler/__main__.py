@@ -4,6 +4,9 @@
     --interval 60    seconds between ticks (default 60)
     --check          only validate the enabled/disabled schedules' cron expressions, enqueue nothing
 
+Every tick also polls the switched-on event triggers (phase 5.5, app/job_events.py). Triggers ship
+switched off, so until the founder turns one on this does nothing.
+
 Stops cleanly on Ctrl+C / SIGTERM. Exit code 2 if the queue (Milestone 5 lane 1) is not available.
 """
 from __future__ import annotations
@@ -52,9 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     if created:
         log.info("default schedules created (disabled): %s", ", ".join(created))
     sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, audit_events(rt.session_factory))
+    from ..job_events import EventDispatcher, TriggerStore, default_watchers
+    dispatcher = EventDispatcher(rt.queue, TriggerStore(rt.session_factory), default_watchers(rt.session_factory),
+                                 rt.is_paused, audit_events(rt.session_factory))
 
     if a.once:
-        print(json.dumps(sched.tick().as_dict(), indent=2))
+        out = sched.tick().as_dict()
+        out["events"] = dispatcher.tick().as_dict()
+        print(json.dumps(out, indent=2))
         return 0
 
     stop = threading.Event()
@@ -69,6 +77,12 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("tick %s", json.dumps(r.as_dict()))
         except Exception:  # keep running: a database blip must not kill the 24/7 process
             log.exception("tick failed; retrying next interval")
+        try:
+            e = dispatcher.tick()
+            if e.enqueued or e.errors:
+                log.info("events %s", json.dumps(e.as_dict()))
+        except Exception:  # same rule for the event triggers
+            log.exception("event tick failed; retrying next interval")
         stop.wait(a.interval)
     log.info("scheduler stopped")
     return 0

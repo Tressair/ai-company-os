@@ -142,6 +142,16 @@ export interface OpsSchedule {
   next_run_at: string | null;
 }
 
+export interface OpsTrigger {
+  key: string;
+  event: string;
+  kind: string;
+  description: string;
+  enabled: boolean;
+  last_event_at: string | null;
+  updated_at: string | null;
+}
+
 export interface OpsStatus {
   run_mode: "thread" | "queue";
   pause: SystemState["pause"];
@@ -152,6 +162,7 @@ export interface OpsStatus {
   health?: { ok: boolean; paused: boolean; alerts: Record<string, unknown>[]; workers: Record<string, number>; gone?: string[] };
   workers?: { id: string; last_seen: string | null; seconds_ago: number | null }[];
   schedules?: OpsSchedule[];
+  triggers?: OpsTrigger[];
   jobs?: OpsJob[];
   agents?: OpsAgent[];
 }

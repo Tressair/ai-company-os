@@ -274,6 +274,17 @@ def ops_schedule(key: str, body: schemas.ScheduleToggleIn, db: Session = Depends
         raise HTTPException(404, f"schedule '{key}' not found")
 
 
+@app.post("/ops/triggers/{key}")
+def ops_trigger(key: str, body: schemas.ScheduleToggleIn, db: Session = Depends(get_db),
+                actor: str = Depends(require_founder)):
+    try:
+        return ops.set_trigger(db, key, body.enabled, actor)
+    except ops.QueueNotInstalled as e:
+        raise HTTPException(409, str(e))
+    except KeyError:
+        raise HTTPException(404, f"trigger '{key}' not found")
+
+
 @app.post("/ops/jobs/{job_id}/cancel")
 def ops_cancel_job(job_id: int, body: schemas.ReasonIn | None = None, db: Session = Depends(get_db),
                    actor: str = Depends(require_founder)):

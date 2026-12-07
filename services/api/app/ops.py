@@ -6,6 +6,7 @@ writes anything (no audit event, no health snapshot).
 
 Write side (founder only, every action audited):
 - switch a schedule on or off (schedules ship disabled);
+- switch an event trigger on or off (phase 5.5; triggers ship disabled, see app/job_events.py);
 - cancel a job that has not started (a running job is never cut off mid-step: use the pause);
 - emergency stop: pause switch on + every queued job cancelled. A running job finishes the step it
   is on, starts no new step or model call, and then follows WORKER_PAUSE_POLICY.
@@ -101,6 +102,8 @@ def status(db: Session) -> dict[str, Any]:
                          "missed_run_policy": s.missed_run_policy, "last_run_at": _iso(store.last_run_at(s.key)),
                          "next_run_at": _next_run(s.cron, s.tz, now) if s.enabled else None}
                         for s in store.list()]
+    from .job_events import triggers_status
+    out["triggers"] = triggers_status(sf)
     rows = db.scalars(select(JobRow).order_by(JobRow.id.desc()).limit(RECENT_JOBS)).all()
     out["jobs"] = [{"id": r.id, "kind": r.kind, "state": r.state, "payload": r.payload,
                     "attempts": r.attempts, "max_attempts": r.max_attempts, "due_at": _iso(r.due_at),
@@ -123,6 +126,19 @@ def set_schedule(db: Session, key: str, enabled: bool, actor: str) -> dict[str, 
            {"kind": s.kind, "cron": s.cron, "tz": s.tz})
     db.commit()
     return {"key": s.key, "enabled": s.enabled}
+
+
+def set_trigger(db: Session, key: str, enabled: bool, actor: str) -> dict[str, Any]:
+    """Switch an event trigger on or off. Raises KeyError for an unknown trigger."""
+    _require(db)
+    from .job_events import TRIGGERS_BY_KEY, TriggerStore
+    t = TRIGGERS_BY_KEY[key]  # KeyError for an unknown key
+    db.commit()  # end this read before another connection writes the settings row (SQLite)
+    TriggerStore(_sf(db)).set_enabled(key, enabled)
+    record(db, actor, "trigger.enabled" if enabled else "trigger.disabled", f"trigger:{key}",
+           {"event": t.event, "kind": t.kind})
+    db.commit()
+    return {"key": key, "enabled": enabled}
 
 
 def cancel_job(db: Session, job_id: int, actor: str, reason: str = "") -> dict[str, Any]:

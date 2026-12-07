@@ -11,9 +11,10 @@ import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inpu
 // every 15 s so heartbeat ages stay current.
 // Requests, approvals and task steps enqueue or move jobs without a job.* event of their own.
 const OPS_EVENT = (a: string) =>
-  a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("system.") || a.startsWith("health.") ||
+  a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("trigger.") || a.startsWith("event.") || a.startsWith("system.") || a.startsWith("health.") ||
   a.startsWith("request.") || a.startsWith("approval.") || a.startsWith("plan.") || a.startsWith("task.") ||
-  a.startsWith("agent.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced";
+  a.startsWith("agent.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced" ||
+  a === "review.followup";
 
 export default function OperationsPage() {
   const ops = useLiveData(() => api<OpsStatus>("/ops"), (e) => OPS_EVENT(e.action));
@@ -40,6 +41,7 @@ export default function OperationsPage() {
           <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
+          {s.queue_installed && <Triggers s={s} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
         </div>
       )}
@@ -253,9 +255,42 @@ function Schedules({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
   );
 }
 
+// Phase 5.5: events (a vault change, a merged agent pull request) that enqueue a job. Same switch rule as schedules.
+function Triggers({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
+  const act = useAction();
+  const triggers = s.triggers ?? [];
+  return (
+    <Card title="Event triggers" className="lg:col-span-2">
+      <p className="mb-2 text-xs text-slate-400">Every trigger starts switched off. Switching one on never back-fills: only events after that count. These jobs send no model call and cost nothing.</p>
+      {triggers.length === 0 ? <Empty>No event triggers in this version of the API.</Empty> : (
+        <table className="w-full text-sm [&_td]:pr-4 [&_th]:pr-4 [&_th]:font-normal [&_td:last-child]:pr-0">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Trigger</th><th>Does</th><th>Last event</th><th /></tr></thead>
+          <tbody>
+            {triggers.map((x) => (
+              <tr key={x.key} className="border-t border-white/5">
+                <td className="py-2"><div className="text-white">{x.key}</div><div className="text-xs text-slate-500">{x.event} → {x.kind}</div></td>
+                <td className="text-xs text-slate-300">{x.description}</td>
+                <td className="text-xs text-slate-400">{x.last_event_at ? timeAgo(x.last_event_at) : "never"}</td>
+                <td className="text-right">
+                  <Button variant={x.enabled ? "ghost" : "good"} busy={act.busy} onClick={() => act.run(async () => {
+                    await api(`/ops/triggers/${encodeURIComponent(x.key)}`, { method: "POST", json: { enabled: !x.enabled } });
+                    onDone();
+                  })}>{x.enabled ? "Switch off" : "Switch on"}</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
 function jobLabel(j: OpsJob): string {
-  const p = j.payload as { root_id?: number; schedule_key?: string };
+  const p = j.payload as { root_id?: number; schedule_key?: string; trigger?: string; event_id?: string };
   if (j.kind === "request.run" && p.root_id) return `request #${p.root_id}`;
+  if (p.trigger) return `${j.kind} (${p.trigger}${p.event_id && j.kind === "review.followup" ? ` ${p.event_id}` : ""})`;
   return p.schedule_key ? `${j.kind} (${p.schedule_key})` : j.kind;
 }
 
