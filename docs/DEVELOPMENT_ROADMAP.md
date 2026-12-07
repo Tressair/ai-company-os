@@ -1,5 +1,7 @@
 # Development Roadmap
 
+> **Historical (December 2026, early phases).** Current state: docs/PROJECT_STATUS.md; next steps: docs/NEXT_SESSION_HANDOFF.md; roadmap: docs/MASTER_DIRECTIVE_V3.md section 27 and docs/MILESTONE_5_PLAN.md.
+
 Legend: [x] done · [ ] open · (A) needs founder approval first
 
 ## Phase 1 — Foundation  (done)

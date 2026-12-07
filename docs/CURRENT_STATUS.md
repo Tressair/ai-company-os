@@ -1,5 +1,7 @@
 # Current Status and Phase 0 Audit (revised master prompt)
 
+> **Historical (December 2026, early phases).** Current state: docs/PROJECT_STATUS.md; next steps: docs/NEXT_SESSION_HANDOFF.md; roadmap: docs/MASTER_DIRECTIVE_V3.md section 27 and docs/MILESTONE_5_PLAN.md.
+
 > Living summary from Milestone 5 on: docs/PROJECT_STATUS.md. Next steps: docs/NEXT_SESSION_HANDOFF.md.
 
 _Updated 2026-12-04, after the founder issued the revised "Master Founding & Development Prompt" (7 departments, 13 dashboard sections, Phases 0–6). This audit compares that prompt with what already exists. Nothing below has been changed yet; it needs founder approval._

@@ -1,6 +1,6 @@
 # Project status (living summary)
 
-_Last updated 2026-12-05, Milestone 5 integration session. Older detail: docs/CURRENT_STATUS.md (phase 0 audit
+_Last updated 2026-12-07 (founder decisions, phase 5.3, watchdog). Older detail: docs/CURRENT_STATUS.md (phase 0 audit
 and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_SESSION_HANDOFF.md._
 
 ## Milestones
@@ -11,8 +11,9 @@ and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_S
 | 2 — GitHub delivery | done | request #23, draft PR in `Tressair/ai-company-demo`; `protect-main` ruleset |
 | 3 — Second brain + hardening | done, merged | PRs #2, #4, #6–#9; request #40 passed QA with citations |
 | 4 — Command Center | done, merged | PRs #3, #4, #11, #12 |
-| 5 — Autonomous operations | **code merged, not live** | #22 merged (`3164769`); restart acceptance 6/6 PASS; live switch-over and 24-hour test not done |
-| 6 — First business integration (Tressé / Shopify) | not started (reserved) | — |
+| 5 — Autonomous operations | **live; phases 5.4–5.8 open** | live since 2026-12-06; 24-hour test passed (19/19, counted 2026-12-07); 5.3 merged (#36); watchdog merged (#37) |
+| 6 — Operational readiness (directive v3) | not started | monitoring, backups, security testing, remote access |
+| 7 — First business unit (Tressé / Shopify) | not started | read-only first; automated changes later behind safety gates |
 
 ## Consolidation checkpoint (Milestones 3 and 4), verified 2026-12-05
 
@@ -51,15 +52,20 @@ Details in docs/NEXT_SESSION_HANDOFF.md (updated at each checkpoint).
 Milestone 5 was reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
 checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (#21). CI on #22: 303 passed,
 1 skipped. Closed as contained or superseded: #13, #14, #15, #16, #19, #20, #21 (branches kept).
-#18 (read-only Tressair snapshot in the Command Center) is separate and still open; Milestone 6 scope per the directive.
+#18 (read-only Tressair snapshot in the Command Center) was later closed unmerged; it returns in Milestone 7.
 
-## Pending founder decisions
-1. **Go live** (founder steps in docs/NEXT_SESSION_HANDOFF.md), then the 24-hour reliability test.
-2. **Cloud prompts and approved excerpts.** The directive calls this open, but docs/DECISION_LOG.md records a
-   founder decision on 5 Dec: keep sending both labels, each marked. The code follows the log. Please confirm,
-   or choose "verified only for cloud providers". Milestone 5 adds no new data path to any cloud model: the
-   maintenance jobs are local and $0.
-3. Worker host: this PC (scheduled tasks at log-on) or the Compose overlay; later a VPS (recurring cost, needs approval).
-4. Pause policy for running jobs: `requeue` (default) or `cancel`.
-5. Alert destination beyond the audit log and dashboard (email or push are not built).
-6. Which schedules go live (both defaults are $0 maintenance jobs).
+## Founder decisions (2026-12-07)
+1. Go live: done 2026-12-06; the 24-hour test counts as passed.
+2. Cloud prompts and approved excerpts: unchanged (both labels sent, each marked, as in docs/DECISION_LOG.md, 5 Dec).
+   Automatic choice between models and sources by fixed criteria is planned for phase 5.7.
+3. Worker host: Windows scheduled tasks on this PC (`infra/milestone5/install-tasks.ps1`).
+4. Pause policy: `requeue`.
+5. Alerts: the watchdog repairs broken parts itself; Windows pop-up only when a repair fails or repeats.
+6. Schedules: `brain-sync-nightly` on (since 2026-12-06), `daily-report` on.
+7. Phases 5.3–5.8 one at a time; local model allowed for 5.7.
+8. Milestone 6 = operational readiness; Shopify = Milestone 7 (read-only first; automated changes by any connected
+   AI later, behind safety gates; the founder still sets which changes may run without approval).
+
+Still open: Shopify automation limits (M7), off-site backup target, remote access or cloud host, fine-grained
+GitHub token (the founder creates it; Claude reminds them when that step comes up).
+
