@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .audit import record
 from .models import AuditLog, Setting, as_utc, utcnow
 
-ACTIONS = ("watchdog.escalated", "health.alert")
+ACTIONS = ("watchdog.escalated", "health.alert", "review.flagged")  # review.flagged: app/merge_review.py
 ACK_KEY = "escalations_acknowledged"
 WINDOW = timedelta(days=7)
 MAX_ACKS = 500

@@ -214,7 +214,7 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Phase 5.5 (event-driven jobs) is in progress in its own session (draft PR, switches off by default), then 5.6–5.8,
+1. Phase 5.5 (event-driven jobs) merged (#50); its follow-up (merge watch + free merge checklist) is in its own draft PR. Then 5.6–5.8,
    one PR each (5.4 is merged: #44; talk time is merged: #41, #43, #45).
 2. Live talk time needs the founder's caps; the live stack already runs its code.
 

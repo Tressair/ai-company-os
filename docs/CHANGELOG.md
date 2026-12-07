@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Phase 5.5 follow-up: merge watch and free merge checklist
+- **Merge watch** (`app/merge_review.py`, run by the scheduler every tick): while the `pr.merged` rule is on, `git fetch origin main` in `EVENTS_REPO_DIR` (default: the project folder) at most every `EVENTS_GIT_INTERVAL_S` (300 s), then one `pr.merged` event per new first-parent merge commit whose message names a pull request (at most 20 per look). Before, `pr.merged` only arrived by hand. Fetch only: never pulls, checks out or changes files; no token needed for the public repository. Switching the rule on only takes a baseline (no replay); switching it off forgets it; paused: it does not look, so nothing is missed. A git or network problem is logged and never stops the schedules or the vault watcher. State: one settings row `events.merge_watch`, **no migration**.
+- **Merge checklist** (no model, $0): when the event carries the merge commit, `review.followup` first diffs the merge against its first parent and checks it for a migration, dependency changes, the job contract, safety code (policy, budget, pricing, pause), `.env.example`, a secret-looking file and code changed without tests. Always audited as `review.merged`; with findings also `review.flagged`, shown under **System alerts** on Approvals until acknowledged. A checklist problem is audited (`review.checklist_failed`) and never stops the follow-up, which is filed and parked as before.
+- Tests: `tests/test_merge_watch.py` (17, including a real git origin with a merge commit).
+
 ## 2026-12-07 — Milestone 5 phase 5.5: event-driven workflows
 - New `app/events.py`: an event can now start a job besides cron schedules, through the same durable queue. The idempotency key is `event:<type>:<id>`, so the same event sent twice gives one job.
 - `vault.changed` → `brain.sync`: the scheduler looks at the vault every tick. Once notes changed since the last sync and nobody has touched them for 2 minutes, it queues one sync for that set of edits. New, imported, renamed and deleted notes count whatever their file time. In Docker the scheduler now mounts the vault read-only (`infra/milestone5/compose.yml`).

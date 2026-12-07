@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     tressair_status_file: Path | None = None
     session_days: int = 7  # how long a dashboard sign-in lasts
     events_poll_s: float = 1.0  # live event stream checks the audit log this often
+    # Merge watch (app/merge_review.py): with the pr.merged rule on, the scheduler fetches this checkout's
+    # origin/<branch> at most every events_git_interval_s seconds (fetch only, no token for a public repo)
+    events_repo_dir: Path = PROJECT_ROOT
+    events_repo_branch: str = "main"
+    events_git_interval_s: int = 300
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}

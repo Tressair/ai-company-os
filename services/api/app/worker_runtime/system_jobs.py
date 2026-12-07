@@ -6,7 +6,9 @@ none of them can spend money.
                  and write them to the audit log as `report.daily`; nothing is sent anywhere
 - review.followup  (phase 5.5, from a `pr.merged` event) file one read-only follow-up review request for
                  the merged pull request, parked as an escalation on Approvals (not planned), so nothing
-                 is spent until the founder retries it. Never twice per PR.
+                 is spent until the founder retries it. Never twice per PR. When the event names the merge
+                 commit, it first runs the free merge checklist (app/merge_review.py): findings such as a
+                 migration or new dependencies become a System alert (`review.flagged`).
 
 A handler gets a database session and the job payload and returns a result dict. It raises
 `SystemJobError` for a problem a retry cannot fix (the job fails without retrying); any other
@@ -72,6 +74,7 @@ def review_followup(db: Session, payload: dict[str, Any], actor: str) -> dict[st
     number = payload.get("number")
     if not isinstance(number, int) or number < 1:
         raise SystemJobError("review.followup needs a pull request number")
+    checklist = _merge_checklist(db, payload, actor)
     marker = f"[followup:pr:{number}]"
     root = db.scalar(select(Task).where(Task.kind == "root", Task.description.contains(marker))
                      .order_by(Task.id).limit(1))
@@ -93,8 +96,26 @@ def review_followup(db: Session, payload: dict[str, Any], actor: str) -> dict[st
                                "planning call; it then waits for your plan review). Close request drops it.")
         record(db, actor, "review.followup_filed", f"pr:{number}", {"request": root.id})
         db.commit()
-        return {"request": root.id, "number": number}
-    return {"skipped": "already filed", "request": root.id}
+        return {"request": root.id, "number": number, **({"checklist": checklist} if checklist else {})}
+    return {"skipped": "already filed", "request": root.id, **({"checklist": checklist} if checklist else {})}
+
+
+def _merge_checklist(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any] | None:
+    """The free, read-only merge checklist (app/merge_review.py) when the event carries the merge commit
+    (the merge watch sends it; a hand-sent event may not). A checklist problem never stops the follow-up."""
+    sha = payload.get("sha")
+    if not sha:
+        return None
+    from ..merge_review import review_merge
+    try:
+        out = review_merge(db, payload, actor)
+        return {"findings": out["findings"], "files_changed": out["files_changed"]}
+    except Exception as e:  # noqa: BLE001 - git missing, commit not reachable, ...
+        db.rollback()
+        msg = f"{type(e).__name__}: {str(e)[:200]}"
+        record(db, actor, "review.checklist_failed", f"pr:{payload.get('number')}", {"error": msg})
+        db.commit()
+        return {"error": msg}
 
 
 HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = {
