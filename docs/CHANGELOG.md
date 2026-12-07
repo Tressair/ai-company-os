@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Milestone 5 phase 5.5: event-driven workflows
+- New `app/events.py`: an event can now start a job besides cron schedules, through the same durable queue. The idempotency key is `event:<type>:<id>`, so the same event sent twice gives one job.
+- `vault.changed` → `brain.sync`: the scheduler looks at the vault every tick; once notes changed since the last sync and nobody touched them for 2 minutes, it queues one sync for that set of edits.
+- `pr.merged` → `review.followup` (new $0 worker job): files one read-only follow-up review request for the merged PR, with plan review on, so no step runs and nothing is spent until the founder starts it. Never twice for the same PR. Sent with `POST /events/incoming` (`{"type": "pr.merged", "id": "<number>", "payload": {"title": ...}}`) or `uv run python -m app.cli pr-merged <number> "<title>"`.
+- Every rule is **off** until the founder switches it on: `GET /events/rules`, `PUT /events/rules/{type}`, and an **Event rules** card on Operations. One settings row (`event_rules`), **no migration**. Events are refused while the system is paused, and payloads that look like secrets are refused. Everything is audited (`event.received`, `event.rule_changed`, `review.followup_filed`).
+- Worker default kinds now include `review.followup`. If the PC's `.env` sets `WORKER_KINDS`, add it there too. API, worker and scheduler need a restart to pick this up.
+- Tests: `tests/test_events.py` (9).
+
 ## 2026-12-07 — Milestone 5 phase 5.4: escalations to the founder
 - A blocked request (failed step, refused action, expired approval, budget or step limit) now raises one pending `escalation` item on the Approvals page (`risk: info`, 30-day expiry, audited `escalation.raised`). One per request: a second block while it is open only updates the reason. **No migration** (uses the approvals table).
 - Deciding it: **Retry** (approve) resumes the request like `POST /tasks/{id}/resume`; **Close request** (reject) marks it failed ("Closed by the founder", audited `request.closed`). Resuming from the Task Manager closes the open item. An expired escalation never fails the request; it stays blocked and can still be resumed.

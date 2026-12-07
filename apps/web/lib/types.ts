@@ -154,6 +154,15 @@ export interface OpsStatus {
   schedules?: OpsSchedule[];
   jobs?: OpsJob[];
   agents?: OpsAgent[];
+  event_rules?: EventRule[];
+}
+
+export interface EventRule {
+  type: string;
+  job_kind: string;
+  description: string;
+  enabled: boolean;
+  changed_by: string | null;
 }
 
 export interface OpsAgent {

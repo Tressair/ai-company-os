@@ -82,6 +82,8 @@ def status(db: Session) -> dict[str, Any]:
     out: dict[str, Any] = {"run_mode": settings.run_mode, "pause": control.pause_state(db),
                            "queue_installed": queue_installed(db), "checked_at": _iso(now)}
     out["agents"] = agents(db)
+    from . import events
+    out["event_rules"] = events.rules(db)
     if not out["queue_installed"]:
         out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, ops, policy, pricing,
                runner, schemas, tressair_status, workflow)
+from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
 from .db import get_db
@@ -537,6 +538,38 @@ def acknowledge_system_escalation(audit_id: int, db: Session = Depends(get_db), 
     except KeyError:
         raise HTTPException(404, "no such system escalation")
     return {"acknowledged": audit_id}
+
+
+@app.get("/events/rules")
+def list_event_rules(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.5: which events start a job. Every rule is off until the founder switches it on."""
+    return eventbus.rules(db)
+
+
+@app.put("/events/rules/{event_type}")
+def set_event_rule(event_type: str, body: schemas.EventRuleIn, db: Session = Depends(get_db),
+                   actor: str = Depends(require_founder)):
+    try:
+        return eventbus.set_rule(db, event_type, body.enabled, actor)
+    except eventbus.EventError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/events/incoming")
+def post_event(body: schemas.EventIn, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    """Report an event (e.g. `pr.merged` with id = the PR number). The same type and id always give the
+    same single job, however often it is sent."""
+    payload = dict(body.payload)
+    if looks_secret(str(payload)):
+        raise HTTPException(422, "the payload looks like it contains a secret")
+    if body.type == eventbus.PR_MERGED:
+        if not body.id.isdigit():
+            raise HTTPException(422, "pr.merged: id is the pull request number")
+        payload["number"] = int(body.id)
+    try:
+        return eventbus.emit(db, eventbus.queue_for(db), body.type, body.id, payload, actor=actor)
+    except eventbus.EventError as e:
+        raise HTTPException(422, str(e))
 
 
 @app.get("/audit", response_model=list[schemas.AuditOut])

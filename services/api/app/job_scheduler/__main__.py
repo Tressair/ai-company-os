@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     if created:
         log.info("default schedules created (disabled): %s", ", ".join(created))
     sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, audit_events(rt.session_factory))
+    from ..events import vault_watcher
+    watch = vault_watcher(rt.session_factory, rt.queue)  # phase 5.5: vault.changed -> brain.sync (rule off by default)
 
     if a.once:
         print(json.dumps(sched.tick().as_dict(), indent=2))
@@ -67,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             r = sched.tick()
             if r.enqueued or r.errors or r.skipped_missed:
                 log.info("tick %s", json.dumps(r.as_dict()))
+            ev = watch()
+            if ev:
+                log.info("event %s", json.dumps(ev))
         except Exception:  # keep running: a database blip must not kill the 24/7 process
             log.exception("tick failed; retrying next interval")
         stop.wait(a.interval)

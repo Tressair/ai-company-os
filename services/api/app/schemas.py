@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -238,6 +238,16 @@ class AgentPatch(BaseModel):
     model_provider: Literal["anthropic", "openai", "claude-code", "n8n", "mock"] | None = None
     model_id: str | None = Field(default=None, max_length=100)
     status: Literal["active", "inactive"] | None = None
+
+
+class EventRuleIn(BaseModel):
+    enabled: bool
+
+
+class EventIn(BaseModel):
+    type: str = Field(max_length=40)
+    id: str = Field(min_length=1, max_length=80)
+    payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentPauseIn(BaseModel):
