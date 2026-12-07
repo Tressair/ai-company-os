@@ -293,6 +293,8 @@ def test_scheduled_maintenance_job_runs_on_the_worker(db, engine, queue, clock, 
     t0 = clock.now.replace(second=0, microsecond=0)
     assert sched.tick(t0).enqueued == []          # first tick only sets the cursor
     assert len(sched.tick(t0 + timedelta(minutes=1)).enqueued) == 1
+    # the Operations page shows when it last ran (it used to stay "never")
+    assert ScheduleStore(sf).last_run_at("report-every-minute") == t0 + timedelta(minutes=1)
     # a second scheduler instance on the same minute adds nothing (one job per occurrence)
     second = Scheduler(SqlJobQueue(sf, now=clock), build_schedule_source(sf), SettingsCursorStore(sf), lambda: False)
     second.tick(t0 + timedelta(minutes=1))
