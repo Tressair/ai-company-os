@@ -14,6 +14,12 @@ What it checks, and the repair for each:
 | worker heartbeat stale (`worker.stale`), or a job held too long (`job.held_too_long`: a hung step) | restart the worker task; the job's lease runs out and the next worker resumes it |
 | jobs waiting and no worker has ever reported (`worker.none`) | start the worker task |
 
+A part that started (or was restarted) less than `STARTUP_GRACE` ago is left alone while it is running:
+on a busy PC the API can take minutes to answer /health and a new worker minutes to send its first
+heartbeat, and restarting it again only starts the wait over. Straight after a repair the watchdog only
+checks what a repair can fix at once (the task runs, PostgreSQL answers); whether the API answers or the
+worker beats is judged on a later run, once the grace is over.
+
 Every repair is written to the audit log (`watchdog.repaired`). The founder is notified (Windows pop-up
 plus `watchdog.escalated` in the audit log) only when a repair fails, or when the same part had to be
 repaired more than `MAX_REPAIRS` times within an hour: that points to a real bug, so the watchdog stops
@@ -37,6 +43,8 @@ from typing import Any, Callable, Protocol
 MAX_REPAIRS = 3  # per part within WINDOW; one more means a real bug -> escalate instead
 WINDOW = timedelta(hours=1)
 HOLD_OFF = timedelta(minutes=30)
+STARTUP_GRACE = timedelta(minutes=10)  # a running part younger than this is still starting: no repair
+TASK_PARTS = ("api", "worker", "scheduler")
 # repository root /logs (git-ignored *.log; this .json is ignored through /logs/ in .gitignore)
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 DEFAULT_STATE = LOG_DIR / "watchdog-state.json"
@@ -51,6 +59,7 @@ class Observation:
     api_ok: bool | None
     running: dict[str, bool]  # task name -> running (api, worker, scheduler)
     alerts: list[dict[str, Any]] = field(default_factory=list)
+    started: dict[str, datetime] = field(default_factory=dict)  # task part -> when its runner last started
 
 
 @dataclass
@@ -74,6 +83,22 @@ def plan_repairs(obs: Observation) -> list[Repair]:
     elif codes and obs.db_ok:
         out.append(Repair("worker", "health alert: " + ", ".join(codes)))
     return out
+
+
+def starting(obs: Observation, history: dict[str, Any], component: str, now: datetime) -> bool:
+    """Is this task part running but still within STARTUP_GRACE of its last start or repair?"""
+    if component not in TASK_PARTS or not obs.running.get(component, True):
+        return False  # a stopped task is started at once
+    times = [t for t in [obs.started.get(component)] if t is not None]
+    times += [datetime.fromisoformat(t) for t in (history.get(component) or {}).get("repairs", [])]
+    return any(now - t < STARTUP_GRACE for t in times)
+
+
+def still_broken(obs: Observation, component: str) -> bool:
+    """Right after a repair: did it fail to take? Only what a repair fixes at once is checked here."""
+    if component == "postgres":
+        return not obs.db_ok
+    return not obs.running.get(component, True)
 
 
 def allowed(history: dict[str, Any], component: str, now: datetime) -> tuple[bool, str]:
@@ -126,12 +151,15 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
     repairs = plan_repairs(obs)
     if not repairs:
         return result
+    history = store.load()
+    t = now()
+    repairs = [r for r in repairs if not starting(obs, history, r.component, t)]
+    if not repairs:
+        return result  # only parts that are still starting: look again on the next run
     result.ok = False
     if dry_run:
         result.repaired = [{"component": r.component, "reason": r.reason, "dry_run": "yes"} for r in repairs]
         return result
-    history = store.load()
-    t = now()
     for r in repairs:
         ok, why = allowed(history, r.component, t)
         if not ok:
@@ -148,10 +176,9 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
         result.repaired.append({"component": r.component, "reason": r.reason})
     # Re-check what was repaired: a repair that did not take is also escalated.
     if result.repaired:
-        after = plan_repairs(actions.observe())
-        still = {r.component for r in after}
+        after = actions.observe()
         for rep in list(result.repaired):
-            if rep["component"] in still and rep["component"] != "worker":  # a worker needs a minute to beat
+            if still_broken(after, rep["component"]):
                 result.escalated.append({"component": rep["component"],
                                          "reason": rep["reason"] + "; still broken after the repair"})
     for rep in result.repaired:
@@ -198,6 +225,16 @@ class WindowsActions:
         p = self._run(["schtasks", "/Query", "/TN", name, "/FO", "CSV", "/NH"], capture_output=True, text=True)
         return p.returncode == 0 and "Running" in (p.stdout or "")
 
+    def _started(self) -> dict[str, datetime]:
+        """run-service.ps1 writes logs/<part>.pid when it starts the part: its time is the start time."""
+        out: dict[str, datetime] = {}
+        for part in TASKS:
+            try:
+                out[part] = datetime.fromtimestamp((LOG_DIR / f"{part}.pid").stat().st_mtime, timezone.utc)
+            except OSError:
+                pass
+        return out
+
     def observe(self) -> Observation:
         db_ok = self._db_ok()
         try:
@@ -215,7 +252,7 @@ class WindowsActions:
             report = evaluate(SqlJobQueue(self._sf).stats(), SettingsHeartbeatStore(self._sf).last_seen(),
                               datetime.now(timezone.utc), paused_reader(self._sf)())
             alerts = report.alerts
-        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts)
+        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started())
 
     def repair(self, component: str) -> None:
         if component == "postgres":
