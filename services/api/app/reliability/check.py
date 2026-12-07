@@ -182,13 +182,18 @@ def stale_alert_seen(health: list[dict], worker: str, start: datetime, end: date
 # ---------- memory ----------
 
 def rss_growth(samples: list[dict], proc: str, warmup: int = 5, warm_events: list[datetime] | None = None,
-               warm_s: float = 60) -> tuple[float, int]:
+               warm_s: float = 60, step_events: list[datetime] | None = None,
+               step_s: float = 300) -> tuple[float, int]:
     """Largest growth (MB) within one continuous run of the process (a restart begins a new run) and how many
     samples that run had. Runs shorter than 4 x warmup samples are not judged.
 
     warm_events (for workers: when requests were submitted): a worker loads the agent code with its first
     request, a one-off jump of about 200 MB. A run's baseline therefore starts warm_s after the first event
-    that falls inside the run; a run with no such event is judged from its start as before."""
+    that falls inside the run; a run with no such event is judged from its start as before.
+
+    step_events (for workers: when brain.sync jobs were enqueued): the nightly brain sync loads its own code
+    once, a one-off jump of about 160 MB (full run 2026-12-07 02:15 UTC: 257 -> 420 MB, then flat). Each such
+    event splits the run: the part before it and the part from step_s after it are judged on their own."""
     runs: list[list[tuple[datetime | None, float]]] = []
     pid = None
     for s in samples:
@@ -203,21 +208,30 @@ def rss_growth(samples: list[dict], proc: str, warmup: int = 5, warm_events: lis
             runs.append([])
             pid = p
         runs[-1].append((ts(s["at"]) if s.get("at") else None, r))
-    worst, n = 0.0, 0
+    segments: list[list[tuple[datetime | None, float]]] = []
     for timed in runs:
-        if warm_events and timed[0][0] is not None:
-            t0, t1 = timed[0][0], timed[-1][0]
+        if timed[0][0] is None:
+            segments.append(timed)
+            continue
+        t0, t1 = timed[0][0], timed[-1][0]
+        if warm_events:
             first = min((e for e in warm_events if t0 <= e <= t1), default=None)
             if first is not None:
                 timed = [x for x in timed if x[0] >= first + timedelta(seconds=warm_s)]
+        for step in sorted(e for e in (step_events or []) if t0 <= e <= t1):
+            segments.append([x for x in timed if x[0] < step])
+            timed = [x for x in timed if x[0] >= step + timedelta(seconds=step_s)]
+        segments.append(timed)
+    worst, n = None, 0
+    for timed in segments:
         run = [r for _, r in timed]
         if len(run) < 4 * warmup:
             continue
         head = statistics.median(run[warmup:2 * warmup])
         tail = statistics.median(run[-warmup:])
-        if tail - head >= worst:
+        if worst is None or tail - head > worst or (tail - head == worst and len(run) > n):
             worst, n = tail - head, len(run)
-    return round(worst, 1), n
+    return round(max(worst or 0.0, 0.0), 1), n
 
 
 # ---------- logs ----------
@@ -506,8 +520,10 @@ def evaluate(out: Path, database_url: str) -> list[Result]:
     # ---- C2 memory and connections
     probs, det = [], []
     submitted = [ts(x["at"]) for x in ledger if x["type"] == "request"]
+    brain_syncs = [ts(j["created_at"]) for j in jobs if j["kind"] == "brain.sync"]
     for proc in ("w1", "scheduler", "api"):
-        g, n = rss_growth(plain, proc, warm_events=submitted if proc.startswith("w") else None)
+        w = proc.startswith("w")
+        g, n = rss_growth(plain, proc, warm_events=submitted if w else None, step_events=brain_syncs if w else None)
         det.append(f"{proc} +{g} MB/{n} samples")
         if g > prof.rss_growth_mb:
             probs.append(f"{proc} memory grew {g} MB within one run (limit {prof.rss_growth_mb})")

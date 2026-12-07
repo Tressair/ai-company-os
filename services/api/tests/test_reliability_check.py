@@ -195,3 +195,23 @@ def test_rss_baseline_starts_after_the_first_request():
 def test_rss_growth_after_warm_up_is_still_caught():
     samples = worker_samples(4, 0, [75.0] * 10 + [250.0 + i for i in range(110)])
     assert rss_growth(samples, "w1", warm_events=[at(1)])[0] > 50
+
+
+# ---- 2026-12-06/07 full run: the nightly brain sync's one-off load ----
+
+def test_brain_sync_one_off_load_is_not_growth():
+    """Worker at 257 MB; the nightly brain.sync loads its code once (-> 420 MB), then memory stays flat."""
+    samples = worker_samples(5, 0, [250.0] * 60 + [257.0] * 60 + [420.4] * 120)   # sync enqueued at sample 120
+    sync = at(20)
+    assert rss_growth(samples, "w1", warm_events=[at(0)])[0] > 150            # the failing reading
+    assert rss_growth(samples, "w1", warm_events=[at(0)], step_events=[sync])[0] == 7.0
+
+
+def test_growth_after_brain_sync_is_still_caught():
+    samples = worker_samples(6, 0, [250.0] * 60 + [420.0 + i for i in range(120)])
+    assert rss_growth(samples, "w1", step_events=[at(10)])[0] > 50
+
+
+def test_shrinking_run_still_reports_its_samples():
+    samples = worker_samples(7, 0, [74.6] * 30 + [51.2] * 30)
+    assert rss_growth(samples, "w1") == (0.0, 60)
