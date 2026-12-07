@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-07 — Docs brought up to date; schedules show their last run
+- NEXT_SESSION_HANDOFF, MILESTONE_5_PLAN, PROJECT_STATUS: go-live and the 24-hour test marked done, the founder's decisions of 2026-12-07 recorded (Claude merges PRs; M6 = operational readiness, Shopify = M7; scheduled tasks + watchdog; `daily-report` on; phases one at a time), exact next steps. DEVELOPMENT_ROADMAP and CURRENT_STATUS marked historical.
+- Fixed: the Operations page showed "never" as the last run of every schedule. The scheduler now records each enqueued occurrence (`ScheduleStore.mark_run`); a failure there never blocks the job.
+
 ## 2026-12-07 — Reboot-proof processes and self-repair (plan steps C1 and C3)
 - `infra/milestone5/install-tasks.ps1`: API, worker and scheduler as Windows scheduled tasks (at log-on, hidden, restart 1 min after a crash, no time limit, one copy each), optional dashboard task, `-WhatIf` and `-Uninstall`. `run-service.ps1` runs each one with its log in `logs\` (git-ignored).
 - New `app.watchdog` (task every 5 minutes): restarts PostgreSQL, the API, the worker or the scheduler when they are down or hung (`worker.stale`, `worker.none`, `job.held_too_long`), audits every repair, and notifies the founder (Windows pop-up, `watchdog.escalated`) only when a repair fails, does not take, or repeats more than 3 times in an hour (then it holds off 30 minutes). Repair history in `logs/watchdog-state.json`, so it works with PostgreSQL down. `--dry-run` changes nothing.

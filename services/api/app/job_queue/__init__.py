@@ -29,6 +29,9 @@ class _ScheduleSource:
     def list_schedules(self) -> list[_Schedule]:
         return self.store.list()
 
+    def mark_run(self, key: str, due_at) -> None:
+        self.store.mark_run(key, due_at)
+
 
 def build_queue(session_factory) -> SqlJobQueue:
     return SqlJobQueue(session_factory)
