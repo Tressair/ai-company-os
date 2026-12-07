@@ -4,7 +4,9 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-07
-- **`main`:** `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
+- **`main`:** `d9a93c7` = #48 (task runner writes the logs; no repair loop on a replaced worker) on top of `7d96ffb` = #47 and
+  `bea920e` = #46 (watchdog start-up grace, priority 4), `0b208b0` = #45 and `b9ee926` = #43 (talk time), `81c8fea` = #44 (phase 5.4
+  escalations), `9fa4e98` = #42; live on the PC since 2026-12-07 19:39–19:50 (checkpoint item 15). Before: `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
   `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
   by Claude 2026-12-07 18:04–18:17 local (founder's standing rule since 2026-12-07: Claude merges once CI is green), on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
   `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
@@ -125,6 +127,26 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       priority 4) and `claude/watchdog-startup-grace` (late children ended with the tree, grace after a boot,
       first watchdog run 10 min after install).
 
+  15. **Scheduled tasks back on, 2026-12-07 19:39–19:50 local (this session, founder's "take over").**
+      Cause of the 18:42 outage, beyond item 14: `run-service.ps1` ran `& $exe @argv *>> $log` with
+      `$ErrorActionPreference = 'Stop'`. In Windows PowerShell 5.1 the program's first stderr line (Python logs to
+      stderr) then became a terminating error: the logs stayed empty, the runner gave up, and the program kept
+      writing to a pipe nobody read, so the API listened on 8010 but stopped answering and the worker stopped
+      beating. Meanwhile (18:59–19:39) the stack ran in Terminal tabs with the tasks disabled.
+      Fix #48: the runner starts the program through `cmd.exe ... >> log 2>&1` (`PYTHONUNBUFFERED=1`,
+      `PYTHONIOENCODING=utf-8`), tested on the PC (4,000 mixed lines in order, path with spaces, exit code passed
+      through). The watchdog no longer restarts the worker for `worker.stale` while another worker is alive (a
+      replaced worker's entry stays stale for 15 min, longer than #46's grace).
+      Rollout: main checkout fast-forwarded to `d9a93c7` (the founder's uncommitted files untouched); all five
+      "AI Company OS - *" tasks set to priority 4 in place (`Set-ScheduledTask`; the only change since they were
+      registered, so no re-register); then one at a time the Terminal copy was stopped and the task enabled and
+      started: API 19:39 (answered `/health` after ~110 s), worker 19:41 (`CoreBookR5-6512`), scheduler 19:43.
+      Checked: one runner → cmd → uv → python chain each, `logs\api.log`, `worker.log`, `scheduler.log` fill,
+      `/ops` health ok, no alerts, queue empty, only the new worker alive. Watchdog: `--dry-run` nothing to do,
+      then enabled; first run 19:50 `{"ok": true, "repaired": [], "escalated": []}`, exit 0, every 5 min.
+      Not ours: a uvicorn from a Codex worktree on port 8021 (left alone). Full suite on the merged code:
+      484 passed, 16 skipped (SQLite); CI green.
+
 ## Test results at this checkpoint
 | Suite | Result |
 |---|---|
@@ -192,13 +214,9 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Watchdog back on (checkpoint item 14): merge `claude/watchdog-startup-grace`, pull `main` in the main
-   checkout, run `infra\milestone5\install-tasks.ps1 -Start` again (re-registers the tasks at priority 4 and
-   restarts API, worker and scheduler on current `main`; re-registering should also enable the watchdog task
-   again, first run 10 min later: check with `Get-ScheduledTask`), make sure only one copy of each runs, and check `logs\watchdog.log` after the first run.
-2. Switch on `daily-report` in Operations.
-3. Merge #34 (talk time) once its CI is green on current `main`.
-4. Phase 5.4 (escalations), then 5.5–5.8, one PR each.
+1. Switch on `daily-report` in Operations.
+2. Phase 5.5 (event-driven jobs), then 5.6–5.8, one PR each (5.4 is merged: #44; talk time is merged: #41, #43, #45).
+3. Live talk time needs the founder's caps; the live stack already runs its code.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
