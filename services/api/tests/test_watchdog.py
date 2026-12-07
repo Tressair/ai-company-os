@@ -145,7 +145,7 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
         calls.append(cmd)
         return P()
 
-    w = watchdog.WindowsActions(session_factory=None, run=run)
+    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None)
     w.repair("worker")
     w.repair("postgres")
     assert calls[0][:3] == ["schtasks", "/End", "/TN"] and calls[1][:3] == ["schtasks", "/Run", "/TN"]
@@ -213,7 +213,8 @@ def test_dry_run_respects_the_grace():
 def test_start_times_come_from_the_runner_pid_files(tmp_path, monkeypatch):
     monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
     (tmp_path / "api.pid").write_text("1")
-    started = watchdog.WindowsActions(session_factory=None)._started()
+    started = watchdog.WindowsActions(session_factory=None, children=lambda p: [],
+                                      uptime=lambda: timedelta(days=1))._started()
     assert set(started) == {"api"}
     assert abs(datetime.now(timezone.utc) - started["api"]) < timedelta(minutes=1)
 
@@ -244,3 +245,43 @@ def test_ending_a_worker_does_not_start_a_repair_loop():
         a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=True)])
         r = run_once(a, st, now=clock)
         assert a.repairs == [] and r.ok and a.notes == []
+
+
+# ---- boot grace and late children (first live install, 2026-12-07) --------------------------------
+
+def test_after_a_boot_every_part_counts_as_just_started(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "api.pid").write_text("1")
+    old = (datetime.now(timezone.utc) - timedelta(hours=5)).timestamp()
+    os.utime(tmp_path / "api.pid", (old, old))  # written before the boot
+    w = watchdog.WindowsActions(session_factory=None, children=lambda p: [], uptime=lambda: timedelta(minutes=3))
+    started = w._started()
+    assert set(started) == {"api", "worker", "scheduler"}
+    assert all(datetime.now(timezone.utc) - t < timedelta(minutes=4) for t in started.values())
+    w = watchdog.WindowsActions(session_factory=None, children=lambda p: [], uptime=lambda: None)
+    assert set(w._started()) == {"api"}  # no uptime: pid files only
+
+
+def test_restart_also_ends_a_child_started_while_the_tree_was_ended(tmp_path, monkeypatch):
+    """runner 100 -> uv 200; uv starts python 300 just as taskkill runs, so 300 is left with a dead parent."""
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "worker.pid").write_text("100")
+    tree = {100: [200], 200: []}
+    calls = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["taskkill", "/PID", "100"]:
+            tree[100], tree[200], tree[300] = [], [300], []  # the late child appears under the dead uv
+        if cmd[:3] == ["taskkill", "/PID", "300"]:
+            tree[200] = []
+        return P()
+
+    w = watchdog.WindowsActions(None, run=run, children=lambda p: list(tree.get(p, [])), sleep=lambda s: None)
+    w.repair("worker")
+    assert [c[2] for c in calls if c[0] == "taskkill"] == ["100", "300"]
+    assert calls[-1][:2] == ["schtasks", "/Run"]
