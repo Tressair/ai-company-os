@@ -103,7 +103,7 @@ def test_repeated_repairs_stop_and_escalate_then_hold_off():
         a = FakeActions([broken, obs()])
         run_once(a, st, now=clock)
         assert a.repairs == ["worker"] and a.notes == []
-        clock.now += timedelta(minutes=5)
+        clock.now += watchdog.STARTUP_GRACE  # sooner, the restarted worker counts as still starting
     a = FakeActions([broken])
     r = run_once(a, st, now=clock)
     assert a.repairs == [] and "times in the last hour" in r.escalated[0]["reason"] and len(a.notes) == 1
@@ -156,11 +156,73 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
     assert calls[4] == ["taskkill", "/PID", "4242", "/T", "/F"] and calls[6][:2] == ["schtasks", "/Run"]
 
 
-# ---- 2026-12-07 on the PC: the repair loop and the too-early re-check ----
+# ---- slow starts: a part that is still starting is not restarted again ------------------------------
+
+def test_api_still_starting_is_left_alone():
+    clock = Clock()
+    a, st = FakeActions([obs(api_ok=False, started={"api": clock.now - timedelta(minutes=4)})]), MemStore()
+    r = run_once(a, st, now=clock)
+    assert r.ok and a.repairs == [] and a.notes == [] and st.events == []
+
+
+def test_api_that_never_answers_is_repaired_after_the_grace():
+    clock = Clock()
+    started = clock.now - watchdog.STARTUP_GRACE - timedelta(seconds=1)
+    a, st = FakeActions([obs(api_ok=False, started={"api": started}), obs(api_ok=False)]), MemStore()
+    r = run_once(a, st, now=clock)
+    assert a.repairs == ["api"]
+    # straight after the restart the API cannot answer yet: that is no failed repair
+    assert r.escalated == [] and a.notes == []
+
+
+def test_worker_restarted_by_the_watchdog_gets_the_grace_too():
+    clock, st = Clock(), MemStore()
+    stale = obs(alerts=[{"code": "worker.stale"}])
+    run_once(FakeActions([stale]), st, now=clock)
+    clock.now += timedelta(minutes=5)  # next run: the new worker has not beaten yet
+    a = FakeActions([stale])
+    assert run_once(a, st, now=clock).ok and a.repairs == []
+    clock.now += watchdog.STARTUP_GRACE
+    a = FakeActions([stale])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["worker"]
+
+
+def test_a_stopped_task_is_started_even_right_after_a_start():
+    clock = Clock()
+    a, st = FakeActions([obs(running={"scheduler": False}, started={"scheduler": clock.now}), obs()]), MemStore()
+    run_once(a, st, now=clock)
+    assert a.repairs == ["scheduler"]
+
+
+def test_postgres_has_no_grace():
+    clock, st = Clock(), MemStore()
+    st.history = {"postgres": {"repairs": [clock.now.isoformat()]}}
+    a = FakeActions([obs(db_ok=False), obs()])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["postgres"]
+
+
+def test_dry_run_respects_the_grace():
+    clock = Clock()
+    a = FakeActions([obs(api_ok=False, started={"api": clock.now - timedelta(minutes=1)})])
+    r = run_once(a, MemStore(), now=clock, dry_run=True)
+    assert r.ok and r.repaired == []
+
+
+def test_start_times_come_from_the_runner_pid_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "api.pid").write_text("1")
+    started = watchdog.WindowsActions(session_factory=None)._started()
+    assert set(started) == {"api"}
+    assert abs(datetime.now(timezone.utc) - started["api"]) < timedelta(minutes=1)
+
+
+# ---- a replaced worker's stale entry: no repair loop -------------------------------------------------
 
 @pytest.mark.parametrize("alerts, expected", [
-    ([{"code": "worker.stale", "worker": "old-1"}], []),             # replaced worker's leftover entry
-    ([{"code": "worker.stale"}, {"code": "job.held_too_long"}], ["worker"]),  # a held job still needs it
+    ([{"code": "worker.stale", "worker": "old-1"}], []),
+    ([{"code": "worker.stale"}, {"code": "job.held_too_long"}], ["worker"]),
     ([{"code": "worker.none"}], ["worker"]),
 ])
 def test_stale_entry_of_a_replaced_worker_needs_no_repair(alerts, expected):
@@ -172,40 +234,13 @@ def test_stale_worker_with_no_live_worker_is_still_repaired():
 
 
 def test_ending_a_worker_does_not_start_a_repair_loop():
-    """The watchdog's own repair leaves the old worker stale for 15 min; the next runs must not restart again."""
+    # the old worker's entry stays stale for 15 min (until health lists it as gone), longer than the grace
     clock, st = Clock(), MemStore()
     a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=False), obs()])
     run_once(a, st, now=clock)
     assert a.repairs == ["worker"]
-    for _ in range(4):  # the next 20 minutes: w-1 still stale, the new worker alive
+    for _ in range(4):
         clock.now += timedelta(minutes=5)
         a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=True)])
         r = run_once(a, st, now=clock)
         assert a.repairs == [] and r.ok and a.notes == []
-
-
-def test_api_repair_waits_for_the_api_to_answer(tmp_path, monkeypatch):
-    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
-    answers = iter([False] * 5 + [True])
-    slept = []
-
-    class P:
-        returncode, stdout, stderr = 0, "", ""
-
-    w = watchdog.WindowsActions(session_factory=None, run=lambda cmd, **kw: P(), api_ok=lambda: next(answers),
-                                sleep=slept.append)
-    w.repair("api")
-    assert len(slept) == 5 and sum(slept) == 5 * watchdog.API_POLL_S
-
-
-def test_api_repair_wait_is_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
-    slept = []
-
-    class P:
-        returncode, stdout, stderr = 0, "", ""
-
-    w = watchdog.WindowsActions(session_factory=None, run=lambda cmd, **kw: P(), api_ok=lambda: False,
-                                sleep=slept.append, api_wait_s=30)
-    w.repair("api")  # never answers: gives up after api_wait_s; the re-check then escalates
-    assert sum(slept) == 30
