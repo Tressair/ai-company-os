@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { api, toDate, usd } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
 import type { Agent, AgentRoutes, BudgetSummary, ModelRoute, Task } from "@/lib/types";
@@ -29,7 +30,12 @@ export default function AgentsPage() {
 
   return (
     <>
-      <PageHeader title="AI Agents" subtitle="Who is on the team, which model each one runs on, and what they are doing now." />
+      <PageHeader title="AI Agents" subtitle="Who is on the team, which model each one runs on, and what they are doing now."
+        action={(
+          <Link href="/agents/tressair-prototype" className="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3.5 py-2 text-sm font-medium text-cyan-100 hover:bg-cyan-400/20 focus-visible:outline-2 focus-visible:outline-cyan-400">
+            Tressair workflow prototype
+          </Link>
+        )} />
       <ErrorNote error={agents.error} />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(agents.data ?? []).map((a) => (
