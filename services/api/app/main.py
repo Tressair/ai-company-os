@@ -10,8 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import (analytics, brain, budget, connections, control, conversation, ops, policy, pricing, runner,
-               schemas, tressair_status, workflow)
+from . import (analytics, brain, budget, connections, control, conversation, escalations, ops, policy, pricing,
+               runner, schemas, tressair_status, workflow)
 from .audit import looks_secret, record
 from .config import settings
 from .db import get_db
@@ -521,6 +521,22 @@ def decide(approval_id: int, body: schemas.DecisionIn, db: Session = Depends(get
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
         raise HTTPException(404, str(e))
+
+
+@app.get("/escalations/system")
+def list_system_escalations(all: bool = False, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.4: system items to read and decide (failed or repeated self-repairs, health alerts), last 7 days.
+    Blocked requests are escalated as `escalation` approvals instead (GET /approvals)."""
+    return escalations.system_escalations(db, include_acknowledged=all)
+
+
+@app.post("/escalations/system/{audit_id}/acknowledge")
+def acknowledge_system_escalation(audit_id: int, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    try:
+        escalations.acknowledge(db, audit_id, actor)
+    except KeyError:
+        raise HTTPException(404, "no such system escalation")
+    return {"acknowledged": audit_id}
 
 
 @app.get("/audit", response_model=list[schemas.AuditOut])
