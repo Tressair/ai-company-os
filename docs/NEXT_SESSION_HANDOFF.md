@@ -6,7 +6,9 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 - **Date:** 2026-12-07
 - **`main`:** `d9a93c7` = #48 (task runner writes the logs; no repair loop on a replaced worker) on top of `7d96ffb` = #47 and
   `bea920e` = #46 (watchdog start-up grace, priority 4), `0b208b0` = #45 and `b9ee926` = #43 (talk time), `81c8fea` = #44 (phase 5.4
-  escalations), `9fa4e98` = #42; live on the PC since 2026-12-07 19:39–19:50 (checkpoint item 15). Before: `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
+  escalations), `9fa4e98` = #42; live on the PC since 2026-12-07 19:39–19:50 (checkpoint item 15); API, worker and scheduler restarted onto `9bd6809`
+  (with #50, phase 5.5; event rules off) at 20:15–20:17, one copy each, health ok; the watchdog's 20:30 run left the live
+  worker alone while the replaced worker's entry was still stale (the #48 fix, confirmed live). Before: `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
   `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
   by Claude 2026-12-07 18:04–18:17 local (founder's standing rule since 2026-12-07: Claude merges once CI is green), on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
   `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
