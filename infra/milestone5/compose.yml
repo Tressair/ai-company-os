@@ -61,7 +61,10 @@ services:
     <<: *app
     container_name: ai-company-scheduler
     command: ["python", "-m", "app.job_scheduler", "--interval", "60"]
-    # Needs only the database. Safe to run two copies: one job per occurrence (occurrence_key).
+    # Needs the database, and the vault read-only for the vault.changed event rule (phase 5.5).
+    # Safe to run two copies: one job per occurrence (occurrence_key) and per event (event:<type>:<id>).
+    volumes:
+      - ./Company-Brain:/srv/aico/Company-Brain:ro
 
   health:
     <<: *app

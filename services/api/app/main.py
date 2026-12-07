@@ -560,7 +560,7 @@ def post_event(body: schemas.EventIn, db: Session = Depends(get_db), actor: str 
     """Report an event (e.g. `pr.merged` with id = the PR number). The same type and id always give the
     same single job, however often it is sent."""
     payload = dict(body.payload)
-    if looks_secret(str(payload)):
+    if eventbus.has_secret(payload) or looks_secret(body.id):
         raise HTTPException(422, "the payload looks like it contains a secret")
     if body.type == eventbus.PR_MERGED:
         if not body.id.isdigit():

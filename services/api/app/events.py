@@ -9,8 +9,8 @@ Event types and the job each one starts:
     vault.changed  ->  brain.sync        notes in the Company-Brain vault changed since the last sync
                                          (seen by the scheduler; waits until nobody edited for QUIET_S)
     pr.merged      ->  review.followup   a pull request was merged (POST /events/incoming or the CLI); the job
-                                         files a read-only follow-up review request that waits for the
-                                         founder to look at its plan, so nothing runs or spends by itself
+                                         files a read-only follow-up review request and parks it on
+                                         Approvals unplanned, so nothing is spent until the founder retries it
 
 Each rule is OFF until the founder switches it on (same as schedules). Rules live in one settings row
 (`event_rules`), so no migration is needed. Every event is audited: `event.received` with the job it
@@ -48,7 +48,7 @@ class Rule:
 RULES: dict[str, Rule] = {
     VAULT_CHANGED: Rule(VAULT_CHANGED, "brain.sync", "Vault notes changed: read the Company-Brain vault again"),
     PR_MERGED: Rule(PR_MERGED, REVIEW_FOLLOWUP,
-                    "Pull request merged: file a read-only follow-up review that waits for your plan review"),
+                    "Pull request merged: file a read-only follow-up review, parked on Approvals until you retry it"),
 }
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
@@ -123,6 +123,18 @@ def emit(db: Session, queue: JobQueue, type_: str, event_id: str, payload: dict[
     return out
 
 
+def has_secret(value: Any) -> bool:
+    """Checks every string in a payload on its own (a dict's repr would hide NAME_KEY=value lines)."""
+    from .audit import looks_secret
+    if isinstance(value, str):
+        return looks_secret(value)
+    if isinstance(value, dict):
+        return any(has_secret(k) or has_secret(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(has_secret(v) for v in value)
+    return False
+
+
 def queue_for(db: Session) -> JobQueue:
     """The durable queue on the same database as `db` (API and CLI)."""
     from .job_queue import SqlJobQueue
@@ -131,20 +143,24 @@ def queue_for(db: Session) -> JobQueue:
 
 # ---------- vault watcher (called by the scheduler every tick) ----------
 def vault_changes(db: Session) -> tuple[list[str], float]:
-    """Notes edited or added since the index last took them in, and the newest modification time."""
+    """Notes edited, added or removed since the index last took them in, and the newest modification time
+    among the edited ones (the quiet period applies to edits in progress only)."""
     from . import brain
     from .connections import _vault_files
     from .models import KnowledgeDoc
     files = _vault_files(brain.vault())
     if not files:
-        return [], 0.0
+        return [], 0.0  # an empty or missing vault never starts a sync (it would be refused anyway)
     last_ok = db.scalar(select(AuditLog.ts).where(AuditLog.action == "brain.synced")
                         .order_by(AuditLog.id.desc()).limit(1))
     since = as_utc(last_ok).timestamp() if last_ok else 0.0
     indexed = {p: max(since, as_utc(ts).timestamp() if ts else 0.0) for p, ts in db.execute(
         select(KnowledgeDoc.source_path, KnowledgeDoc.updated_at).where(KnowledgeDoc.source_path.is_not(None))).all()}
-    changed = sorted(rel for rel, mtime in files.items() if mtime > indexed.get(rel, since) + 2)
-    return changed, max((files[r] for r in changed), default=0.0)
+    # edited since indexed; new paths (imported or renamed notes keep an old mtime) count whatever their mtime
+    changed = sorted(rel for rel, mtime in files.items() if rel not in indexed or mtime > indexed[rel] + 2)
+    removed = sorted(p for p in indexed if p not in files)  # deleted or renamed away: the index is stale
+    newest = max((files[r] for r in changed if r in indexed), default=0.0)  # new paths need no quiet wait
+    return changed + [f"(removed) {p}" for p in removed], newest
 
 
 def watch_vault(db: Session, queue: JobQueue, now_ts: float, quiet_s: int = QUIET_S) -> dict[str, Any] | None:
