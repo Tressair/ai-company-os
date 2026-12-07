@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-07 — Milestone 5 phase 5.6: department memory and weekly proposed lessons
+- **Department layer**: decisions, lessons and agent proposals now carry a `dept:<name>` tag (the agent's department; it is kept in the note's front matter, so **no migration**). Each agent's context gets a new memory layer with its own department's 3 latest decisions and lessons (verified or assumption, never unapproved proposals), between working memory and long-term search. `GET /knowledge?department=` filters, and `GET /knowledge/departments` counts. The Knowledge page has a department filter.
+- **Weekly proposals** (`app/lessons.py`, job `lessons.weekly`, new schedule `weekly-lessons` Fridays 18:00 Europe/Rome, **off** by default; or `POST /lessons/weekly` / the button on the Knowledge page). It looks at the last 7 days. A department with at least 2 QA reworks or failed steps gets one proposed lesson note with the evidence. An action the founder declined at least twice gets one proposed decision note. Both go to Proposals/ with a memory approval: approve makes them verified, reject moves them to Proposals/Rejected. There is no model call ($0), nothing is written as verified, and a second run in the same week proposes nothing new.
+- Worker default kinds now include `lessons.weekly` (add it to `WORKER_KINDS` if the PC's `.env` sets it).
+- Tests: `tests/test_departments.py` (5); the default-schedules test now lists `weekly-lessons`.
+
 ## 2026-12-07 — Milestone 5 phase 5.5: event-driven workflows
 - New `app/events.py`: an event can now start a job besides cron schedules, through the same durable queue. The idempotency key is `event:<type>:<id>`, so the same event sent twice gives one job.
 - `vault.changed` → `brain.sync`: the scheduler looks at the vault every tick. Once notes changed since the last sync and nobody has touched them for 2 minutes, it queues one sync for that set of edits. New, imported, renamed and deleted notes count whatever their file time. In Docker the scheduler now mounts the vault read-only (`infra/milestone5/compose.yml`).

@@ -131,11 +131,22 @@ function Docs() {
   const docs = useLiveData(() => api<KnowledgeDoc[]>("/knowledge"), brainEvent);
   const [kind, setKind] = useState("");
   const [status, setStatus] = useState("");
+  const [dept, setDept] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const act = useAction();
+  const depts = useLiveData(() => api<Record<string, number>>("/knowledge/departments"), brainEvent);
+  const [weekly, setWeekly] = useState<string | null>(null);
   const shown = useMemo(() => (docs.data ?? [])
-    .filter((d) => d.kind !== "proposal" && (!kind || d.kind === kind) && (!status || d.status === status))
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at)), [docs.data, kind, status]);
+    .filter((d) => d.kind !== "proposal" && (!kind || d.kind === kind) && (!status || d.status === status)
+      && (!dept || (d.tags ?? []).includes(`dept:${dept}`)))
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at)), [docs.data, kind, status, dept]);
+
+  function proposeWeekly() {
+    act.run(async () => {
+      const r = await api<{ proposed: number[]; skipped: string[] }>("/lessons/weekly", { method: "POST" });
+      setWeekly(r.proposed.length ? `${r.proposed.length} proposal(s) waiting on Approvals.` : "Nothing new to propose this week.");
+    });
+  }
 
   function setLabel(d: KnowledgeDoc, next: "verified" | "assumption") {
     act.run(async () => {
@@ -145,7 +156,10 @@ function Docs() {
   }
 
   return (
-    <Card title="Docs and notes" action={<span className="text-xs text-slate-500">{shown.length} shown</span>}>
+    <Card title="Docs and notes" action={<span className="flex items-center gap-2 text-xs text-slate-500">
+      <Button variant="ghost" className="px-2 py-0.5 text-xs" busy={act.busy} onClick={proposeWeekly}>Propose this week&apos;s lessons</Button>
+      {shown.length} shown</span>}>
+      {weekly && <p className="mb-2 text-xs text-cyan-200">{weekly}</p>}
       <div className="mb-3 flex flex-wrap gap-2">
         {KINDS.map((k) => (
           <button key={k || "all"} onClick={() => setKind(k)}
@@ -153,7 +167,11 @@ function Docs() {
             {k || "all"}
           </button>
         ))}
-        <select value={status} onChange={(e) => setStatus(e.target.value)} className={cx(inputCls, "ml-auto w-auto py-1 text-xs")}>
+        <select value={dept} onChange={(e) => setDept(e.target.value)} className={cx(inputCls, "ml-auto w-auto py-1 text-xs")}>
+          <option value="">any department</option>
+          {Object.entries(depts.data ?? {}).map(([d, n]) => <option key={d} value={d}>{d} ({n})</option>)}
+        </select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} className={cx(inputCls, "w-auto py-1 text-xs")}>
           <option value="">any label</option>
           <option value="verified">verified</option>
           <option value="assumption">assumption</option>

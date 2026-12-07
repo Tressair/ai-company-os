@@ -3,7 +3,8 @@
 - load_docs(): copies the project's Markdown docs into knowledge_docs (one row per file, version
   bumped when a file changes). A file that looks like it contains a credential is refused.
 - select_context(): what each agent sees. Founder rules always; layer 2 (working memory: the latest
-  finished requests of the project); layer 3 (long-term: vault notes + docs found by meaning via
+  finished requests of the project); the department layer (phase 5.6: the agent's own department's
+  latest decisions and lessons, `dept:<name>` tag); layer 3 (long-term: vault notes + docs found by meaning via
   brain.hybrid_search: exact identifiers + meaning, keywords as fallback). Every item carries its VERIFIED / ASSUMPTION label.
   Fixed size limits keep prompts and cost small however much the company remembers.
 """
@@ -24,6 +25,8 @@ DOCS_CHARS = 14000  # all selected doc sections together
 WORKING_ITEMS = 3  # layer 2: latest finished requests of the same project
 WORKING_CHARS = brain.REQUEST_CHARS  # per earlier request (same text QA gets when it is cited)
 LONG_TERM_ITEMS = 8  # sections from hybrid search (then cut to DOCS_CHARS)
+DEPARTMENT_ITEMS = 3  # department layer: latest decisions / lessons of the agent's own department
+DEPARTMENT_CHARS = 2000
 
 
 def default_doc_paths() -> list[Path]:
@@ -87,7 +90,39 @@ def working_memory(db: Session, project_id: int | None, exclude_root: int | None
     return out
 
 
-def select_context(db: Session, project_id: int | None, query: str, exclude_root: int | None = None) -> list[dict]:
+def department_memory(db: Session, project_id: int | None, department: str | None,
+                      limit: int = DEPARTMENT_ITEMS) -> list[dict]:
+    """Department layer (phase 5.6): the latest decisions and lessons of the agent's own department, so a
+    team keeps its own experience. Proposals are never included (unapproved memory)."""
+    tag = brain.dept_tag(department)
+    if not tag:
+        return []
+    docs = db.scalars(select(KnowledgeDoc).where(
+        or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id),
+        KnowledgeDoc.kind.in_(("decision", "lesson"))).order_by(KnowledgeDoc.updated_at.desc(),
+                                                                 KnowledgeDoc.id.desc()).limit(200))
+    out = []
+    for d in docs:
+        if tag in (d.tags or []):
+            out.append({"memory": "department", "knowledge": f"{department}: {d.title}", "status": _label(d),
+                        "anchor": brain.anchor(d, None), "body": d.body[:DEPARTMENT_CHARS]})
+            if len(out) >= limit:
+                break
+    return out
+
+
+def by_department(db: Session) -> dict[str, int]:
+    """How many decisions, lessons and proposals each department has (Knowledge page filter)."""
+    counts: dict[str, int] = {}
+    for tags in db.scalars(select(KnowledgeDoc.tags)):
+        for t in tags or []:
+            if isinstance(t, str) and t.startswith(brain.DEPT_PREFIX):
+                counts[t[len(brain.DEPT_PREFIX):]] = counts.get(t[len(brain.DEPT_PREFIX):], 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def select_context(db: Session, project_id: int | None, query: str, exclude_root: int | None = None,
+                   department: str | None = None) -> list[dict]:
     """Founder rules always; then working memory (layer 2); then long-term memory (layer 3) from
     brain.hybrid_search: exact identifier hits (`#23`, `protect-main`, ...) first, then sections found
     by meaning, or by keywords if the local model is unavailable. Bounded by DOCS_CHARS."""
@@ -97,12 +132,15 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
     ctx = [{"memory": "rules", "knowledge": d.title, "status": _label(d), "anchor": brain.anchor(d, None),
             "body": d.body[:NOTE_CHARS]} for d in docs]
     ctx += working_memory(db, project_id, exclude_root)
+    dept = department_memory(db, project_id, department)
+    ctx += dept
+    seen_dept = {i["anchor"] for i in dept}
     if not query.strip():
         return ctx
-    budget, seen = DOCS_CHARS, set()
+    budget, seen = DOCS_CHARS, set(seen_dept)  # a department note already shown is not repeated
     for hit in brain.hybrid_search(db, query, project_id, k=LONG_TERM_ITEMS):
         doc, chunk = hit["doc"], hit["chunk"]
-        if doc.kind == "rule" or budget <= 200 or hit["anchor"] in seen:
+        if doc.kind == "rule" or budget <= 200 or hit["anchor"] in seen or brain.anchor(doc, None) in seen_dept:
             continue
         seen.add(hit["anchor"])  # one item per anchor: the agent sees exactly what QA sees for a citation
         full, claims = brain.section_text(db, doc, chunk)

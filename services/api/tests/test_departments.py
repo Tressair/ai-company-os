@@ -1,0 +1,86 @@
+"""Milestone 5, phase 5.6: department memory layer and weekly proposed lessons / decisions (mock, $0)."""
+from sqlalchemy import select
+
+from app import brain, knowledge
+from app.lessons import propose_weekly
+from app.models import Approval, KnowledgeDoc
+
+
+def submit(client, text):
+    r = client.post("/requests", json={"project_key": "os", "text": text})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def docs(db, kind):
+    db.expire_all()
+    return list(db.scalars(select(KnowledgeDoc).where(KnowledgeDoc.kind == kind)))
+
+
+def test_lessons_and_decisions_carry_the_department(client, db):
+    root = submit(client, "Build and deploy the form [mock:qa-fail-once]")
+    for a in client.get("/approvals").json():
+        if a["action_type"] not in ("memory_note", "escalation"):
+            client.post(f"/approvals/{a['id']}/decision", json={"decision": "approve"})
+    lessons = docs(db, "lesson")
+    assert lessons and all("dept:engineering" in d.tags for d in lessons)
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "review"
+    client.post(f"/tasks/{root['id']}/accept", json={"note": "good"})
+    decisions = docs(db, "decision")
+    assert decisions and "dept:direction" in decisions[-1].tags
+
+
+def test_department_layer_reaches_only_that_department(db):
+    brain.write_note(db, "lesson", "Always run the migration check", "Run it before every deploy.",
+                     status="verified", verified_by="founder", department="Engineering")
+    brain.propose_note(db, "developer", "Unapproved idea", "Not yet.", kind="lesson", department="Engineering")
+    db.commit()
+    eng = [c for c in knowledge.select_context(db, None, "", department="Engineering") if c["memory"] == "department"]
+    assert [c["knowledge"] for c in eng] == ["Engineering: Always run the migration check"]  # no proposal
+    assert eng[0]["status"] == "VERIFIED"
+    assert not [c for c in knowledge.select_context(db, None, "", department="Research") if c["memory"] == "department"]
+    assert not [c for c in knowledge.select_context(db, None, "") if c["memory"] == "department"]
+
+
+def test_knowledge_department_filter_and_counts(client, db):
+    brain.write_note(db, "lesson", "Eng lesson", "x", department="Engineering")
+    brain.write_note(db, "decision", "Research decision", "y", department="Research")
+    db.commit()
+    assert [d["title"] for d in client.get("/knowledge", params={"department": "Engineering"}).json()] == ["Eng lesson"]
+    counts = client.get("/knowledge/departments").json()
+    assert counts["engineering"] == 1 and counts["research"] == 1
+
+
+def test_weekly_job_proposes_once_and_never_verifies(client, db):
+    for _ in range(2):  # two QA reworks in Engineering
+        submit(client, "Build a landing page for the company [mock:qa-fail-once]")
+    for _ in range(2):  # the founder declines two deploys
+        submit(client, "Deploy the site")
+    for a in client.get("/approvals").json():
+        if a["action_type"] == "deploy":
+            client.post(f"/approvals/{a['id']}/decision", json={"decision": "reject", "note": "not now"})
+
+    out = client.post("/lessons/weekly").json()
+    assert len(out["proposed"]) == 2 and out["departments"]["Engineering"] >= 2
+    proposals = docs(db, "proposal")
+    titles = sorted(d.title for d in proposals)
+    assert any(t.startswith("Weekly lessons: Engineering, ") for t in titles)
+    assert any(t.startswith("Weekly decision: founder declined 'deploy' 2 times, ") for t in titles)
+    assert all(d.status == "assumption" for d in proposals)
+    pending = [a for a in client.get("/approvals").json() if a["action_type"] == "memory_note"
+               and a["details"]["request"] == "weekly lessons"]
+    assert len(pending) == 2
+
+    again = propose_weekly(db, "founder")
+    assert again["proposed"] == [] and len(again["skipped"]) == 2
+
+    # approving the lesson makes it verified department memory
+    lesson = next(a for a in pending if a["details"]["title"].startswith("Weekly lessons: Engineering"))
+    client.post(f"/approvals/{lesson['id']}/decision", json={"decision": "approve"})
+    eng = [c for c in knowledge.select_context(db, None, "", department="Engineering") if c["memory"] == "department"]
+    assert any("Weekly lessons: Engineering" in c["knowledge"] and c["status"] == "VERIFIED" for c in eng)
+
+
+def test_quiet_week_proposes_nothing(db):
+    out = propose_weekly(db, "founder")
+    assert out["proposed"] == [] and db.scalar(select(Approval.id).limit(1)) is None

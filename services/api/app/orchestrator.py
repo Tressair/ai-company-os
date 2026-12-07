@@ -319,7 +319,8 @@ class Orchestrator:
         self._remember(root, "decision", f"Accepted: {root.title}",
                        f"The founder accepted request #{root.id}.\n\n## Founder note\n{note or '(none)'}\n\n"
                        f"## Request\n{root.description[:3000]}\n\n## Result\n{report[:6000]}",
-                       status="verified", verified_by="founder", actor=actor)
+                       status="verified", verified_by="founder", actor=actor,
+                       department=root.assignee.department if root.assignee else None)
         self.db.commit()
         return root
 
@@ -350,7 +351,8 @@ class Orchestrator:
                            f"## How it was fixed (round {nxt.round}, then QA PASS)\n"
                            f"{(work.result_summary if work else '')[:3000]}\n\n"
                            "## Status\nAssumption until the founder confirms the lesson is general.",
-                           status="assumption", actor="agent:director")
+                           status="assumption", actor="agent:director",
+                           department=work.assignee.department if work and work.assignee else None)
 
     # ---------- the loop ----------
     # ---------- plan editing (founder) ----------
@@ -654,7 +656,8 @@ class Orchestrator:
                 add(by_key[k])
         root = self.db.get(Task, task.root_id)
         query = f"{task.title}\n{task.description}\n{root.description if root else ''}"
-        ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id)
+        ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id,
+                                        department=task.assignee.department if task.assignee else None)
         return ctx
 
     def _latest_report(self, task: Task) -> str:
@@ -701,7 +704,7 @@ class Orchestrator:
             try:
                 doc = brain.propose_note(self.db, agent.key, p.get("title", ""), p.get("body", ""),
                                          kind=str(p.get("kind") or "note"), project=root.project.key,
-                                         request_id=root.id)
+                                         request_id=root.id, department=agent.department)
             except brain.BrainError as e:
                 record(self.db, f"agent:{agent.key}", "brain.proposal_refused", f"task:{task.id}",
                        {"reason": str(e)[:200]})
