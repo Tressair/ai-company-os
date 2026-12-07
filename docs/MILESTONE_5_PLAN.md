@@ -12,8 +12,10 @@ repository. The repository is the source of truth: anything marked done below is
 | Lane 2: worker runtime (leases, request lock, budget reservation, pause policy, crash recovery) | built; PR #15 closed, contained in #22 | `app/worker_runtime/` |
 | Lane 3: scheduler, health check, Compose overlay, restore drill | built; PR #14 closed, contained in #22 | `app/job_scheduler/`, `infra/milestone5/` |
 | **Integration** (#19) + checks and PostgreSQL CI (#20) + cancel race fix (#21) | **merged** (#22, `3164769`, 2026-12-06) | see below |
-| Live switch-over on the PC (migration 0006, worker + scheduler running, `RUN_MODE=queue`) | **not done**: founder step | docs/milestone-5-operations.md |
-| 24-hour reliability test | tooling built (separate test database, no switch-over needed); **not run yet** | docs/RELIABILITY_TEST_24H.md |
+| Live switch-over on the PC (migrations 0006/0007, worker + scheduler running, `RUN_MODE=queue`) | **done** 2026-12-06 | docs/NEXT_SESSION_HANDOFF.md, checkpoint |
+| 24-hour reliability test | **passed** (full run 2026-12-06/07, 19/19 with the #35 checker; confirming dry run 18/18; founder counted it 2026-12-07) | docs/RELIABILITY_TEST_24H.md, handoff items 11–12 |
+| Phase 5.3 per-agent pause and tool permissions | **merged** (#36) | below |
+| Reboot-proof processes and self-repair watchdog | **merged** (#37), install on the PC pending | docs/milestone-5-operations.md, section 4 |
 
 The lanes were built in parallel against the contract on the morning of 5 December. The founder chose draft
 PR #22 as the single review branch: it contains all three lanes, the integration and the follow-ups.
@@ -56,7 +58,7 @@ Acceptance tests (`tests/test_m5_integration.py`, real queue, mock agents, $0):
 Shared memory under permissions is unchanged from Milestone 3: agents read the vault through the three layers,
 propose notes only, and only the founder verifies. Nothing in Milestone 5 changes that path.
 
-## Phase 5.2 — Live switch-over and 24-hour reliability test (founder plus next session)
+## Phase 5.2 — Live switch-over and 24-hour reliability test (done; kept for reference)
 1. Back up the database (`infra\backup.ps1`), then `alembic upgrade head` to apply migration 0006.
 2. Start a worker (`uv run python -m app.worker_runtime`) and the scheduler (`uv run python -m app.job_scheduler`)
    on the PC. Run them as Windows scheduled tasks at log-on, or use the Compose overlay in `infra/milestone5/`.
@@ -68,8 +70,8 @@ propose notes only, and only the founder verifies. Nothing in Milestone 5 change
    there are no duplicates (one job per occurrence, one result per step), no health alert stays open, and
    `report.daily` matches the Task Manager. Script and checklist: next session (it needs the live database).
 
-## Phase 5.3 onwards — remaining directive items (not started)
-Ordered by value and risk. Each is a small PR.
+## Phase 5.3 onwards — remaining directive items
+Ordered by value and risk. Each is a small PR; the founder chose one phase at a time (2026-12-07).
 
 | # | Directive item | Gap today | Plan |
 |---|---|---|---|
@@ -86,4 +88,4 @@ Ordered by value and risk. Each is a small PR.
 - No purchases, deployments, publications or external messages without an approval. Payments are always refused.
 - Docker sandbox for agent code (no network); agents push only `agent/*` branches and open draft PRs; never merge.
 - Nothing listens beyond 127.0.0.1. Remote access only after a separate founder decision (Tailscale plus sign-in).
-- No Shopify or Tressair automation in Milestone 5 (that is Milestone 6). Tressair systems stay read-only.
+- No Shopify or Tressair automation in Milestone 5 or 6 (Shopify is Milestone 7 under directive v3). Tressair systems stay read-only.

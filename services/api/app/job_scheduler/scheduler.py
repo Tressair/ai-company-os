@@ -119,5 +119,14 @@ class Scheduler:
         payload.update({"schedule_key": s.key, "occurrence": due.isoformat(), "catch_up": catch_up})
         if catch_up:
             payload["missed_occurrences"] = missed_count
-        return self.queue.enqueue(JobSpec(kind=s.kind, idempotency_key=occurrence_key(s.key, due),
-                                          payload=payload, due_at=due))
+        job = self.queue.enqueue(JobSpec(kind=s.kind, idempotency_key=occurrence_key(s.key, due),
+                                         payload=payload, due_at=due))
+        # Record the occurrence for the Operations page ("last run"). Optional on the source; a failure here
+        # must never undo or block the job that is already queued.
+        mark = getattr(self.schedules, "mark_run", None)
+        if mark is not None:
+            try:
+                mark(s.key, due)
+            except Exception:  # noqa: BLE001
+                pass
+        return job

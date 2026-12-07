@@ -4,8 +4,9 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-07
-- **`main`:** `6efd4d0` = #38 (handoff) on top of `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
-  by the founder 2026-12-07 18:04–18:17 local, on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
+- **`main`:** `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
+  `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
+  by Claude 2026-12-07 18:04–18:17 local (founder's standing rule since 2026-12-07: Claude merges once CI is green), on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
   `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
   merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
 - **Go-live session (2026-12-06, branch `claude/milestone-5-reliability-test-847e90`):**
@@ -146,33 +147,39 @@ database (the name must contain `test`; the suite drops its tables). Never point
 - (Done 2026-12-07: the 24-hour reliability test passed and the founder counted it, checkpoint items 11–12. It
   covered the code up to `d54060b`; #36 and #37 came after it.)
 - Directive items 5.4–5.8 (escalations, event-driven jobs, department memory, model routing, extra dashboard views)
-  have not been started. 5.3 (per-agent pause and tool permissions) was merged as #36 from another session; this
-  session did not review it.
-- The Operations page was checked in a browser against a throwaway preview only: scratch SQLite, mock agents,
-  an in-process worker, ports 8021/3021. It was not checked against the live PostgreSQL database.
+  have not been started; the founder chose one phase at a time, each as its own PR. 5.3 (per-agent pause and tool
+  permissions) is merged (#36) and live since the 18:32–18:36 restart (checkpoint item 13).
+- #37 (scheduled tasks + watchdog) is merged but **not installed** on the PC yet.
+- The Operations page was checked live in the founder's Chrome at go-live (checkpoint item 5). The new Agents card
+  (#36) was checked only on a throwaway preview (SQLite, mock agents).
+- Fixed in the docs-sync PR #39 (live after the next restart; the 18:36 restart in item 13 predates it): `/ops` showed `last_run_at` empty for both schedules because
+  the scheduler never called `mark_run` (the jobs did run: `brain-sync-nightly` succeeded 2026-12-07 02:15 UTC).
 
 ## #22 merged (2026-12-06)
 Milestone 5 was reviewed through **#22** (`codex/milestone-5-consolidated`): this integration (#19) plus Codex's
 checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (#21). CI on #22: 303 passed,
 1 skipped. Closed as contained or superseded: #13, #14, #15, #16, #19, #20, #21 (branches kept).
-#18 (read-only Tressair snapshot in the Command Center) is separate and still open; Milestone 6 scope per the directive.
+#18 (read-only Tressair snapshot in the Command Center) was later closed unmerged; it returns in Milestone 7 (step G2 of the plan).
 
-## Founder steps needed before going live (in order)
-1. Done: #22 merged. Review / merge the restart acceptance PR (test only).
-2. `infra\backup.ps1`, then from `services/api`: `uv run alembic upgrade head` (applies 0006 and 0007).
-3. Start `uv run python -m app.worker_runtime` and `uv run python -m app.job_scheduler` (two terminals or
-   scheduled tasks). Check with `uv run python -m app.worker_runtime --check`.
-4. Add `RUN_MODE=queue` to `.env`, restart the API, open Command Center → Operations.
-5. Decide the questions in docs/PROJECT_STATUS.md, "Pending founder decisions" (cloud-prompt policy confirmation,
-   host, pause policy, alerts, schedules).
+## Founder decisions of 2026-12-07 (all recorded in docs/PROJECT_STATUS.md)
+Go-live steps 1–4 of 2026-12-06 are done (checkpoint above). On 2026-12-07 the founder said yes to every
+recommendation in the plan: the full run counts as passed; worker host = scheduled tasks on this PC; pause policy
+stays `requeue`; `daily-report` goes on; phases 5.3–5.8 one at a time; M6 = operational readiness (directive v3,
+#33), Shopify = M7; local model allowed for 5.7; cloud-prompt labels unchanged; broken parts must repair
+themselves (watchdog, #37), pop-up only when a repair fails; remind the founder to create a fine-grained GitHub
+token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-The 24-hour test is passed and counted (checkpoint items 11–12) and the live stack runs `main` `6efd4d0`
-(item 13). Founder decides whether to move the processes to the #37 scheduled tasks and watchdog
-(`infra\milestone5\install-tasks.ps1 -WhatIf`, then `-Start` after stopping the terminal copies; see
-docs/milestone-5-operations.md). Phases 5.4–5.8 wait for the founder's go-ahead.
+1. On the PC (approved): pull `main`, stop the terminal copies of API, worker and scheduler, run
+   `infra\milestone5\install-tasks.ps1 -Start` (needs `-ExecutionPolicy Bypass` for the script, which the agent's
+   safety check refused once: if so, the founder runs that one command), check `/ops` and the watchdog log.
+   The live stack runs `6efd4d0` since 18:36 (checkpoint item 13); #39's scheduler fix needs this pull and restart.
+   The founder gave this step to the session "Milestone 5 launch and reliability test (fork)".
+2. Switch on `daily-report` in Operations.
+3. Merge #34 (talk time) once its CI is green on current `main`.
+4. Phase 5.4 (escalations), then 5.5–5.8, one PR each.
 
 ## Rules to keep
-Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No
+Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
 installs or paid services without founder approval. Caps $40 / $5 / $1 are not changed by agents. No Shopify or
-Tressair automation (Milestone 6).
+Tressair automation before Milestone 7 (M6 is operational readiness).
