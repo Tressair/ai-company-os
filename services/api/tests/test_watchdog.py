@@ -154,3 +154,58 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
     assert calls[3][0] == "powershell" and "&lt;x&gt; &amp; ''y''" in calls[3][-1]
     w.repair("scheduler")  # a recorded runner pid: its whole process tree is ended first
     assert calls[4] == ["taskkill", "/PID", "4242", "/T", "/F"] and calls[6][:2] == ["schtasks", "/Run"]
+
+
+# ---- 2026-12-07 on the PC: the repair loop and the too-early re-check ----
+
+@pytest.mark.parametrize("alerts, expected", [
+    ([{"code": "worker.stale", "worker": "old-1"}], []),             # replaced worker's leftover entry
+    ([{"code": "worker.stale"}, {"code": "job.held_too_long"}], ["worker"]),  # a held job still needs it
+    ([{"code": "worker.none"}], ["worker"]),
+])
+def test_stale_entry_of_a_replaced_worker_needs_no_repair(alerts, expected):
+    assert [r.component for r in plan_repairs(obs(alerts=alerts, worker_alive=True))] == expected
+
+
+def test_stale_worker_with_no_live_worker_is_still_repaired():
+    assert [r.component for r in plan_repairs(obs(alerts=[{"code": "worker.stale"}], worker_alive=False))] == ["worker"]
+
+
+def test_ending_a_worker_does_not_start_a_repair_loop():
+    """The watchdog's own repair leaves the old worker stale for 15 min; the next runs must not restart again."""
+    clock, st = Clock(), MemStore()
+    a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=False), obs()])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["worker"]
+    for _ in range(4):  # the next 20 minutes: w-1 still stale, the new worker alive
+        clock.now += timedelta(minutes=5)
+        a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=True)])
+        r = run_once(a, st, now=clock)
+        assert a.repairs == [] and r.ok and a.notes == []
+
+
+def test_api_repair_waits_for_the_api_to_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    answers = iter([False] * 5 + [True])
+    slept = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    w = watchdog.WindowsActions(session_factory=None, run=lambda cmd, **kw: P(), api_ok=lambda: next(answers),
+                                sleep=slept.append)
+    w.repair("api")
+    assert len(slept) == 5 and sum(slept) == 5 * watchdog.API_POLL_S
+
+
+def test_api_repair_wait_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    slept = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    w = watchdog.WindowsActions(session_factory=None, run=lambda cmd, **kw: P(), api_ok=lambda: False,
+                                sleep=slept.append, api_wait_s=30)
+    w.repair("api")  # never answers: gives up after api_wait_s; the re-check then escalates
+    assert sum(slept) == 30

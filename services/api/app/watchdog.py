@@ -28,6 +28,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -51,6 +52,9 @@ class Observation:
     api_ok: bool | None
     running: dict[str, bool]  # task name -> running (api, worker, scheduler)
     alerts: list[dict[str, Any]] = field(default_factory=list)
+    # Some worker sent a heartbeat within the stale limit. Then a `worker.stale` alert is the leftover of a
+    # worker that was ended and already replaced (it stays stale until health lists it as gone, 15 min).
+    worker_alive: bool | None = None
 
 
 @dataclass
@@ -69,6 +73,10 @@ def plan_repairs(obs: Observation) -> list[Repair]:
     if not obs.running.get("scheduler", True):
         out.append(Repair("scheduler", "scheduler task not running"))
     codes = sorted({a.get("code") for a in obs.alerts} & WORKER_ALERTS)
+    if obs.worker_alive:
+        # Restarting the live worker would not clear a replaced worker's stale entry; it would only add one
+        # more (the repair loop of 2026-12-07).
+        codes = [c for c in codes if c != "worker.stale"]
     if not obs.running.get("worker", True):
         out.append(Repair("worker", "worker task not running"))
     elif codes and obs.db_ok:
@@ -178,12 +186,26 @@ TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
          "scheduler": "AI Company OS - scheduler"}
 CONTAINER = "ai-company-postgres"
 API_HEALTH = "http://127.0.0.1:8010/health"
+API_START_WAIT_S = 120  # the API can take ~40 s to start on the PC; wait before judging the repair
+API_POLL_S = 3
+
+
+def _api_answers() -> bool:
+    try:
+        with urllib.request.urlopen(API_HEALTH, timeout=10) as r:  # noqa: S310 - fixed local URL
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class WindowsActions:
-    def __init__(self, session_factory, run=subprocess.run):
+    def __init__(self, session_factory, run=subprocess.run, api_ok: Callable[[], bool] = _api_answers,
+                 sleep: Callable[[float], None] = time.sleep, api_wait_s: float = API_START_WAIT_S):
         self._sf = session_factory
         self._run = run
+        self._api_ok = api_ok
+        self._sleep = sleep
+        self._api_wait_s = api_wait_s
 
     def _db_ok(self) -> bool:
         from sqlalchemy import text
@@ -200,22 +222,20 @@ class WindowsActions:
 
     def observe(self) -> Observation:
         db_ok = self._db_ok()
-        try:
-            with urllib.request.urlopen(API_HEALTH, timeout=10) as r:  # noqa: S310 - fixed local URL
-                api_ok = r.status == 200
-        except Exception:  # noqa: BLE001
-            api_ok = False
+        api_ok = self._api_ok()
         running = {k: self._task_running(v) for k, v in TASKS.items()}
         alerts: list[dict[str, Any]] = []
+        worker_alive = None
         if db_ok:
-            from .job_scheduler.health import evaluate
+            from .job_scheduler.health import Thresholds, evaluate
             from .job_scheduler.wiring import paused_reader
             from .job_scheduler.store import SettingsHeartbeatStore
             from .job_queue import SqlJobQueue
             report = evaluate(SqlJobQueue(self._sf).stats(), SettingsHeartbeatStore(self._sf).last_seen(),
                               datetime.now(timezone.utc), paused_reader(self._sf)())
             alerts = report.alerts
-        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts)
+            worker_alive = any(age <= Thresholds.worker_stale_s for age in report.workers.values())
+        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, worker_alive=worker_alive)
 
     def repair(self, component: str) -> None:
         if component == "postgres":
@@ -235,6 +255,12 @@ class WindowsActions:
             p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
+        if component == "api":
+            # Give the new API time to start before the re-check judges the repair.
+            waited = 0.0
+            while not self._api_ok() and waited < self._api_wait_s:
+                self._sleep(API_POLL_S)
+                waited += API_POLL_S
 
     def notify(self, title: str, text: str) -> None:
         """Windows pop-up with the built-in notification API (nothing to install)."""
