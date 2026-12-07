@@ -10,7 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, connections, control, ops, pricing, runner, schemas, tressair_status, workflow
+from . import (analytics, brain, budget, connections, control, ops, policy, pricing, runner, schemas,
+               tressair_status, workflow)
 from .audit import record
 from .config import settings
 from .db import get_db
@@ -205,6 +206,38 @@ def update_agent(key: str, body: schemas.AgentPatch, db: Session = Depends(get_d
     for k, v in changes.items():
         setattr(agent, k, v)
     record(db, actor, "agent.updated", f"agent:{key}", {"old": old, "new": changes})
+    db.commit()
+    return agent
+
+
+@app.post("/agents/{key}/pause")
+def pause_agent(key: str, body: schemas.AgentPauseIn, db: Session = Depends(get_db),
+                actor: str = Depends(require_founder)):
+    """Pause or resume one agent. Paused: it starts no new step (a running step finishes); requests wait
+    where they need it while other agents keep working. Resuming continues the waiting requests."""
+    if db.scalar(select(Agent).where(Agent.key == key)) is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    entry = control.set_agent_pause(db, key, body.paused, body.reason, actor)
+    continued = [] if body.paused else _orchestrator(db).continue_all()
+    return {"agent": key, "paused": body.paused, "pause": entry, "continued_requests": continued}
+
+
+@app.put("/agents/{key}/permissions", response_model=schemas.AgentOut)
+def set_agent_permissions(key: str, body: schemas.AgentPermissionsIn, db: Session = Depends(get_db),
+                          actor: str = Depends(require_founder)):
+    """Set the action types an agent may use. Founder only; audited. Payments can never be granted."""
+    agent = db.scalar(select(Agent).where(Agent.key == key))
+    if agent is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    actions = list(dict.fromkeys(a.strip() for a in body.actions if a.strip()))
+    unknown = [a for a in actions if a not in policy.ACTION_RISK]
+    if unknown:
+        raise HTTPException(422, f"unknown action type(s): {', '.join(unknown)}")
+    if any(policy.risk_of(a) == policy.FORBIDDEN for a in actions):
+        raise HTTPException(422, "payments can never be granted to an agent")
+    old = policy.allowed_actions(agent)
+    agent.permissions = {**(agent.permissions or {}), "actions": actions}
+    record(db, actor, "agent.permissions_changed", f"agent:{key}", {"old": old, "new": actions})
     db.commit()
     return agent
 

@@ -144,13 +144,25 @@ class ClaudeCodeRunner:
         changed = changed_files(before, snapshot(cwd))
         if prep is not None and prep.continued:  # rework round: QA must see the whole branch, not just this round
             changed = sorted(set(changed) | set(gitflow.branch_files(cwd, prep, git=self._git)))
-        tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
-        status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"
+        # Runner tools follow agents.permissions (policy.RUNNER_TOOLS). No "permissions" key = an older
+        # caller that predates the check: keep the old behaviour (everything on).
+        perms = agent.get("permissions")
+        may = (lambda a: True) if perms is None else (lambda a: a in perms)
+        if may("run_tests"):
+            tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
+            status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"
+        else:
+            tests = testrunner.TestRun(False, False, None, "",
+                                       f"agent '{agent.get('key')}' has no 'run_tests' permission")
+            status = "tests not run"
         body = result + files_section(cwd, changed) + tests.report()
         artifacts = [{"kind": "workspace", "uri": cwd.as_uri()}] \
             + [{"kind": "file", "uri": (cwd / p).as_uri()} for p in changed]
-        if prep is not None:
+        if prep is not None and may("push_remote"):
             body += self._publish(cwd, prep, task, status, result, tests, artifacts)
+        elif prep is not None:
+            body += (f"\n\n## GitHub\nNot pushed: agent '{agent.get('key')}' has no 'push_remote' permission. "
+                     f"The work stays on the local branch `{prep.branch}`.")
         return {
             "summary": f"[{status}] " + (result[:1500] or "(no summary)"),
             # The reviewer must see the real code and real test output, not only a description.

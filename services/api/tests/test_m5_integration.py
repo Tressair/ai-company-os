@@ -176,6 +176,20 @@ def test_approval_cannot_be_bypassed_by_rerunning_jobs(client, db, engine, queue
     assert len(events(db, "action.executed")) == 1 and steps(db, rid)["release"] == "done"
 
 
+def test_agent_pause_through_the_queue(client, db, engine, queue, clock, queue_mode):
+    """Phase 5.3: a paused agent's step waits; the job ends 'waiting', and resuming the agent queues the
+    request again so the next worker finishes it."""
+    assert client.post("/agents/qa/pause", json={"paused": True}).status_code == 200
+    rid = client.post("/requests", json={"project_key": "os", "text": "Build a CSV to Markdown converter"}).json()["id"]
+    w = worker(engine, queue, clock)
+    assert w.run_once().outcome == "waiting"
+    assert steps(db, rid) == {"root": "in_progress", "research": "done", "build": "done", "qa": "todo"}
+    r = client.post("/agents/qa/pause", json={"paused": False})
+    assert r.status_code == 200 and rid in r.json()["continued_requests"]
+    assert w.run_once().outcome == "finished"
+    assert steps(db, rid)["qa"] == "done" and steps(db, rid)["root"] == "review"
+
+
 def test_spending_limit_stops_a_queued_request_without_retry(db, engine, queue, clock):
     budget.set_caps(db, {"monthly_usd": 40, "daily_usd": 5, "per_request_usd": 0.10}, "founder")
     db.commit()

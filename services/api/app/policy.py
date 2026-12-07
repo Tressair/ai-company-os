@@ -51,3 +51,28 @@ def evaluate(agent: Agent, action_type: str) -> Decision:
     if risk in APPROVAL_RISKS:
         return Decision("needs_approval", risk, f"'{action_type}' is {risk}; founder approval required.")
     return Decision("allow", risk, "Within the agent's permissions.")
+
+
+# Tools an agent's runner uses on its own during a step, without a planned action. The Developer
+# (Claude Code runner) edits files, runs the tests and, for a project with a repository, pushes its
+# agent branch and opens a draft pull request. Each needs the matching permission in
+# agents.permissions["actions"]; no founder approval is asked for these (the draft PR is already the
+# review point, and merging stays the founder's).
+RUNNER_TOOLS: dict[str, tuple[str, ...]] = {
+    "claude-code": ("write_file", "run_tests", "push_remote"),
+}
+# Without this one the runner cannot do its job at all, so the step is refused before any model call.
+# The others are skipped with a note (tests not run, branch not pushed).
+RUNNER_REQUIRED: dict[str, str] = {"claude-code": "write_file"}
+
+
+def allowed_actions(agent: Agent) -> list[str]:
+    return list((agent.permissions or {}).get("actions", []))
+
+
+def check_runner(agent: Agent) -> Decision:
+    """Permission check for the tools the agent's runner uses by itself (see RUNNER_TOOLS)."""
+    need = RUNNER_REQUIRED.get(agent.model_provider)
+    if need and need not in allowed_actions(agent):
+        return Decision("deny", risk_of(need), f"Agent '{agent.key}' has no permission for '{need}'.")
+    return Decision("allow", READ, "Runner tools within the agent's permissions.")

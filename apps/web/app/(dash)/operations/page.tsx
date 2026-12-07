@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, timeAgo, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { OpsJob, OpsStatus } from "@/lib/types";
+import type { OpsAgent, OpsJob, OpsStatus } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 // Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
@@ -13,7 +13,7 @@ import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inpu
 const OPS_EVENT = (a: string) =>
   a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("system.") || a.startsWith("health.") ||
   a.startsWith("request.") || a.startsWith("approval.") || a.startsWith("plan.") || a.startsWith("task.") ||
-  a === "run.crashed" || a === "report.daily" || a === "brain.synced";
+  a.startsWith("agent.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced";
 
 export default function OperationsPage() {
   const ops = useLiveData(() => api<OpsStatus>("/ops"), (e) => OPS_EVENT(e.action));
@@ -37,6 +37,7 @@ export default function OperationsPage() {
         <div className="grid gap-4 lg:grid-cols-3">
           <Overview s={s} />
           <EmergencyStop s={s} onDone={ops.refresh} />
+          <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
@@ -105,6 +106,89 @@ function EmergencyStop({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
       )}
       <div className="mt-2"><ErrorNote error={act.error} /></div>
     </Card>
+  );
+}
+
+// Action types an agent can be given (app/policy.py ACTION_RISK). "payment" is never grantable.
+const ACTIONS = ["read", "create_task", "write_file", "run_tests", "send_message", "trigger_workflow", "push_remote",
+  "paid_api_call", "deploy", "publish", "delete_data", "change_permissions"];
+const NEEDS_APPROVAL = new Set(["send_message", "trigger_workflow", "push_remote", "paid_api_call", "deploy", "publish",
+  "delete_data", "change_permissions"]);
+
+function Agents({ agents, onDone }: { agents: OpsAgent[]; onDone: () => void }) {
+  const act = useAction();
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <Card title="Agents" className="lg:col-span-3">
+      <p className="mb-2 text-xs text-slate-400">
+        Pause one agent: it starts no new step (a step it is running finishes) and its steps wait, while the other
+        agents keep working. Resume continues the waiting requests. Allowed actions are checked before every step;
+        actions marked * also need your approval each time they are planned as a step's action.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm [&_td]:pr-4 [&_th]:pr-4 [&_th]:font-normal [&_td:last-child]:pr-0">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Agent</th><th>State</th><th>Allowed actions</th><th /></tr></thead>
+          <tbody>
+            {agents.map((a) => (
+              <tr key={a.key} className="border-t border-white/5 align-top">
+                <td className="py-2"><div className="text-white">{a.name}</div><div className="text-xs text-slate-500">{a.key} · {a.model_provider}</div></td>
+                <td className="py-2">
+                  {a.paused ? (
+                    <span className="text-xs text-amber-200">Paused{a.pause?.reason ? `: ${a.pause.reason}` : ""}{a.pause?.since ? ` · ${timeAgo(a.pause.since)}` : ""}</span>
+                  ) : <StatusBadge status={a.status} />}
+                </td>
+                <td className="py-2">
+                  {editing === a.key ? (
+                    <PermissionEditor a={a} onClose={() => { setEditing(null); onDone(); }} />
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {a.actions.length === 0 && <span className="text-xs text-slate-500">none</span>}
+                      {a.actions.map((x) => (
+                        <span key={x} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">{x}{NEEDS_APPROVAL.has(x) ? "*" : ""}</span>
+                      ))}
+                      <button className="ml-1 text-xs text-cyan-300 hover:underline" onClick={() => setEditing(a.key)}>edit</button>
+                    </div>
+                  )}
+                </td>
+                <td className="py-2 text-right">
+                  <Button variant={a.paused ? "good" : "ghost"} busy={act.busy} onClick={() => act.run(async () => {
+                    await api(`/agents/${encodeURIComponent(a.key)}/pause`, { method: "POST", json: { paused: !a.paused, reason: a.paused ? "" : "paused in Operations" } });
+                    onDone();
+                  })}>{a.paused ? "Resume" : "Pause"}</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
+function PermissionEditor({ a, onClose }: { a: OpsAgent; onClose: () => void }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set(a.actions));
+  const act = useAction();
+  const toggle = (x: string) => setPicked((p) => { const n = new Set(p); if (n.has(x)) n.delete(x); else n.add(x); return n; });
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1">
+        {ACTIONS.map((x) => (
+          <button key={x} onClick={() => toggle(x)}
+            className={cx("rounded px-1.5 py-0.5 font-mono text-[11px]", picked.has(x) ? "bg-cyan-400/20 text-cyan-100" : "bg-white/5 text-slate-500")}>
+            {x}{NEEDS_APPROVAL.has(x) ? "*" : ""}
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex gap-2">
+        <Button variant="good" busy={act.busy} onClick={() => act.run(async () => {
+          await api(`/agents/${encodeURIComponent(a.key)}/permissions`, { method: "PUT", json: { actions: ACTIONS.filter((x) => picked.has(x)) } });
+          onClose();
+        })}>Save</Button>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+      <ErrorNote error={act.error} />
+    </div>
   );
 }
 

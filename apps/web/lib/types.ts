@@ -144,6 +144,17 @@ export interface OpsStatus {
   workers?: { id: string; last_seen: string | null; seconds_ago: number | null }[];
   schedules?: OpsSchedule[];
   jobs?: OpsJob[];
+  agents?: OpsAgent[];
+}
+
+export interface OpsAgent {
+  key: string;
+  name: string;
+  status: string;
+  model_provider: string;
+  actions: string[];
+  paused: boolean;
+  pause: { reason: string; since: string; by: string } | null;
 }
 
 export interface Analytics {

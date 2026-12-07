@@ -119,3 +119,18 @@ def test_project_repo_can_be_set_by_the_founder(client):
     assert client.patch("/projects/tressair", json={"repo": "a/b"}).status_code == 422
     assert client.patch("/projects/os", json={"default_branch": "agent/x"}).status_code == 422
     assert client.patch("/projects/os", json={"repo": ""}).json()["repo"] is None
+
+
+def test_runner_tools_follow_agent_permissions(db, origin, monkeypatch, tmp_path):
+    """Phase 5.3: without run_tests / push_remote the runner skips them and says so; main stays untouched."""
+    monkeypatch.setattr(settings, "workspaces_dir", tmp_path / "ws")
+    gh, test_calls = FakeGh(), []
+    dev = {**DEV, "permissions": ["read", "write_file"]}
+    out = ClaudeCodeRunner(Meter(db), run=claude_writes("tool.py", "x = 1\n"), run_gh=gh,
+                           run_tests=lambda cwd: test_calls.append(cwd)).execute(dev, task(origin), [])
+    assert test_calls == []
+    assert "no 'run_tests' permission" in out["body"] and out["summary"].startswith("[tests not run]")
+    assert "Not pushed" in out["body"] and "no 'push_remote' permission" in out["body"]
+    assert gh.calls == []
+    assert "agent/req-7-build" not in git(origin, "branch", "--list", "agent/req-7-build")
+    assert not any(a["kind"] == "pull_request" for a in out["artifacts"])
