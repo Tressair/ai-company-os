@@ -1,0 +1,299 @@
+"""Watchdog: finds broken parts of the 24/7 stack, repairs them, and tells the founder only when a repair
+does not work (Milestone 5, plan step C3).
+
+Run once every few minutes by Windows Task Scheduler (infra/milestone5/install-tasks.ps1):
+    uv run python -m app.watchdog            # check, repair, notify if needed
+    uv run python -m app.watchdog --dry-run  # say what it would do, change nothing
+
+What it checks, and the repair for each:
+| Problem | Repair |
+|---|---|
+| PostgreSQL does not answer | start / restart the `ai-company-postgres` container |
+| API does not answer on 127.0.0.1:8010/health | restart the API task |
+| worker or scheduler task is not running | start it |
+| worker heartbeat stale (`worker.stale`), or a job held too long (`job.held_too_long`: a hung step) | restart the worker task; the job's lease runs out and the next worker resumes it |
+| jobs waiting and no worker has ever reported (`worker.none`) | start the worker task |
+
+Every repair is written to the audit log (`watchdog.repaired`). The founder is notified (Windows pop-up
+plus `watchdog.escalated` in the audit log) only when a repair fails, or when the same part had to be
+repaired more than `MAX_REPAIRS` times within an hour: that points to a real bug, so the watchdog stops
+repairing that part for `HOLD_OFF` and leaves it to the founder.
+
+It never changes budgets, approvals, schedules, the pause switch or any data. While the founder's
+pause is on it still keeps the processes alive (a paused worker must keep sending heartbeats).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+MAX_REPAIRS = 3  # per part within WINDOW; one more means a real bug -> escalate instead
+WINDOW = timedelta(hours=1)
+HOLD_OFF = timedelta(minutes=30)
+# repository root /logs (git-ignored *.log; this .json is ignored through /logs/ in .gitignore)
+LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
+DEFAULT_STATE = LOG_DIR / "watchdog-state.json"
+COMPONENTS = ("postgres", "api", "worker", "scheduler")
+WORKER_ALERTS = {"worker.stale", "worker.none", "job.held_too_long"}
+
+
+@dataclass
+class Observation:
+    """What one check saw. `None` means the check could not tell (e.g. the database is down)."""
+    db_ok: bool
+    api_ok: bool | None
+    running: dict[str, bool]  # task name -> running (api, worker, scheduler)
+    alerts: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Repair:
+    component: str
+    reason: str
+
+
+def plan_repairs(obs: Observation) -> list[Repair]:
+    """Pure: observation in, repairs out (each part at most once, PostgreSQL first)."""
+    out: list[Repair] = []
+    if not obs.db_ok:
+        out.append(Repair("postgres", "PostgreSQL does not answer"))
+    if obs.api_ok is False or not obs.running.get("api", True):
+        out.append(Repair("api", "API does not answer on /health" if obs.api_ok is False else "API task not running"))
+    if not obs.running.get("scheduler", True):
+        out.append(Repair("scheduler", "scheduler task not running"))
+    codes = sorted({a.get("code") for a in obs.alerts} & WORKER_ALERTS)
+    if not obs.running.get("worker", True):
+        out.append(Repair("worker", "worker task not running"))
+    elif codes and obs.db_ok:
+        out.append(Repair("worker", "health alert: " + ", ".join(codes)))
+    return out
+
+
+def allowed(history: dict[str, Any], component: str, now: datetime) -> tuple[bool, str]:
+    """May this part be repaired now? No while held off, or after MAX_REPAIRS within WINDOW."""
+    entry = history.get(component) or {}
+    held = entry.get("held_until")
+    if held and datetime.fromisoformat(held) > now:
+        return False, "held off after repeated repairs"
+    recent = [t for t in entry.get("repairs", []) if now - datetime.fromisoformat(t) < WINDOW]
+    if len(recent) >= MAX_REPAIRS:
+        return False, f"repaired {len(recent)} times in the last hour"
+    return True, ""
+
+
+def remember(history: dict[str, Any], component: str, now: datetime, hold: bool = False) -> None:
+    entry = history.setdefault(component, {})
+    entry["repairs"] = [t for t in entry.get("repairs", []) if now - datetime.fromisoformat(t) < WINDOW]
+    if hold:
+        entry["held_until"] = (now + HOLD_OFF).isoformat()
+    else:
+        entry["repairs"].append(now.isoformat())
+
+
+class Actions(Protocol):
+    def observe(self) -> Observation: ...
+    def repair(self, component: str) -> None: ...
+    def notify(self, title: str, text: str) -> None: ...
+
+
+class Store(Protocol):
+    def load(self) -> dict[str, Any]: ...
+    def save(self, history: dict[str, Any]) -> None: ...
+    def audit(self, action: str, details: dict[str, Any]) -> None: ...
+
+
+@dataclass
+class RunResult:
+    repaired: list[dict[str, str]] = field(default_factory=list)
+    escalated: list[dict[str, str]] = field(default_factory=list)
+    ok: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"ok": self.ok, "repaired": self.repaired, "escalated": self.escalated}
+
+
+def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+             dry_run: bool = False) -> RunResult:
+    result = RunResult()
+    obs = actions.observe()
+    repairs = plan_repairs(obs)
+    if not repairs:
+        return result
+    result.ok = False
+    if dry_run:
+        result.repaired = [{"component": r.component, "reason": r.reason, "dry_run": "yes"} for r in repairs]
+        return result
+    history = store.load()
+    t = now()
+    for r in repairs:
+        ok, why = allowed(history, r.component, t)
+        if not ok:
+            if why.startswith("repaired"):  # the limit was just reached: hold off and tell the founder once
+                remember(history, r.component, t, hold=True)
+                result.escalated.append({"component": r.component, "reason": f"{r.reason}; {why}"})
+            continue  # held off: already reported
+        try:
+            actions.repair(r.component)
+        except Exception as e:  # noqa: BLE001 - a failed repair is exactly what the founder must hear about
+            result.escalated.append({"component": r.component, "reason": f"{r.reason}; repair failed: {e}"})
+            continue
+        remember(history, r.component, t)
+        result.repaired.append({"component": r.component, "reason": r.reason})
+    # Re-check what was repaired: a repair that did not take is also escalated.
+    if result.repaired:
+        after = plan_repairs(actions.observe())
+        still = {r.component for r in after}
+        for rep in list(result.repaired):
+            if rep["component"] in still and rep["component"] != "worker":  # a worker needs a minute to beat
+                result.escalated.append({"component": rep["component"],
+                                         "reason": rep["reason"] + "; still broken after the repair"})
+    for rep in result.repaired:
+        _safe(store.audit, "watchdog.repaired", rep)
+    for esc in result.escalated:
+        _safe(store.audit, "watchdog.escalated", esc)
+    if result.escalated:
+        lines = "; ".join(f"{e['component']}: {e['reason']}" for e in result.escalated)
+        _safe(actions.notify, "AI Company OS needs you", lines[:250])
+    _safe(store.save, history)
+    return result
+
+
+def _safe(fn, *args) -> None:
+    try:
+        fn(*args)
+    except Exception:  # noqa: BLE001 - reporting must never stop the watchdog
+        pass
+
+
+# ---- the real PC (Windows Task Scheduler + Docker) -----------------------------------------------
+
+TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
+         "scheduler": "AI Company OS - scheduler"}
+CONTAINER = "ai-company-postgres"
+API_HEALTH = "http://127.0.0.1:8010/health"
+
+
+class WindowsActions:
+    def __init__(self, session_factory, run=subprocess.run):
+        self._sf = session_factory
+        self._run = run
+
+    def _db_ok(self) -> bool:
+        from sqlalchemy import text
+        try:
+            with self._sf() as db:
+                db.execute(text("SELECT 1"))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _task_running(self, name: str) -> bool:
+        p = self._run(["schtasks", "/Query", "/TN", name, "/FO", "CSV", "/NH"], capture_output=True, text=True)
+        return p.returncode == 0 and "Running" in (p.stdout or "")
+
+    def observe(self) -> Observation:
+        db_ok = self._db_ok()
+        try:
+            with urllib.request.urlopen(API_HEALTH, timeout=10) as r:  # noqa: S310 - fixed local URL
+                api_ok = r.status == 200
+        except Exception:  # noqa: BLE001
+            api_ok = False
+        running = {k: self._task_running(v) for k, v in TASKS.items()}
+        alerts: list[dict[str, Any]] = []
+        if db_ok:
+            from .job_scheduler.health import evaluate
+            from .job_scheduler.wiring import paused_reader
+            from .job_scheduler.store import SettingsHeartbeatStore
+            from .job_queue import SqlJobQueue
+            report = evaluate(SqlJobQueue(self._sf).stats(), SettingsHeartbeatStore(self._sf).last_seen(),
+                              datetime.now(timezone.utc), paused_reader(self._sf)())
+            alerts = report.alerts
+        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts)
+
+    def repair(self, component: str) -> None:
+        if component == "postgres":
+            cmd = ["docker", "restart", CONTAINER]
+            p = self._run(cmd, capture_output=True, text=True, timeout=180)
+        else:
+            name = TASKS[component]
+            # run-service.ps1 records its own process id; ending that whole tree also stops the uv / python
+            # child, which `schtasks /End` alone could leave behind (a hung worker holding its job).
+            try:
+                pid = int((LOG_DIR / f"{component}.pid").read_text(encoding="ascii").strip())
+            except (OSError, ValueError):
+                pid = None
+            if pid:
+                self._run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+            self._run(["schtasks", "/End", "/TN", name], capture_output=True, text=True)
+            p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
+
+    def notify(self, title: str, text: str) -> None:
+        """Windows pop-up with the built-in notification API (nothing to install)."""
+        def esc(s: str) -> str:
+            return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
+        ps = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]"
+            " | Out-Null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime]"
+            " | Out-Null;"
+            "$x = New-Object Windows.Data.Xml.Dom.XmlDocument;"
+            f"$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{esc(title)}</text>"
+            f"<text>{esc(text)}</text></binding></visual></toast>');"
+            "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app)"
+            ".Show([Windows.UI.Notifications.ToastNotification]::new($x))"
+        )
+        self._run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                  text=True, timeout=30)
+
+
+class LocalStore:
+    """Repair history in a local JSON file (it must work while PostgreSQL is down); audit in the database
+    when it answers."""
+
+    def __init__(self, path: Path, session_factory):
+        self._path = path
+        self._sf = session_factory
+
+    def load(self) -> dict[str, Any]:
+        try:
+            return json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def save(self, history: dict[str, Any]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(history, indent=1), encoding="utf-8")
+
+    def audit(self, action: str, details: dict[str, Any]) -> None:
+        from .audit import record
+        with self._sf() as db:
+            record(db, "watchdog", action, f"component:{details.get('component')}", details)
+            db.commit()
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m app.watchdog", description=__doc__.split("\n")[0])
+    p.add_argument("--dry-run", action="store_true", help="report what would be repaired; change nothing")
+    p.add_argument("--state", type=Path, default=DEFAULT_STATE, help="repair history file (JSON)")
+    a = p.parse_args(argv)
+    from sqlalchemy.orm import sessionmaker
+    from .config import settings
+    from .db import make_engine
+    sf = sessionmaker(bind=make_engine(settings.database_url), expire_on_commit=False)
+    result = run_once(WindowsActions(sf), LocalStore(a.state, sf), dry_run=a.dry_run)
+    print(json.dumps(result.as_dict()))
+    return 0 if not result.escalated else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
