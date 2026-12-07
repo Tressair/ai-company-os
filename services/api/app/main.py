@@ -10,8 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import (analytics, brain, budget, connections, control, conversation, ops, policy, pricing, runner, schemas,
-               tressair_status, workflow)
+from . import (analytics, brain, budget, connections, control, conversation, ops, policy, pricing, runner,
+               schemas, tressair_status, workflow)
 from .audit import looks_secret, record
 from .config import settings
 from .db import get_db
@@ -461,9 +461,10 @@ def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_d
 def hold_conversation(body: schemas.ConversationIn, db: Session = Depends(get_db),
                       actor: str = Depends(require_founder)):
     """Talk time: Claude and ChatGPT take turns on the founder's topic. Mock turns are free; live
-    turns use the normal budget caps and the whole conversation stays under the per-request cap."""
-    if control.is_paused(db):
-        raise HTTPException(409, "the system is paused: no model calls until it is unpaused")
+    turns use the normal budget caps and the whole conversation stays under the per-request cap.
+    Refused while the system, the Research agent (Claude's side) or the Strategy agent (ChatGPT's) is paused."""
+    if reason := conversation.blocked_reason(db):
+        raise HTTPException(409, reason)
     if looks_secret(body.topic):
         raise HTTPException(422, "the topic looks like it contains a secret; remove it first")
     for model in (body.claude_model, body.chatgpt_model):

@@ -42,14 +42,14 @@ def main(argv: list[str]) -> int:
             print("chunks indexed:", brain.reindex_all(db))
             return 0
         if cmd == "talk" and len(argv) > 2:
+            if reason := conversation.blocked_reason(db):
+                print("not started:", reason)
+                return 1
             turns = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 6
             result = conversation.talk(db, argv[2], turns, actor="founder:cli")
             for t in result["turns"]:
-                print(f"
-[{t['name']} · {t['model']}]
-{t['message']}")
-            print(f"
--- stopped: {result['stopped']} | cost ${result['cost_usd']:.4f}")
+                print(f"\n[{t['name']} - {t['model']}]\n{t['message']}")
+            print(f"\n-- stopped: {result['stopped']} | cost ${result['cost_usd']:.4f}")
             return 0
         if cmd == "check":
             print("database:", db.bind.dialect.name)
