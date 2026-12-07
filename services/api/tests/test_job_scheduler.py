@@ -291,3 +291,34 @@ def test_cron_rejects_bad_expressions(expr):
 def test_cron_requires_aware_datetimes():
     with pytest.raises(ValueError):
         list(Cron.parse("* * * * *").occurrences("UTC", datetime(2026, 1, 1), datetime(2026, 1, 2)))
+
+
+# ---- last run: what the Operations page shows in its "Last" column ----------------------------------
+
+class RecordingScheduleStore(FakeScheduleStore):
+    def __init__(self, schedules):
+        super().__init__(schedules)
+        self.marked: list[tuple[str, datetime]] = []
+
+    def mark_run(self, key: str, due_at: datetime) -> None:
+        self.marked.append((key, due_at))
+
+
+def test_enqueued_occurrences_are_recorded_as_last_run():
+    store = RecordingScheduleStore([nightly(missed_run_policy="run_once")])
+    s = Scheduler(FakeQueue(), store, FakeCursorStore(), Pause())
+    s.tick(DEC5_0315_ROME - timedelta(minutes=1))
+    s.tick(DEC5_0315_ROME)                                   # on time
+    assert store.marked == [("brain-sync-nightly", DEC5_0315_ROME)]
+    restart = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)       # down for days: one catch-up job
+    s.tick(restart)
+    assert store.marked[-1] == ("brain-sync-nightly", datetime(2026, 12, 8, 2, 15, tzinfo=UTC))
+    assert len(store.marked) == 2
+
+
+def test_skipped_missed_occurrences_are_not_recorded_as_last_run():
+    store = RecordingScheduleStore([nightly(missed_run_policy="skip")])
+    s = Scheduler(FakeQueue(), store, FakeCursorStore(), Pause())
+    s.tick(DEC5_0315_ROME - timedelta(minutes=1))
+    s.tick(datetime(2026, 12, 8, 12, 0, tzinfo=UTC))
+    assert store.marked == []

@@ -4,7 +4,8 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-07
-- **`main`:** `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
+- **`main`:** `5eea53a` = #39 (docs sync; schedules record their last run) on top of `6efd4d0` = #38 (handoff) on top of
+  `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
   by Claude 2026-12-07 18:04–18:17 local (founder's standing rule since 2026-12-07: Claude merges once CI is green), on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
   `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
   merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
@@ -90,6 +91,18 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       **Not covered:** #36 (phase 5.3) and #37 (watchdog) were merged during this dry run; it tested `d54060b`
       without them. The live stack stayed healthy (`/ops` after the run: health ok, no alerts) and was not
       restarted; the main checkout is at `d54060b`.
+  13. **Live stack updated to `main` `6efd4d0` (#36 phase 5.3, #37 watchdog) on the founder's yes, 2026-12-07
+      18:29–18:36 local.** Before: `/ops` health ok, queue empty (nothing leased); no dependency or migration
+      changes (`uv sync --locked` changed nothing); every live agent already holds the permission #36 now requires
+      for its runner (developer: `read, write_file, run_tests, push_remote, deploy`), so no agent is refused.
+      Backup `backups\aico_2026-12-07_182903.dump`, 768,614 bytes, `pg_restore -l` reads 150 entries.
+      Main checkout fast-forwarded `d54060b` → `6efd4d0` (the founder's own uncommitted files untouched).
+      Restarted in the Terminal-panel tabs: API on 8010 (its old copy waited on an open dashboard connection after
+      Ctrl+C, so its tab was closed and a new "aico API 8010" tab opened), worker (stopped cleanly, now
+      `CoreBookR5-17068`), scheduler (stopped cleanly at its next tick). After: `/ops` `queue` mode, health ok,
+      no alerts, worker seen 6 s before, the new per-agent list shows all six agents, none paused;
+      `worker_runtime --check` ok; dashboard `/operations` HTTP 200. The #37 scheduled tasks and watchdog are
+      **not** installed: only the nightly backup task exists; API, worker and scheduler still run in terminal tabs.
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -135,11 +148,11 @@ database (the name must contain `test`; the suite drops its tables). Never point
   covered the code up to `d54060b`; #36 and #37 came after it.)
 - Directive items 5.4–5.8 (escalations, event-driven jobs, department memory, model routing, extra dashboard views)
   have not been started; the founder chose one phase at a time, each as its own PR. 5.3 (per-agent pause and tool
-  permissions) is merged (#36) but **not live** until the PC's API and worker restart on `main`.
+  permissions) is merged (#36) and live since the 18:32–18:36 restart (checkpoint item 13).
 - #37 (scheduled tasks + watchdog) is merged but **not installed** on the PC yet.
 - The Operations page was checked live in the founder's Chrome at go-live (checkpoint item 5). The new Agents card
   (#36) was checked only on a throwaway preview (SQLite, mock agents).
-- Fixed in the docs-sync PR (live after the restart): `/ops` showed `last_run_at` empty for both schedules because
+- Fixed in the docs-sync PR #39 (live after the next restart; the 18:36 restart in item 13 predates it): `/ops` showed `last_run_at` empty for both schedules because
   the scheduler never called `mark_run` (the jobs did run: `brain-sync-nightly` succeeded 2026-12-07 02:15 UTC).
 
 ## #22 merged (2026-12-06)
@@ -160,6 +173,8 @@ token when that step comes up; merge #34 after the confirmation run.
 1. On the PC (approved): pull `main`, stop the terminal copies of API, worker and scheduler, run
    `infra\milestone5\install-tasks.ps1 -Start` (needs `-ExecutionPolicy Bypass` for the script, which the agent's
    safety check refused once: if so, the founder runs that one command), check `/ops` and the watchdog log.
+   The live stack runs `6efd4d0` since 18:36 (checkpoint item 13); #39's scheduler fix needs this pull and restart.
+   The founder gave this step to the session "Milestone 5 launch and reliability test (fork)".
 2. Switch on `daily-report` in Operations.
 3. Merge #34 (talk time) once its CI is green on current `main`.
 4. Phase 5.4 (escalations), then 5.5–5.8, one PR each.
