@@ -10,7 +10,7 @@
 """
 from pathlib import Path
 
-from sqlalchemy import or_, select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.orm import Session
 
 from . import brain
@@ -99,13 +99,17 @@ def department_memory(db: Session, project_id: int | None, department: str | Non
         return []
     docs = db.scalars(select(KnowledgeDoc).where(
         or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id),
-        KnowledgeDoc.kind.in_(("decision", "lesson"))).order_by(KnowledgeDoc.updated_at.desc(),
-                                                                 KnowledgeDoc.id.desc()).limit(200))
+        KnowledgeDoc.kind.in_(("decision", "lesson")),
+        cast(KnowledgeDoc.tags, String).like(f'%"{tag}"%'))  # department first, then the limit
+        .order_by(KnowledgeDoc.updated_at.desc(), KnowledgeDoc.id.desc()).limit(limit * 10))
     out = []
     for d in docs:
         if tag in (d.tags or []):
-            out.append({"memory": "department", "knowledge": f"{department}: {d.title}", "status": _label(d),
-                        "anchor": brain.anchor(d, None), "body": d.body[:DEPARTMENT_CHARS]})
+            item = {"memory": "department", "knowledge": f"{department}: {d.title}", "status": _label(d),
+                    "anchor": brain.anchor(d, None), "body": d.body[:DEPARTMENT_CHARS]}
+            if len(d.body) > DEPARTMENT_CHARS:
+                item["cut"] = f"shortened to {DEPARTMENT_CHARS} of {len(d.body)} characters"
+            out.append(item)
             if len(out) >= limit:
                 break
     return out
@@ -134,7 +138,7 @@ def select_context(db: Session, project_id: int | None, query: str, exclude_root
     ctx += working_memory(db, project_id, exclude_root)
     dept = department_memory(db, project_id, department)
     ctx += dept
-    seen_dept = {i["anchor"] for i in dept}
+    seen_dept = {i["anchor"] for i in dept if "cut" not in i}  # only notes shown whole; long ones stay searchable
     if not query.strip():
         return ctx
     budget, seen = DOCS_CHARS, set(seen_dept)  # a department note already shown is not repeated

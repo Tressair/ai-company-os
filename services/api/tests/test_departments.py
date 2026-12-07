@@ -84,3 +84,26 @@ def test_weekly_job_proposes_once_and_never_verifies(client, db):
 def test_quiet_week_proposes_nothing(db):
     out = propose_weekly(db, "founder")
     assert out["proposed"] == [] and db.scalar(select(Approval.id).limit(1)) is None
+
+
+def test_department_memory_survives_many_newer_notes_elsewhere(db):
+    from app.models import KnowledgeDoc as KD
+    brain.write_note(db, "lesson", "Old engineering lesson", "keep me", department="Engineering")
+    db.commit()
+    for i in range(205):  # newer notes of another department
+        db.add(KD(title=f"r{i}", body="x", kind="lesson", tags=["dept:research"], status="assumption"))
+    db.commit()
+    eng = [c for c in knowledge.select_context(db, None, "", department="Engineering") if c["memory"] == "department"]
+    assert [c["knowledge"] for c in eng] == ["Engineering: Old engineering lesson"]
+
+
+def test_rejected_weekly_proposal_is_not_proposed_again_that_week(client, db):
+    for _ in range(2):
+        submit(client, "Build a landing page for the company [mock:qa-fail-once]")
+    first = propose_weekly(db, "founder")
+    assert len(first["proposed"]) == 1
+    pending = [a for a in client.get("/approvals").json() if a["action_type"] == "memory_note"
+               and a["details"]["request"] == "weekly lessons"]
+    client.post(f"/approvals/{pending[0]['id']}/decision", json={"decision": "reject"})
+    again = propose_weekly(db, "founder")
+    assert again["proposed"] == [] and len(again["skipped"]) == 1

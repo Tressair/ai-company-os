@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from . import brain
 from .audit import record
 from .config import settings
-from .models import Approval, KnowledgeDoc, Task, utcnow
+from .models import Approval, AuditLog, Task, utcnow
 
 MIN_EVIDENCE = 2
 WINDOW = timedelta(days=7)
@@ -63,11 +63,14 @@ def collect(db: Session, since: datetime) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _exists(db: Session, title: str) -> bool:
-    return db.scalar(select(KnowledgeDoc.id).where(KnowledgeDoc.title == title[:300]).limit(1)) is not None
+def _proposed_before(db: Session, key: str) -> bool:
+    """Once per department (or action) and week, even after the founder rejected the proposal (rejecting
+    deletes the note, so this is read from the audit log, which keeps everything)."""
+    return db.scalar(select(AuditLog.id).where(AuditLog.action == "lessons.proposed", AuditLog.target == key)
+                     .limit(1)) is not None
 
 
-def _propose(db: Session, kind: str, title: str, body: str, department: str, task_id: int,
+def _propose(db: Session, key: str, kind: str, title: str, body: str, department: str, task_id: int,
              actor: str) -> int:
     from .orchestrator import MEMORY_ACTION
     doc = brain.propose_note(db, "director", title, body, kind=kind, department=department, actor=actor)
@@ -80,6 +83,7 @@ def _propose(db: Session, kind: str, title: str, body: str, department: str, tas
     db.flush()
     record(db, actor, "approval.requested", f"approval:{approval.id}",
            {"task": task_id, "action": MEMORY_ACTION, "risk": "low", "doc": doc.id, "weekly": kind})
+    record(db, actor, "lessons.proposed", key, {"doc": doc.id, "title": title})
     return doc.id
 
 
@@ -93,7 +97,8 @@ def propose_weekly(db: Session, actor: str = "system", now: datetime | None = No
         if len(items) < MIN_EVIDENCE:
             continue
         title = f"Weekly lessons: {dept}, {week}"
-        if _exists(db, title):
+        key = f"weekly-lesson:{dept}:{week}"
+        if _proposed_before(db, key):
             skipped.append(title)
             continue
         counts = Counter(i["kind"] for i in items)
@@ -105,7 +110,7 @@ def propose_weekly(db: Session, actor: str = "system", now: datetime | None = No
                   "approving it, or reject it if it was a one-off.\n\n## Status\nProposed automatically; "
                   "an assumption until the founder approves it.")
         try:
-            proposed.append(_propose(db, "lesson", title, body, dept, items[-1]["task"], actor))
+            proposed.append(_propose(db, key, "lesson", title, body, dept, items[-1]["task"], actor))
         except brain.BrainError as e:
             record(db, actor, "brain.proposal_refused", "lessons.weekly", {"title": title, "reason": str(e)[:200]})
     rejected = [i for items in evidence.values() for i in items if i["kind"] == "founder rejected"]
@@ -113,8 +118,8 @@ def propose_weekly(db: Session, actor: str = "system", now: datetime | None = No
         if n < MIN_EVIDENCE:
             break
         title = f"Weekly decision: founder declined '{action}' {n} times, {week}"
-        if db.scalar(select(KnowledgeDoc.id).where(KnowledgeDoc.title.like(  # once per action and week
-                f"Weekly decision: founder declined '{action}' % times, {week}")).limit(1)):
+        key = f"weekly-decision:{action}:{week}"
+        if _proposed_before(db, key):
             skipped.append(title)
             continue
         mine = [i for i in rejected if i["action"] == action]
@@ -125,7 +130,7 @@ def propose_weekly(db: Session, actor: str = "system", now: datetime | None = No
                   "Approve to record it as a decision, reject if each case was different.\n\n## Status\n"
                   "Proposed automatically; an assumption until the founder approves it.")
         try:
-            proposed.append(_propose(db, "decision", title, body, dept, mine[-1]["task"], actor))
+            proposed.append(_propose(db, key, "decision", title, body, dept, mine[-1]["task"], actor))
         except brain.BrainError as e:
             record(db, actor, "brain.proposal_refused", "lessons.weekly", {"title": title, "reason": str(e)[:200]})
     result = {"week": week, "departments": {d: len(i) for d, i in sorted(evidence.items())},
