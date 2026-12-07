@@ -21,10 +21,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import control
+from . import control, policy
 from .audit import record
 from .config import settings
 from .job_contract import JobState
+from .models import Agent
 
 RECENT_JOBS = 40
 
@@ -68,10 +69,19 @@ def _next_run(cron: str, tz: str, now: datetime) -> str | None:
         return None
 
 
+def agents(db: Session) -> list[dict[str, Any]]:
+    """Every agent with its pause state and allowed actions (phase 5.3), for the Operations page."""
+    pauses = control.agent_pauses(db)
+    return [{"key": a.key, "name": a.name, "status": a.status, "model_provider": a.model_provider,
+             "actions": policy.allowed_actions(a), "paused": a.key in pauses, "pause": pauses.get(a.key)}
+            for a in db.scalars(select(Agent).order_by(Agent.id))]
+
+
 def status(db: Session) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     out: dict[str, Any] = {"run_mode": settings.run_mode, "pause": control.pause_state(db),
                            "queue_installed": queue_installed(db), "checked_at": _iso(now)}
+    out["agents"] = agents(db)
     if not out["queue_installed"]:
         out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out
