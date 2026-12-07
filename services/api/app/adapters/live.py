@@ -41,6 +41,11 @@ class _JSONAdapter:
         except Exception as e:  # noqa: BLE001 - classify provider errors
             raise classify_provider_error(self.provider, e) from e
 
+    def ask(self, agent: dict, system: str, user: str, schema: dict, max_tokens: int) -> dict:
+        """One free-form call with a JSON schema (used by app/conversation.py). Same budget guard,
+        usage recording and error handling as plan / execute / review."""
+        return self._run(agent, system, user, schema, max_tokens)
+
     def plan(self, request: str, agents: list[dict]) -> list[dict]:
         director = next((a for a in agents if a["key"] == "director"), None)
         if director is None:

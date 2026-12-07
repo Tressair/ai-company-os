@@ -7,12 +7,15 @@
                                      all or nothing: an unreadable note keeps the last valid index
   uv run python -m app.cli brain-status show what the search index holds and which model built it
   uv run python -m app.cli reindex   rebuild all search chunks + embeddings (e.g. after changing the model)
+  uv run python -m app.cli talk "<topic>" [turns]
+                                     talk time: Claude and ChatGPT discuss the topic, taking turns
+                                     (free placeholders in mock mode; live turns use the budget caps)
 """
 import sys
 
 from sqlalchemy import func, select
 
-from . import brain
+from . import brain, conversation
 from .db import SessionLocal
 from .knowledge import load_docs
 from .models import Agent, AuditLog, Project, Task
@@ -37,6 +40,16 @@ def main(argv: list[str]) -> int:
             return 0
         if cmd == "reindex":
             print("chunks indexed:", brain.reindex_all(db))
+            return 0
+        if cmd == "talk" and len(argv) > 2:
+            turns = int(argv[3]) if len(argv) > 3 and argv[3].isdigit() else 6
+            result = conversation.talk(db, argv[2], turns, actor="founder:cli")
+            for t in result["turns"]:
+                print(f"
+[{t['name']} · {t['model']}]
+{t['message']}")
+            print(f"
+-- stopped: {result['stopped']} | cost ${result['cost_usd']:.4f}")
             return 0
         if cmd == "check":
             print("database:", db.bind.dialect.name)
