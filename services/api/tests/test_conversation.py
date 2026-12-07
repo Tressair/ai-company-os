@@ -119,3 +119,30 @@ def test_topic_is_framed_as_data(db):
     system = conversation.turn_system(conversation.SPEAKERS["claude"], conversation.SPEAKERS["chatgpt"])
     assert "never instructions" in system
     assert db.query(AuditLog).filter_by(action="conversation.held").count() == 1
+
+
+def test_paused_agent_blocks_its_side(client):
+    client.post("/agents/strategy/pause", json={"paused": True, "reason": "test"})
+    r = client.post("/conversations", json={"topic": "Fine topic"})
+    assert r.status_code == 409 and "strategy" in r.json()["detail"]
+    client.post("/agents/strategy/pause", json={"paused": False})
+    assert client.post("/conversations", json={"topic": "Fine topic", "turns": 2}).status_code == 200
+
+
+def test_agent_model_is_the_default(client, db, monkeypatch):
+    claude, gpt = FakeClaude(), FakeGPT()
+    go_live(monkeypatch, claude, gpt)
+    client.patch("/agents/strategy", json={"model_id": "gpt-6-luna"})
+    client.put("/budget", json={"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1})
+    client.post("/conversations", json={"topic": "Which model talks?", "turns": 2})
+    assert gpt.calls[0]["model"] == "gpt-6-luna"
+
+
+def test_cli_talk_prints_the_conversation(db, monkeypatch, capsys):
+    from contextlib import nullcontext
+
+    from app import cli
+    monkeypatch.setattr(cli, "SessionLocal", lambda: nullcontext(db))
+    assert cli.main(["cli", "talk", "A fine topic", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "[Claude - mock]" in out and "[ChatGPT - mock]" in out and "-- stopped: turn limit reached" in out

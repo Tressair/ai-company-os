@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Talk time: Claude and ChatGPT hold a conversation (PR #34)
+- New `app/conversation.py`: the founder gives a topic and Claude and ChatGPT take turns (2–12, default 6), each answering the transcript so far. Stops when both say done, at the turn limit or at the first error, keeping the turns it has.
+- `POST /conversations`, `GET /conversations` (history from the audit log, `conversation.held`), CLI `uv run python -m app.cli talk "<topic>" [turns]`.
+- Spend: mock mode or a provider not in `LIVE_PROVIDERS` gives free placeholder turns; live turns use the normal meter (monthly and daily caps), and the whole conversation stays under the per-request cap. Usage rows `talk-claude` / `talk-chatgpt`.
+- Works with phase 5.3: Claude speaks for the Research agent and ChatGPT for the Strategy agent. A global pause or either agent paused means no conversation (409), and that agent's own model is the default model.
+- Refused for secret-looking topics and models with no price. Runs inside the API request (not a queue job), so a long live conversation takes a minute or more.
+- Tests: `tests/test_conversation.py` (12, including the CLI).
+
 ## 2026-12-07 — Reboot-proof processes and self-repair (plan steps C1 and C3)
 - `infra/milestone5/install-tasks.ps1`: API, worker and scheduler as Windows scheduled tasks (at log-on, hidden, restart 1 min after a crash, no time limit, one copy each), optional dashboard task, `-WhatIf` and `-Uninstall`. `run-service.ps1` runs each one with its log in `logs\` (git-ignored).
 - New `app.watchdog` (task every 5 minutes): restarts PostgreSQL, the API, the worker or the scheduler when they are down or hung (`worker.stale`, `worker.none`, `job.held_too_long`), audits every repair, and notifies the founder (Windows pop-up, `watchdog.escalated`) only when a repair fails, does not take, or repeats more than 3 times in an hour (then it holds off 30 minutes). Repair history in `logs/watchdog-state.json`, so it works with PostgreSQL down. `--dry-run` changes nothing.
