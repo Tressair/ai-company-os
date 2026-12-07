@@ -4,6 +4,9 @@ none of them can spend money.
 - brain.sync     re-read the Company-Brain vault (same all-or-nothing sync as `POST /brain/sync`)
 - report.daily   count the last 24 hours (requests, QA verdicts, spend, approvals waiting, failures)
                  and write them to the audit log as `report.daily`; nothing is sent anywhere
+- review.followup  (phase 5.5, from a `pr.merged` event) file one read-only follow-up review request for
+                 the merged pull request, parked as an escalation on Approvals (not planned), so nothing
+                 is spent until the founder retries it. Never twice per PR.
 
 A handler gets a database session and the job payload and returns a result dict. It raises
 `SystemJobError` for a problem a retry cannot fix (the job fails without retrying); any other
@@ -22,6 +25,7 @@ from ..models import Approval, AuditLog, ModelUsage, Task, utcnow
 
 BRAIN_SYNC = "brain.sync"
 REPORT_DAILY = "report.daily"
+REVIEW_FOLLOWUP = "review.followup"
 
 
 class SystemJobError(Exception):
@@ -58,7 +62,43 @@ def report_daily(db: Session, payload: dict[str, Any], actor: str) -> dict[str, 
     return report
 
 
+def review_followup(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    """Files the follow-up as a request that is NOT launched: it is parked as an escalation on Approvals.
+    Retry plans it (one planning call, then it waits for the plan review); Close request drops it. So a
+    merged PR never spends anything until the founder says so. Safe to retry: the request carries a
+    marker, and a retry finds and finishes the same request instead of filing a second one."""
+    from ..models import Project
+    from ..orchestrator import Orchestrator
+    number = payload.get("number")
+    if not isinstance(number, int) or number < 1:
+        raise SystemJobError("review.followup needs a pull request number")
+    marker = f"[followup:pr:{number}]"
+    root = db.scalar(select(Task).where(Task.kind == "root", Task.description.contains(marker))
+                     .order_by(Task.id).limit(1))
+    if root is None:
+        project = db.scalar(select(Project).where(Project.key == str(payload.get("project") or "os")))
+        if project is None:
+            raise SystemJobError(f"unknown project {payload.get('project')!r}")
+        title = str(payload.get("title") or "")[:200]
+        text = (f"Follow-up review of merged pull request #{number}: {title}\n\n"
+                "READ ONLY: read the change, list risks, missing tests and follow-up work. Change nothing, "
+                "push nothing, deploy nothing.\n\n" + marker)
+        orch = Orchestrator(db, launcher=lambda _root_id: None)  # parked, never launched from here
+        root = orch.submit_request(project, text, actor=actor, review_plan=True)
+    else:
+        orch = Orchestrator(db, launcher=lambda _root_id: None)
+    if root.status == "todo" and not db.scalar(select(Task.id).where(Task.root_id == root.id,
+                                                                     Task.id != root.id).limit(1)):
+        orch._block_root(root, f"Follow-up review of merged PR #{number} is ready. Retry plans it (one "
+                               "planning call; it then waits for your plan review). Close request drops it.")
+        record(db, actor, "review.followup_filed", f"pr:{number}", {"request": root.id})
+        db.commit()
+        return {"request": root.id, "number": number}
+    return {"skipped": "already filed", "request": root.id}
+
+
 HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = {
     BRAIN_SYNC: brain_sync,
     REPORT_DAILY: report_daily,
+    REVIEW_FOLLOWUP: review_followup,
 }

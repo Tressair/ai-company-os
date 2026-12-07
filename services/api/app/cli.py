@@ -10,6 +10,9 @@
   uv run python -m app.cli talk "<topic>" [turns]
                                      talk time: Claude and ChatGPT discuss the topic, taking turns
                                      (free placeholders in mock mode; live turns use the budget caps)
+  uv run python -m app.cli pr-merged <number> ["<title>"]
+                                     report a merged pull request (phase 5.5): files one read-only
+                                     follow-up review if the founder switched the pr.merged rule on
 """
 import sys
 
@@ -50,6 +53,12 @@ def main(argv: list[str]) -> int:
             for t in result["turns"]:
                 print(f"\n[{t['name']} - {t['model']}]\n{t['message']}")
             print(f"\n-- stopped: {result['stopped']} | cost ${result['cost_usd']:.4f}")
+            return 0
+        if cmd == "pr-merged" and len(argv) > 2 and argv[2].isdigit():
+            from . import events
+            payload = {"number": int(argv[2]), "title": argv[3] if len(argv) > 3 else ""}
+            print("event:", events.emit(db, events.queue_for(db), events.PR_MERGED, argv[2], payload,
+                                        actor="founder:cli"))
             return 0
         if cmd == "check":
             print("database:", db.bind.dialect.name)

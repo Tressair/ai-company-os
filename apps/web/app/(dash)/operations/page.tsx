@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, timeAgo, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { OpsAgent, OpsJob, OpsStatus } from "@/lib/types";
+import type { OpsAgent, OpsJob, OpsStatus, EventRule } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 // Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
@@ -13,7 +13,7 @@ import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inpu
 const OPS_EVENT = (a: string) =>
   a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("system.") || a.startsWith("health.") ||
   a.startsWith("request.") || a.startsWith("approval.") || a.startsWith("plan.") || a.startsWith("task.") ||
-  a.startsWith("agent.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced";
+  a.startsWith("agent.") || a.startsWith("event.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced";
 
 export default function OperationsPage() {
   const ops = useLiveData(() => api<OpsStatus>("/ops"), (e) => OPS_EVENT(e.action));
@@ -40,6 +40,7 @@ export default function OperationsPage() {
           <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
+          {s.queue_installed && <EventRules rules={s.event_rules ?? []} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
         </div>
       )}
@@ -248,6 +249,30 @@ function Schedules({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
           </tbody>
         </table>
       )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
+function EventRules({ rules, onDone }: { rules: EventRule[]; onDone: () => void }) {
+  const act = useAction();
+  return (
+    <Card title="Event rules">
+      <p className="mb-2 text-xs text-slate-400">Things that happen can start a job, besides the schedules. Every rule starts switched off; the same event never starts two jobs.</p>
+      <ul className="space-y-3">
+        {rules.map((r) => (
+          <li key={r.type} className="flex items-start gap-3 text-sm">
+            <div className="flex-1">
+              <div className="text-white">{r.type} <span className="text-xs text-slate-500">→ {r.job_kind}</span></div>
+              <div className="text-xs text-slate-400">{r.description}</div>
+            </div>
+            <Button variant={r.enabled ? "ghost" : "good"} busy={act.busy} onClick={() => act.run(async () => {
+              await api(`/events/rules/${encodeURIComponent(r.type)}`, { method: "PUT", json: { enabled: !r.enabled } });
+              onDone();
+            })}>{r.enabled ? "Switch off" : "Switch on"}</Button>
+          </li>
+        ))}
+      </ul>
       <div className="mt-2"><ErrorNote error={act.error} /></div>
     </Card>
   );
