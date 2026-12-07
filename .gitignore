@@ -28,3 +28,5 @@ workspaces/
 
 # 24-hour reliability test runs (logs and samples stay on the PC)
 /reliability/
+# Service logs and the watchdog repair history (scheduled tasks on the PC)
+/logs/
