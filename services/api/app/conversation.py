@@ -2,16 +2,21 @@
 
 Each turn is one model call. In mock mode (or when a provider is not in LIVE_PROVIDERS) that side
 is a free placeholder, so the feature can be tried without spending anything. Live turns go
-through the same spend meter as every other call: refused before sending when a cap could be
-crossed, recorded with their real cost after. The whole conversation also stays under the
-per-request cap. It stops when both sides say they are done, at the turn limit, or at the first
+through the queue workers' reserving meter: under the shared budget lock, the worst-case cost is
+checked against every committed row and open reservation and committed as a reservation before
+the call is sent, then replaced with the real cost. So conversations, queue workers and other
+conversations can run at once and still never cross the daily or monthly cap together. The whole
+conversation also stays under the per-request cap. It stops when both sides say they are done, at the turn limit, or at the first
 error, and keeps the turns it already has.
 
 Milestone 5 controls apply: each side speaks for one of the company's agents (Claude for the
 Research agent, ChatGPT for the Strategy agent). A paused agent (POST /agents/{key}/pause) or a
 global pause means no conversation, and an agent's own model, when set, is the default model.
+Both are checked again before every turn, from a fresh database session, so a pause or emergency
+stop during a conversation ends it before the next call.
 """
 from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
 
 from . import control
 from .adapters.base import AdapterError
@@ -20,6 +25,7 @@ from .audit import record
 from .budget import Meter, get_caps
 from .config import settings
 from .models import Agent
+from .worker_runtime.budget_guard import ReservingMeter
 
 MAX_TURNS = 12
 TURN_MAX_TOKENS = 4000  # includes any thinking; the message itself is asked to stay short
@@ -79,11 +85,11 @@ def _mock_turn(me: dict, topic: str, transcript: list[dict]) -> dict:
     return {"message": msg, "done": False}
 
 
-class _TalkMeter(Meter):
-    """The shared spend meter, also adding up what this one conversation cost."""
+class _TalkMeter(ReservingMeter):
+    """The reserving spend meter, also adding up what this one conversation cost."""
 
-    def __init__(self, db):
-        super().__init__(db)
+    def __init__(self, db, session_factory):
+        super().__init__(db, session_factory)
         self.total = 0.0
 
     def record(self, *args, **kwargs) -> float:
@@ -125,13 +131,19 @@ def talk(db, topic: str, turns: int = 6, first: str = "claude", claude_model: st
     order = ["claude", "chatgpt"] if first == "claude" else ["chatgpt", "claude"]
     models = {"claude": claude_model or _agent_model(db, SPEAKERS["claude"]) or CLAUDE_DEFAULT_MODEL,
               "chatgpt": chatgpt_model or _agent_model(db, SPEAKERS["chatgpt"]) or settings.openai_default_model}
-    meter = _TalkMeter(db)
+    fresh = sessionmaker(bind=db.get_bind(), expire_on_commit=False)  # sees other sessions' commits
+    meter = _TalkMeter(db, fresh)
     cap = get_caps(db)["per_request_usd"]
     transcript: list[dict] = []
     spent = 0.0
     stopped = "turn limit reached"
 
     for i in range(turns):
+        with fresh() as s:
+            reason = blocked_reason(s)
+        if reason:
+            stopped = f"stopped before turn {i + 1}: {reason}"
+            break
         key = order[i % 2]
         me, other = SPEAKERS[key], SPEAKERS[order[(i + 1) % 2]]
         agent = {"key": f"talk-{key}", "name": me["name"], "model_provider": me["provider"],
@@ -148,7 +160,10 @@ def talk(db, topic: str, turns: int = 6, first: str = "claude", claude_model: st
                                f"+ next turn up to ${est:.4f} > cap ${cap:.2f}")
                     break
                 before = meter.total
-                data = adapter.ask(agent, system, user, TURN_SCHEMA, TURN_MAX_TOKENS)
+                try:
+                    data = adapter.ask(agent, system, user, TURN_SCHEMA, TURN_MAX_TOKENS)
+                finally:
+                    meter.release_pending()  # a call that failed before reporting its usage
                 simulated, cost = False, meter.total - before
         except AdapterError as e:
             spent = meter.total  # a refused or cut-off answer is still paid for

@@ -146,3 +146,85 @@ def test_cli_talk_prints_the_conversation(db, monkeypatch, capsys):
     assert cli.main(["cli", "talk", "A fine topic", "2"]) == 0
     out = capsys.readouterr().out
     assert "[Claude - mock]" in out and "[ChatGPT - mock]" in out and "-- stopped: turn limit reached" in out
+
+
+# ---------- review fixes: shared budget reservation, pause during a conversation ----------
+def _other_session(db):
+    from sqlalchemy.orm import sessionmaker
+    return sessionmaker(bind=db.get_bind())()
+
+
+def _reservations(db) -> int:
+    from app.worker_runtime.budget_guard import RESERVATION_PROVIDER
+    with _other_session(db) as s:
+        return s.query(ModelUsage).filter_by(provider=RESERVATION_PROVIDER).count()
+
+
+def test_turn_reserves_shared_budget_before_sending(client, db, monkeypatch):
+    seen = []
+    claude, gpt = FakeClaude(), FakeGPT()
+    original = claude.create
+
+    def create(**kw):
+        seen.append(_reservations(db))  # committed, so other workers and conversations see it
+        return original(**kw)
+    claude.create = create
+    go_live(monkeypatch, claude, gpt)
+    client.put("/budget", json={"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1})
+    out = client.post("/conversations", json={"topic": "Shared budget", "turns": 2}).json()
+    assert len(out["turns"]) == 2 and seen == [1]
+    assert _reservations(db) == 0  # replaced by the real cost
+    with _other_session(db) as s:  # real usage committed turn by turn, visible to everyone
+        assert {r.agent_key for r in s.query(ModelUsage)} == {"talk-claude", "talk-chatgpt"}
+
+
+def test_failed_call_frees_its_reservation(client, db, monkeypatch):
+    claude, gpt = FakeClaude(), FakeGPT()
+
+    def boom(**kw):
+        raise RuntimeError("overloaded")
+    claude.create = boom
+    go_live(monkeypatch, claude, gpt)
+    client.put("/budget", json={"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1})
+    out = client.post("/conversations", json={"topic": "Provider down", "turns": 4}).json()
+    assert out["turns"] == [] and out["stopped"].startswith("Claude could not answer")
+    assert _reservations(db) == 0 and gpt.calls == []
+
+
+def test_pause_during_conversation_stops_before_next_call(client, db, monkeypatch):
+    from app import control
+    claude, gpt = FakeClaude(), FakeGPT()
+    original = claude.create
+
+    def create(**kw):
+        with _other_session(db) as s:  # the founder pauses from another request mid-conversation
+            control.set_pause(s, True, "emergency stop", "founder")
+        return original(**kw)
+    claude.create = create
+    go_live(monkeypatch, claude, gpt)
+    client.put("/budget", json={"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1})
+    out = client.post("/conversations", json={"topic": "Paused midway", "turns": 6}).json()
+    assert [t["speaker"] for t in out["turns"]] == ["claude"] and gpt.calls == []
+    assert out["stopped"].startswith("stopped before turn 2") and "paused" in out["stopped"]
+
+
+def test_agent_pause_during_conversation_stops_it(db, monkeypatch):
+    from app import budget, control
+    calls = []
+
+    class PausesStrategy:  # a live side that, while it answers, sees the Strategy agent get paused
+        def __init__(self, meter):
+            pass
+
+        def ask(self, *a):
+            calls.append(1)
+            with _other_session(db) as s:
+                control.set_agent_pause(s, "strategy", True, "test", "founder")
+            return {"message": "hi", "done": False}
+    monkeypatch.setattr(settings, "model_mode", "live")
+    monkeypatch.setattr(settings, "live_providers", "anthropic,openai")
+    budget.set_caps(db, {"monthly_usd": 30, "daily_usd": 5, "per_request_usd": 1}, "test")
+    db.commit()
+    out = conversation.talk(db, "Agent paused midway", turns=4,
+                            providers={"anthropic": PausesStrategy, "openai": PausesStrategy})
+    assert len(calls) == 1 and "strategy agent" in out["stopped"]
