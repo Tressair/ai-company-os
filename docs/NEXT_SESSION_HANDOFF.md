@@ -214,9 +214,12 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Switch on `daily-report` in Operations.
-2. Phase 5.5 (event-driven jobs), then 5.6–5.8, one PR each (5.4 is merged: #44; talk time is merged: #41, #43, #45).
-3. Live talk time needs the founder's caps; the live stack already runs its code.
+1. Phase 5.5 (event-driven jobs) is in progress in its own session (draft PR, switches off by default), then 5.6–5.8,
+   one PR each (5.4 is merged: #44; talk time is merged: #41, #43, #45).
+2. Live talk time needs the founder's caps; the live stack already runs its code.
+
+Already on (checked 2026-12-07 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
+`brain-sync-nightly` (03:15 Europe/Rome).
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
