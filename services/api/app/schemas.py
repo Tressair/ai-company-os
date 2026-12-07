@@ -278,3 +278,12 @@ class IntegrationOut(ORM):
     status: str
     config: dict
     secret_ref: str | None
+
+
+class ConversationIn(BaseModel):
+    """Talk time: Claude and ChatGPT discuss a topic, taking turns."""
+    topic: str = Field(min_length=3, max_length=4000)
+    turns: int = Field(default=6, ge=2, le=12)
+    first: Literal["claude", "chatgpt"] = "claude"
+    claude_model: str = Field(default="", max_length=100)  # empty = claude-sonnet-5-5
+    chatgpt_model: str = Field(default="", max_length=100)  # empty = OPENAI_DEFAULT_MODEL
