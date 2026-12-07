@@ -10,6 +10,8 @@
     AI Company OS - scheduler   python -m app.job_scheduler
     AI Company OS - watchdog    python -m app.watchdog, every 5 minutes
     AI Company OS - dashboard   npm run dev on 127.0.0.1:3000 (only with -Dashboard)
+  Every task runs at priority 4 (normal). Task Scheduler's default, 7, also lowers disk and memory priority:
+  on a busy PC the API then took minutes to answer and the watchdog restarted it in a loop.
   Long-running tasks: start at log-on, no time limit, restart every minute after a crash (up to 999 times),
   a second copy is never started. Logs go to logs\<name>.log in the repository (git-ignored).
   The nightly backup task ("AI Company OS - nightly DB backup") is not touched.
@@ -51,15 +53,16 @@ foreach ($n in $names) {
            "-Name $($n.ToLower()) -Uv `"$uv`" -Npm `"$npm`""
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
     if ($n -eq 'watchdog') {
-        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) `
             -RepetitionInterval (New-TimeSpan -Minutes 5)
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) `
-            -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -Priority 4
     } else {
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
             -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew `
-            -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
     }
     if ($PSCmdlet.ShouldProcess("$prefix$n", "register: powershell.exe $arg")) {
         Register-ScheduledTask -TaskName "$prefix$n" -Action $action -Trigger $trigger -Settings $settings `

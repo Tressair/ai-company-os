@@ -129,7 +129,7 @@ Get-ScheduledTask -TaskName "AI Company OS - *" | Select TaskName, State
 | PostgreSQL does not answer | `docker restart ai-company-postgres` |
 | API does not answer on `/health`, or its task is not running | end its process tree, run the task again |
 | worker or scheduler task not running | run the task |
-| `worker.stale`, `worker.none` or `job.held_too_long` | restart the worker; the held job's lease runs out and the next worker resumes it |
+| `worker.stale`, `worker.none` or `job.held_too_long` | restart the worker (`worker.stale` only when no other worker is alive: a replaced worker's entry stays stale for 15 min); the held job's lease runs out and the next worker resumes it |
 
 Every repair is in the audit log (`watchdog.repaired`, actor `watchdog`). The founder gets a Windows pop-up
 (built-in notifications, and `watchdog.escalated` in the audit log) only when a repair fails, does not
@@ -137,6 +137,13 @@ take, or the same part needed more than 3 repairs within an hour. Then the watch
 for 30 minutes, because repeated repairs point to a bug. The repair history is in
 `logs\watchdog-state.json`, so it works while PostgreSQL is down. `uv run python -m app.watchdog --dry-run`
 shows what it would do. It never touches budgets, approvals, schedules, the pause switch or data.
+
+**Slow starts (start-up grace, 10 minutes).** The tasks run at normal priority (4). A running API, worker or
+scheduler that started, or that the watchdog restarted, less than 10 minutes ago is left alone; so is every part
+for 10 minutes after Windows boots (its `logs\<name>.pid` is still from before the boot until its runner writes a
+new one). A task that is not running is started at once, and PostgreSQL has no grace. The first watchdog run is
+10 minutes after `install-tasks.ps1`. A restart ends the runner's whole process tree, including a child started
+while it was being ended: the first live install (2026-12-07) had three workers running because of that.
 
 Same limit as the nightly backup: everything runs only while the founder is signed in and the PC is on.
 

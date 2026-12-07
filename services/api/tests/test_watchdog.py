@@ -103,7 +103,7 @@ def test_repeated_repairs_stop_and_escalate_then_hold_off():
         a = FakeActions([broken, obs()])
         run_once(a, st, now=clock)
         assert a.repairs == ["worker"] and a.notes == []
-        clock.now += timedelta(minutes=5)
+        clock.now += watchdog.STARTUP_GRACE  # sooner, the restarted worker counts as still starting
     a = FakeActions([broken])
     r = run_once(a, st, now=clock)
     assert a.repairs == [] and "times in the last hour" in r.escalated[0]["reason"] and len(a.notes) == 1
@@ -145,7 +145,7 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
         calls.append(cmd)
         return P()
 
-    w = watchdog.WindowsActions(session_factory=None, run=run)
+    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None)
     w.repair("worker")
     w.repair("postgres")
     assert calls[0][:3] == ["schtasks", "/End", "/TN"] and calls[1][:3] == ["schtasks", "/Run", "/TN"]
@@ -154,3 +154,134 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
     assert calls[3][0] == "powershell" and "&lt;x&gt; &amp; ''y''" in calls[3][-1]
     w.repair("scheduler")  # a recorded runner pid: its whole process tree is ended first
     assert calls[4] == ["taskkill", "/PID", "4242", "/T", "/F"] and calls[6][:2] == ["schtasks", "/Run"]
+
+
+# ---- slow starts: a part that is still starting is not restarted again ------------------------------
+
+def test_api_still_starting_is_left_alone():
+    clock = Clock()
+    a, st = FakeActions([obs(api_ok=False, started={"api": clock.now - timedelta(minutes=4)})]), MemStore()
+    r = run_once(a, st, now=clock)
+    assert r.ok and a.repairs == [] and a.notes == [] and st.events == []
+
+
+def test_api_that_never_answers_is_repaired_after_the_grace():
+    clock = Clock()
+    started = clock.now - watchdog.STARTUP_GRACE - timedelta(seconds=1)
+    a, st = FakeActions([obs(api_ok=False, started={"api": started}), obs(api_ok=False)]), MemStore()
+    r = run_once(a, st, now=clock)
+    assert a.repairs == ["api"]
+    # straight after the restart the API cannot answer yet: that is no failed repair
+    assert r.escalated == [] and a.notes == []
+
+
+def test_worker_restarted_by_the_watchdog_gets_the_grace_too():
+    clock, st = Clock(), MemStore()
+    stale = obs(alerts=[{"code": "worker.stale"}])
+    run_once(FakeActions([stale]), st, now=clock)
+    clock.now += timedelta(minutes=5)  # next run: the new worker has not beaten yet
+    a = FakeActions([stale])
+    assert run_once(a, st, now=clock).ok and a.repairs == []
+    clock.now += watchdog.STARTUP_GRACE
+    a = FakeActions([stale])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["worker"]
+
+
+def test_a_stopped_task_is_started_even_right_after_a_start():
+    clock = Clock()
+    a, st = FakeActions([obs(running={"scheduler": False}, started={"scheduler": clock.now}), obs()]), MemStore()
+    run_once(a, st, now=clock)
+    assert a.repairs == ["scheduler"]
+
+
+def test_postgres_has_no_grace():
+    clock, st = Clock(), MemStore()
+    st.history = {"postgres": {"repairs": [clock.now.isoformat()]}}
+    a = FakeActions([obs(db_ok=False), obs()])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["postgres"]
+
+
+def test_dry_run_respects_the_grace():
+    clock = Clock()
+    a = FakeActions([obs(api_ok=False, started={"api": clock.now - timedelta(minutes=1)})])
+    r = run_once(a, MemStore(), now=clock, dry_run=True)
+    assert r.ok and r.repaired == []
+
+
+def test_start_times_come_from_the_runner_pid_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "api.pid").write_text("1")
+    started = watchdog.WindowsActions(session_factory=None, children=lambda p: [],
+                                      uptime=lambda: timedelta(days=1))._started()
+    assert set(started) == {"api"}
+    assert abs(datetime.now(timezone.utc) - started["api"]) < timedelta(minutes=1)
+
+
+# ---- a replaced worker's stale entry: no repair loop -------------------------------------------------
+
+@pytest.mark.parametrize("alerts, expected", [
+    ([{"code": "worker.stale", "worker": "old-1"}], []),
+    ([{"code": "worker.stale"}, {"code": "job.held_too_long"}], ["worker"]),
+    ([{"code": "worker.none"}], ["worker"]),
+])
+def test_stale_entry_of_a_replaced_worker_needs_no_repair(alerts, expected):
+    assert [r.component for r in plan_repairs(obs(alerts=alerts, worker_alive=True))] == expected
+
+
+def test_stale_worker_with_no_live_worker_is_still_repaired():
+    assert [r.component for r in plan_repairs(obs(alerts=[{"code": "worker.stale"}], worker_alive=False))] == ["worker"]
+
+
+def test_ending_a_worker_does_not_start_a_repair_loop():
+    # the old worker's entry stays stale for 15 min (until health lists it as gone), longer than the grace
+    clock, st = Clock(), MemStore()
+    a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=False), obs()])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["worker"]
+    for _ in range(4):
+        clock.now += timedelta(minutes=5)
+        a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=True)])
+        r = run_once(a, st, now=clock)
+        assert a.repairs == [] and r.ok and a.notes == []
+
+
+# ---- boot grace and late children (first live install, 2026-12-07) --------------------------------
+
+def test_after_a_boot_every_part_counts_as_just_started(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "api.pid").write_text("1")
+    old = (datetime.now(timezone.utc) - timedelta(hours=5)).timestamp()
+    os.utime(tmp_path / "api.pid", (old, old))  # written before the boot
+    w = watchdog.WindowsActions(session_factory=None, children=lambda p: [], uptime=lambda: timedelta(minutes=3))
+    started = w._started()
+    assert set(started) == {"api", "worker", "scheduler"}
+    assert all(datetime.now(timezone.utc) - t < timedelta(minutes=4) for t in started.values())
+    w = watchdog.WindowsActions(session_factory=None, children=lambda p: [], uptime=lambda: None)
+    assert set(w._started()) == {"api"}  # no uptime: pid files only
+
+
+def test_restart_also_ends_a_child_started_while_the_tree_was_ended(tmp_path, monkeypatch):
+    """runner 100 -> uv 200; uv starts python 300 just as taskkill runs, so 300 is left with a dead parent."""
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "worker.pid").write_text("100")
+    tree = {100: [200], 200: []}
+    calls = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["taskkill", "/PID", "100"]:
+            tree[100], tree[200], tree[300] = [], [300], []  # the late child appears under the dead uv
+        if cmd[:3] == ["taskkill", "/PID", "300"]:
+            tree[200] = []
+        return P()
+
+    w = watchdog.WindowsActions(None, run=run, children=lambda p: list(tree.get(p, [])), sleep=lambda s: None)
+    w.repair("worker")
+    assert [c[2] for c in calls if c[0] == "taskkill"] == ["100", "300"]
+    assert calls[-1][:2] == ["schtasks", "/Run"]
