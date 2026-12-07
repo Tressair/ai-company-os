@@ -10,8 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import analytics, brain, budget, connections, control, ops, pricing, runner, schemas, tressair_status, workflow
-from .audit import record
+from . import analytics, brain, budget, connections, control, conversation, ops, pricing, runner, schemas, tressair_status, workflow
+from .audit import looks_secret, record
 from .config import settings
 from .db import get_db
 from .models import Agent, Approval, AuditLog, Integration, KnowledgeDoc, Message, ModelUsage, Project, Task
@@ -422,6 +422,29 @@ def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_d
         raise HTTPException(404, str(e))
     db.refresh(root)
     return _task_detail(db, root)
+
+
+@app.post("/conversations")
+def hold_conversation(body: schemas.ConversationIn, db: Session = Depends(get_db),
+                      actor: str = Depends(require_founder)):
+    """Talk time: Claude and ChatGPT take turns on the founder's topic. Mock turns are free; live
+    turns use the normal budget caps and the whole conversation stays under the per-request cap."""
+    if control.is_paused(db):
+        raise HTTPException(409, "the system is paused: no model calls until it is unpaused")
+    if looks_secret(body.topic):
+        raise HTTPException(422, "the topic looks like it contains a secret; remove it first")
+    for model in (body.claude_model, body.chatgpt_model):
+        if model and model not in pricing.PRICES:
+            raise HTTPException(422, f"no price known for model {model!r}; add it to app/pricing.py first")
+    return conversation.talk(db, body.topic, body.turns, body.first, body.claude_model, body.chatgpt_model, actor)
+
+
+@app.get("/conversations")
+def list_conversations(limit: int = Query(20, ge=1, le=200), db: Session = Depends(get_db),
+                       _: str = Depends(require_founder)):
+    rows = db.scalars(select(AuditLog).where(AuditLog.action == "conversation.held")
+                      .order_by(AuditLog.id.desc()).limit(limit)).all()
+    return [{"id": r.id, "ts": r.ts, **r.details} for r in rows]
 
 
 @app.get("/budget")
