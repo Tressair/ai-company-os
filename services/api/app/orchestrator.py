@@ -197,7 +197,8 @@ class Orchestrator:
             task.status = "failed"
             task.result_summary = f"Rejected by founder. {note}".strip()
             self._msg(task, actor, "error", task.result_summary, to_agent=task.assignee_key)
-            self._block_root(root, f"'{task.title}' was rejected by the founder.")
+            if root.status not in ("failed", "done"):  # never reopen a closed or finished request
+                self._block_root(root, f"'{task.title}' was rejected by the founder.")
         self.db.commit()
         if approval.status == "approved":
             self._launch(root.id)
@@ -218,6 +219,14 @@ class Orchestrator:
         else:
             root.status = "failed"
             root.result_summary = f"Closed by the founder. {note}".strip()
+            # a closed request takes nothing further: its other pending action approvals go with it
+            for other in self.db.scalars(select(Approval).join(Task, Task.id == Approval.task_id).where(
+                    Task.root_id == root.id, Approval.status == "pending",
+                    Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))):
+                other.status, other.decided_by, other.decided_at = "rejected", actor, utcnow()
+                other.note = "request closed by the founder"
+                if other.task.status not in ("done", "failed"):
+                    other.task.status = "failed"
             self._msg(root, actor, "instruction", root.result_summary, to_agent="director")
             record(self.db, actor, "request.closed", f"task:{root.id}", {"note": note})
             self.db.commit()

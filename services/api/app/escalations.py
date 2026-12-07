@@ -31,17 +31,12 @@ def _acks(db: Session) -> list[int]:
 def system_escalations(db: Session, include_acknowledged: bool = False, limit: int = 50) -> list[dict[str, Any]]:
     since = utcnow() - WINDOW
     acks = set(_acks(db))
-    rows = db.scalars(select(AuditLog).where(AuditLog.action.in_(ACTIONS), AuditLog.ts >= since)
-                      .order_by(AuditLog.id.desc()).limit(limit * 4))
-    out = []
-    for r in rows:
-        if r.id in acks and not include_acknowledged:
-            continue
-        out.append({"id": r.id, "action": r.action, "target": r.target, "details": r.details,
-                    "created_at": as_utc(r.ts).isoformat(), "acknowledged": r.id in acks})
-        if len(out) >= limit:
-            break
-    return out
+    q = select(AuditLog).where(AuditLog.action.in_(ACTIONS), AuditLog.ts >= since)
+    if acks and not include_acknowledged:
+        q = q.where(AuditLog.id.not_in(acks))  # filter before the limit, so older open alerts still show
+    rows = db.scalars(q.order_by(AuditLog.id.desc()).limit(limit))
+    return [{"id": r.id, "action": r.action, "target": r.target, "details": r.details,
+             "created_at": as_utc(r.ts).isoformat(), "acknowledged": r.id in acks} for r in rows]
 
 
 def acknowledge(db: Session, audit_id: int, actor: str) -> None:

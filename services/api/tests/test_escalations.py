@@ -98,3 +98,43 @@ def test_acknowledge_unknown_or_other_entry_is_404(client, db):
     db.commit()
     other = client.get("/audit", params={"limit": 1}).json()[0]["id"]
     assert client.post(f"/escalations/system/{other}/acknowledge").status_code == 404
+
+
+def test_closing_a_request_withdraws_its_other_pending_approvals(client, db):
+    root = blocked_request(client)
+    step = next(t for t in client.get(f"/tasks/{root['id']}").json()["subtasks"] if t["status"] != "failed")
+    other = Approval(task_id=step["id"], requested_by="developer", action_type="deploy", risk="high",
+                     details={}, expires_at=utcnow() + timedelta(days=1))
+    db.add(other)
+    db.commit()
+    esc = pending(client)[0]
+    client.post(f"/approvals/{esc['id']}/decision", json={"decision": "reject", "note": "drop it"})
+    db.expire_all()
+    assert db.get(Approval, other.id).status == "rejected"
+    assert client.get("/approvals").json() == []
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "failed"
+
+
+def test_rejecting_a_late_approval_never_reopens_a_closed_request(client, db):
+    root = blocked_request(client)
+    esc = pending(client)[0]
+    client.post(f"/approvals/{esc['id']}/decision", json={"decision": "reject"})
+    step = client.get(f"/tasks/{root['id']}").json()["subtasks"][0]
+    late = Approval(task_id=step["id"], requested_by="developer", action_type="deploy", risk="high",
+                    details={}, expires_at=utcnow() + timedelta(days=1))
+    db.add(late)
+    db.commit()
+    assert client.post(f"/approvals/{late.id}/decision", json={"decision": "reject"}).status_code == 200
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "failed"
+    assert pending(client) == []
+
+
+def test_acknowledged_alerts_do_not_hide_older_open_ones(client, db):
+    from app import escalations
+    for i in range(12):
+        record(db, "scheduler", "health.alert", "health", {"n": i})
+    db.commit()
+    for item in escalations.system_escalations(db, limit=8):  # acknowledge the newest 8
+        escalations.acknowledge(db, item["id"], "founder")
+    left = escalations.system_escalations(db, limit=2)
+    assert [i["details"]["n"] for i in left] == [3, 2]

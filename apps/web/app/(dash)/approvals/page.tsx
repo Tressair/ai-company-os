@@ -16,7 +16,7 @@ const RISK: Record<string, string> = {
 
 export default function ApprovalsPage() {
   const [tab, setTab] = useState<"pending" | "">("pending");
-  const list = useLiveData(() => api<Approval[]>(`/approvals?status=${tab}`), (e) => e.action.startsWith("approval.") || e.action === "escalation.raised", [tab]);
+  const list = useLiveData(() => api<Approval[]>(`/approvals?status=${tab}`), (e) => e.action.startsWith("approval.") || e.action === "escalation.raised" || e.action === "request.resumed", [tab]);
 
   return (
     <>
