@@ -4,7 +4,9 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-07
-- **`main`:** `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
+- **`main`:** `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
+  by the founder 2026-12-07 18:04–18:17 local, on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
+  `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
   merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
 - **Go-live session (2026-12-06, branch `claude/milestone-5-reliability-test-847e90`):**
   1. Main checkout fast-forwarded `828baa0` → `15d0380` (no dependency changes). Docker 29.10.1, `ai-company-postgres` healthy.
@@ -54,7 +56,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       (74.6 → 74.3 MB and 74.6 → 51.2 MB; the report prints "0 samples" because the checker only records the
       sample count of a run that grew, a display quirk). Connections 6 → 8. The live stack (API 8010, worker,
       scheduler) came through the PostgreSQL restart on its own: `/ops` health ok, no alerts.
-  11. **Full run `reliabilityull-20261206-1645` (main checkout, `760c7bf`, started after the founder's yes;
+  11. **Full run `reliability\full-20261206-1645` (main checkout, `760c7bf`, started after the founder's yes;
       2026-12-06 15:45:56 → 2026-12-07 15:46:48 UTC, not aborted): FAIL 18/19**. Every system line PASS: 141 jobs,
       81 requests, 9 decisions, pickup p95 5.8 s, I4 4.6 s, $0, 290 health checks, 0 tracebacks, 0 crashes, every
       fault recovered (worker kills, API restart, 70-min scheduler outage, pause, second worker + scheduler,
@@ -71,6 +73,23 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       - Worth knowing: a worker that has run a brain sync holds ~420 MB from then on.
       The live stack (API 8010, worker `CoreBookR5-3752`, scheduler) stayed healthy throughout: `/ops` after the
       run: `queue` mode, health ok, no alerts, worker seen 2.5 s before.
+  12. **Founder decision 2026-12-07: the full run counts as passed** (item 11, PASS 19/19 with the #35 checker),
+      after a confirming dry run. Before the reset, `aico_reliability` with the full run's data was saved to
+      `reliability\full-20261206-1645\aico_reliability_after_full_run.dump` (274,252 bytes, `pg_restore -l` reads 150
+      entries; `reliability\` is git-ignored).
+      **Dry run `reliability\dry-20261207-1720` (main checkout, `d54060b` = #35 merged, one session only,
+      16:20:27 → 17:20:41 UTC): PASS 18/18**, not aborted. 209 jobs, 76 requests, 9 decisions, pickup p95 4.1 s,
+      I4 0.9 s, $0, 122 health checks, every fault recovered (worker killed mid-step resumed after 70 s, API back in
+      9 s, scheduler outage, pause, second worker + scheduler, idle kill, PostgreSQL restart 12 s, emergency stop).
+      S1 2 catch-ups (outage + pause), S2 0. C2: worker +10.5 MB, scheduler +0.1 MB, API +0.4 MB, connections 7 → 7.
+      Started without the launcher: running `reliability-24h.ps1` needs `-ExecutionPolicy Bypass`, which the agent's
+      safety check refused, so the agent ran the same two steps directly from `services/api`:
+      `uv run --locked python -m app.reliability prepare --reset`, then `... run --profile dry --out <folder>
+      --port 8030 --db-restart-cmd "docker restart ai-company-postgres"` and `... check --out <folder>` (this skips
+      the launcher's keep-awake; the app kept the PC awake instead).
+      **Not covered:** #36 (phase 5.3) and #37 (watchdog) were merged during this dry run; it tested `d54060b`
+      without them. The live stack stayed healthy (`/ops` after the run: health ok, no alerts) and was not
+      restarted; the main checkout is at `d54060b`.
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -112,11 +131,11 @@ database (the name must contain `test`; the suite drops its tables). Never point
 
 ## Not done (do not report as done)
 - (Done 2026-12-06, see checkpoint above: migrations 0006/0007 applied, worker + scheduler running, API in `queue` mode.)
-- The 24-hour reliability test ran on the PC (checkpoint item 11): every system line passed; the report says FAIL
-  18/19 only because of the C2 checker false alarm, PASS 19/19 on re-check once the fix branch is merged. Whether
-  that counts as "a full run passes" is the founder's call.
-- Directive items 5.3–5.8 (per-agent pause and tool permissions, escalations, event-driven jobs, department memory,
-  model routing, extra dashboard views) have not been started.
+- (Done 2026-12-07: the 24-hour reliability test passed and the founder counted it, checkpoint items 11–12. It
+  covered the code up to `d54060b`; #36 and #37 came after it.)
+- Directive items 5.4–5.8 (escalations, event-driven jobs, department memory, model routing, extra dashboard views)
+  have not been started. 5.3 (per-agent pause and tool permissions) was merged as #36 from another session; this
+  session did not review it.
 - The Operations page was checked in a browser against a throwaway preview only: scratch SQLite, mock agents,
   an in-process worker, ports 8021/3021. It was not checked against the live PostgreSQL database.
 
@@ -136,10 +155,10 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-The full run is done (checkpoint item 11). Founder decides: (a) review / merge the draft PR with the C2 checker
-fix and this record; (b) whether the re-checked 19/19 counts as the passing full run, or a second full run is
-wanted on the fixed checker (one session only; `-Prepare -Reset` drops `aico_reliability`, which still holds this
-run's data). Phases 5.3–5.8 wait for the founder's go-ahead.
+The 24-hour test is passed and counted (checkpoint items 11–12). The main checkout is at `d54060b` (the live
+stack was not restarted); `main` is at `8549f2f` (#36, #37). Updating the live stack to it is the founder's call (pull, then restart
+API, worker and scheduler; #37 adds `infra/milestone5/install-tasks.ps1`). Phases 5.4–5.8 wait for the founder's
+go-ahead.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No
