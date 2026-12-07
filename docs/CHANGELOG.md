@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Talk time: Claude and ChatGPT hold a conversation (PR #34)
+- New `app/conversation.py`: the founder gives a topic and Claude and ChatGPT take turns (2–12, default 6), each answering the transcript so far. Stops when both say done, at the turn limit or at the first error, keeping the turns it has.
+- `POST /conversations`, `GET /conversations` (history from the audit log, `conversation.held`), CLI `uv run python -m app.cli talk "<topic>" [turns]`.
+- Spend: mock mode or a provider not in `LIVE_PROVIDERS` gives free placeholder turns; live turns use the normal meter (monthly and daily caps), and the whole conversation stays under the per-request cap. Usage rows `talk-claude` / `talk-chatgpt`.
+- Works with phase 5.3: Claude speaks for the Research agent and ChatGPT for the Strategy agent. A global pause or either agent paused means no conversation (409), and that agent's own model is the default model.
+- Refused for secret-looking topics and models with no price. Runs inside the API request (not a queue job), so a long live conversation takes a minute or more.
+- Tests: `tests/test_conversation.py` (12, including the CLI).
+
 ## 2026-12-07 — Docs brought up to date; schedules show their last run
 - NEXT_SESSION_HANDOFF, MILESTONE_5_PLAN, PROJECT_STATUS: go-live and the 24-hour test marked done, the founder's decisions of 2026-12-07 recorded (Claude merges PRs; M6 = operational readiness, Shopify = M7; scheduled tasks + watchdog; `daily-report` on; phases one at a time), exact next steps. DEVELOPMENT_ROADMAP and CURRENT_STATUS marked historical.
 - Fixed: the Operations page showed "never" as the last run of every schedule. The scheduler now records each enqueued occurrence (`ScheduleStore.mark_run`); a failure there never blocks the job.

@@ -6,20 +6,28 @@ through the same spend meter as every other call: refused before sending when a 
 crossed, recorded with their real cost after. The whole conversation also stays under the
 per-request cap. It stops when both sides say they are done, at the turn limit, or at the first
 error, and keeps the turns it already has.
+
+Milestone 5 controls apply: each side speaks for one of the company's agents (Claude for the
+Research agent, ChatGPT for the Strategy agent). A paused agent (POST /agents/{key}/pause) or a
+global pause means no conversation, and an agent's own model, when set, is the default model.
 """
+from sqlalchemy import select
+
+from . import control
 from .adapters.base import AdapterError
 from .adapters.live import AnthropicAdapter, OpenAIAdapter
 from .audit import record
 from .budget import Meter, get_caps
 from .config import settings
+from .models import Agent
 
 MAX_TURNS = 12
 TURN_MAX_TOKENS = 4000  # includes any thinking; the message itself is asked to stay short
 CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5"
 
 SPEAKERS = {
-    "claude": {"key": "claude", "name": "Claude", "provider": "anthropic"},
-    "chatgpt": {"key": "chatgpt", "name": "ChatGPT", "provider": "openai"},
+    "claude": {"key": "claude", "name": "Claude", "provider": "anthropic", "agent": "research"},
+    "chatgpt": {"key": "chatgpt", "name": "ChatGPT", "provider": "openai", "agent": "strategy"},
 }
 
 TURN_SCHEMA = {
@@ -93,13 +101,30 @@ def _adapter_for(provider: str, meter: Meter, providers: dict | None):
     return factories[provider](meter)
 
 
+def blocked_reason(db) -> str:
+    """Why a conversation cannot start now, or "" when it can."""
+    if control.is_paused(db):
+        return "the system is paused: no model calls until it is unpaused"
+    for sp in SPEAKERS.values():
+        if control.is_agent_paused(db, sp["agent"]):
+            return f"the {sp['agent']} agent ({sp['name']}'s side) is paused"
+    return ""
+
+
+def _agent_model(db, speaker: dict) -> str:
+    agent = db.scalar(select(Agent).where(Agent.key == speaker["agent"]))
+    if agent is not None and agent.model_provider == speaker["provider"]:
+        return agent.model_id or ""
+    return ""
+
+
 def talk(db, topic: str, turns: int = 6, first: str = "claude", claude_model: str = "",
          chatgpt_model: str = "", actor: str = "founder", providers: dict | None = None) -> dict:
     """Run one conversation and return its transcript. Commits the usage rows and an audit entry."""
     turns = max(2, min(int(turns), MAX_TURNS))
     order = ["claude", "chatgpt"] if first == "claude" else ["chatgpt", "claude"]
-    models = {"claude": claude_model or CLAUDE_DEFAULT_MODEL,
-              "chatgpt": chatgpt_model or settings.openai_default_model}
+    models = {"claude": claude_model or _agent_model(db, SPEAKERS["claude"]) or CLAUDE_DEFAULT_MODEL,
+              "chatgpt": chatgpt_model or _agent_model(db, SPEAKERS["chatgpt"]) or settings.openai_default_model}
     meter = _TalkMeter(db)
     cap = get_caps(db)["per_request_usd"]
     transcript: list[dict] = []
