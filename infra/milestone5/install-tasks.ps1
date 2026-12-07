@@ -53,7 +53,7 @@ foreach ($n in $names) {
            "-Name $($n.ToLower()) -Uv `"$uv`" -Npm `"$npm`""
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
     if ($n -eq 'watchdog') {
-        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+        $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) `
             -RepetitionInterval (New-TimeSpan -Minutes 5)
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) `
             -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `

@@ -207,10 +207,29 @@ CONTAINER = "ai-company-postgres"
 API_HEALTH = "http://127.0.0.1:8010/health"
 
 
+def _uptime() -> timedelta | None:
+    """Time since Windows booted, or None when it cannot be read (not Windows)."""
+    try:
+        import ctypes
+        f = ctypes.windll.kernel32.GetTickCount64
+        f.restype = ctypes.c_uint64
+        return timedelta(milliseconds=f())
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class WindowsActions:
-    def __init__(self, session_factory, run=subprocess.run):
+    def __init__(self, session_factory, run=subprocess.run, children=None, sleep=None, uptime=_uptime):
         self._sf = session_factory
         self._run = run
+        if children is None:
+            from .reliability.procs import child_pids as children
+        self._children = children
+        if sleep is None:
+            import time
+            sleep = time.sleep
+        self._sleep = sleep
+        self._uptime = uptime
 
     def _db_ok(self) -> bool:
         from sqlalchemy import text
@@ -226,14 +245,41 @@ class WindowsActions:
         return p.returncode == 0 and "Running" in (p.stdout or "")
 
     def _started(self) -> dict[str, datetime]:
-        """run-service.ps1 writes logs/<part>.pid when it starts the part: its time is the start time."""
+        """run-service.ps1 writes logs/<part>.pid when it starts the part: its time is the start time. After a
+        boot the pid files are from before it until each runner writes its own (minutes on a busy PC), so
+        the boot time counts as a start too."""
         out: dict[str, datetime] = {}
+        up = self._uptime()
+        boot = datetime.now(timezone.utc) - up if up is not None and up < STARTUP_GRACE else None
         for part in TASKS:
             try:
                 out[part] = datetime.fromtimestamp((LOG_DIR / f"{part}.pid").stat().st_mtime, timezone.utc)
             except OSError:
                 pass
+            if boot is not None and (part not in out or out[part] < boot):
+                out[part] = boot
         return out
+
+    def _end_tree(self, pid: int) -> None:
+        """End a runner and everything under it. `taskkill /T` reads the tree once, so a child that `uv`
+        starts at that moment survives with a dead parent (first live install, 2026-12-07: three workers
+        ran at once). Note the tree first, end it, then end any process whose parent was in it, until
+        none is left."""
+        tree, todo = {pid}, [pid]
+        while todo:
+            for c in self._children(todo.pop()):
+                if c not in tree:
+                    tree.add(c)
+                    todo.append(c)
+        self._run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+        for _ in range(5):
+            strays = [c for p in list(tree) for c in self._children(p) if c not in tree]
+            if not strays:
+                break
+            tree.update(strays)
+            for c in strays:
+                self._run(["taskkill", "/PID", str(c), "/T", "/F"], capture_output=True, text=True)
+            self._sleep(1)
 
     def observe(self) -> Observation:
         db_ok = self._db_ok()
@@ -267,7 +313,7 @@ class WindowsActions:
             except (OSError, ValueError):
                 pid = None
             if pid:
-                self._run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+                self._end_tree(pid)
             self._run(["schtasks", "/End", "/TN", name], capture_output=True, text=True)
             p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
         if p.returncode != 0:

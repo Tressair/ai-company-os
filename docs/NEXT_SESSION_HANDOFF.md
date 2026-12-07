@@ -103,6 +103,27 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       no alerts, worker seen 6 s before, the new per-agent list shows all six agents, none paused;
       `worker_runtime --check` ok; dashboard `/operations` HTTP 200. The #37 scheduled tasks and watchdog are
       **not** installed: only the nightly backup task exists; API, worker and scheduler still run in terminal tabs.
+  14. **#37 scheduled tasks installed, 2026-12-07 18:42 local (session "Milestone 5 launch and reliability test
+      (fork)", founder's go once the main chat had finished).** The terminal copies (API 17344, worker 11176,
+      scheduler 30684, each with its child chain) were ended by PID, then `install-tasks.ps1 -Start` (the
+      `-WhatIf` preview first; it ran without an execution-policy prompt) registered and started API, worker,
+      scheduler and the watchdog (dashboard not included; the nightly backup task untouched).
+      **The watchdog failed on the first start and is disabled (`AI Company OS - watchdog`, Disabled):**
+      - Task-started processes were slow: about 3.5 min before the hidden PowerShell ran `run-service.ps1`,
+        about 5 min before the API answered `/health` (cause: Task Scheduler's default priority 7, fixed in #46).
+      - The watchdog's first runs (18:47, 18:49) judged the starting API ("does not answer") and worker
+        (`worker.stale`, the old heartbeat) broken and restarted them; its immediate re-check escalated
+        "still broken after the repair". API restarted 3 times.
+      - Each restart left the old worker running: `taskkill /T` reads the tree once, and a Python child that `uv`
+        started at that moment survived with a dead parent. Three workers ran at once; the two extra ones
+        (18:47, 18:49) were ended by hand (queue empty, nothing cut off).
+      Since 18:51: API task (`/health` ok, PostgreSQL, live), worker task (one copy, 18:50), scheduler task. The
+      session "Obsidian AI system connection" then fast-forwarded the main checkout to `b9ee926` and restarted the
+      scheduler task (one copy since 18:56). API and worker still run the code of `6efd4d0`, and the tasks were
+      registered before #46, so they still have priority 7.
+      Fixes: #46 (merged: 10-minute grace from the pid file and from the watchdog's own repairs, narrower re-check,
+      priority 4) and `claude/watchdog-startup-grace` (late children ended with the tree, grace after a boot,
+      first watchdog run 10 min after install).
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -149,7 +170,8 @@ database (the name must contain `test`; the suite drops its tables). Never point
 - Directive items 5.4–5.8 (escalations, event-driven jobs, department memory, model routing, extra dashboard views)
   have not been started; the founder chose one phase at a time, each as its own PR. 5.3 (per-agent pause and tool
   permissions) is merged (#36) and live since the 18:32–18:36 restart (checkpoint item 13).
-- #37 (scheduled tasks + watchdog) is merged but **not installed** on the PC yet.
+- #37 is installed (checkpoint item 14): API, worker and scheduler run as scheduled tasks. The watchdog task is
+  **disabled** until #46 and `claude/watchdog-startup-grace` are pulled and the tasks re-registered.
 - The Operations page was checked live in the founder's Chrome at go-live (checkpoint item 5). The new Agents card
   (#36) was checked only on a throwaway preview (SQLite, mock agents).
 - Fixed in the docs-sync PR #39 (live after the next restart; the 18:36 restart in item 13 predates it): `/ops` showed `last_run_at` empty for both schedules because
@@ -170,11 +192,10 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. On the PC (approved): pull `main`, stop the terminal copies of API, worker and scheduler, run
-   `infra\milestone5\install-tasks.ps1 -Start` (needs `-ExecutionPolicy Bypass` for the script, which the agent's
-   safety check refused once: if so, the founder runs that one command), check `/ops` and the watchdog log.
-   The live stack runs `6efd4d0` since 18:36 (checkpoint item 13); #39's scheduler fix needs this pull and restart.
-   The founder gave this step to the session "Milestone 5 launch and reliability test (fork)".
+1. Watchdog back on (checkpoint item 14): merge `claude/watchdog-startup-grace`, pull `main` in the main
+   checkout, run `infra\milestone5\install-tasks.ps1 -Start` again (re-registers the tasks at priority 4 and
+   restarts API, worker and scheduler on current `main`; re-registering should also enable the watchdog task
+   again, first run 10 min later: check with `Get-ScheduledTask`), make sure only one copy of each runs, and check `logs\watchdog.log` after the first run.
 2. Switch on `daily-report` in Operations.
 3. Merge #34 (talk time) once its CI is green on current `main`.
 4. Phase 5.4 (escalations), then 5.5–5.8, one PR each.

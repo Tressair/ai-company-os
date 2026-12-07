@@ -138,6 +138,13 @@ for 30 minutes, because repeated repairs point to a bug. The repair history is i
 `logs\watchdog-state.json`, so it works while PostgreSQL is down. `uv run python -m app.watchdog --dry-run`
 shows what it would do. It never touches budgets, approvals, schedules, the pause switch or data.
 
+**Slow starts (start-up grace, 10 minutes).** The tasks run at normal priority (4). A running API, worker or
+scheduler that started, or that the watchdog restarted, less than 10 minutes ago is left alone; so is every part
+for 10 minutes after Windows boots (its `logs\<name>.pid` is still from before the boot until its runner writes a
+new one). A task that is not running is started at once, and PostgreSQL has no grace. The first watchdog run is
+10 minutes after `install-tasks.ps1`. A restart ends the runner's whole process tree, including a child started
+while it was being ended: the first live install (2026-12-07) had three workers running because of that.
+
 Same limit as the nightly backup: everything runs only while the founder is signed in and the PC is on.
 
 Running the processes in Docker on the PC instead (needs the image build, a one-off download of the
