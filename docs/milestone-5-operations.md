@@ -99,9 +99,46 @@ exactly as for the nightly backup.
 3. Stop any of them with Ctrl+C. The scheduler stops cleanly; a running worker step finishes its
    current call first (Lane 2).
 
-Optional, once the founder approves it: Windows Task Scheduler tasks like the existing nightly backup
-— "at log on" for the worker and the scheduler, and "every 5 minutes" for the health check. Same limit
-as the backup: they run only while the founder is logged in and the PC is on.
+### Scheduled tasks and the watchdog (founder approved 2026-12-07; plan steps C1 and C3)
+
+`infra\milestone5\install-tasks.ps1` registers the processes as Windows scheduled tasks
+(Task Scheduler is part of Windows; nothing is installed):
+
+| Task | Runs | When |
+|---|---|---|
+| `AI Company OS - API` | uvicorn on 127.0.0.1:8010 | at log-on; restarts 1 min after a crash |
+| `AI Company OS - worker` | `python -m app.worker_runtime` | at log-on; restarts 1 min after a crash |
+| `AI Company OS - scheduler` | `python -m app.job_scheduler` | at log-on; restarts 1 min after a crash |
+| `AI Company OS - watchdog` | `python -m app.watchdog` | every 5 minutes |
+| `AI Company OS - dashboard` (only with `-Dashboard`) | `npm run dev` on 127.0.0.1:3000 | at log-on |
+
+Each task runs hidden through `infra\milestone5\run-service.ps1`, which writes `logs\<name>.log` and
+`logs\<name>.pid` in the repository (git-ignored). No time limit, never two copies of one task.
+
+```
+.\infra\milestone5\install-tasks.ps1 -WhatIf      # show what would be registered
+.\infra\milestone5\install-tasks.ps1 -Start       # register and start (stop the terminal copies first)
+.\infra\milestone5\install-tasks.ps1 -Uninstall   # stop and remove
+Get-ScheduledTask -TaskName "AI Company OS - *" | Select TaskName, State
+```
+
+**Watchdog (self-repair).** Every 5 minutes `app.watchdog` checks and repairs:
+
+| Problem | Repair |
+|---|---|
+| PostgreSQL does not answer | `docker restart ai-company-postgres` |
+| API does not answer on `/health`, or its task is not running | end its process tree, run the task again |
+| worker or scheduler task not running | run the task |
+| `worker.stale`, `worker.none` or `job.held_too_long` | restart the worker; the held job's lease runs out and the next worker resumes it |
+
+Every repair is in the audit log (`watchdog.repaired`, actor `watchdog`). The founder gets a Windows pop-up
+(built-in notifications, and `watchdog.escalated` in the audit log) only when a repair fails, does not
+take, or the same part needed more than 3 repairs within an hour. Then the watchdog leaves that part alone
+for 30 minutes, because repeated repairs point to a bug. The repair history is in
+`logs\watchdog-state.json`, so it works while PostgreSQL is down. `uv run python -m app.watchdog --dry-run`
+shows what it would do. It never touches budgets, approvals, schedules, the pause switch or data.
+
+Same limit as the nightly backup: everything runs only while the founder is signed in and the PC is on.
 
 Running the processes in Docker on the PC instead (needs the image build, a one-off download of the
 Python base image):

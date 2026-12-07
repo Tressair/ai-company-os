@@ -73,7 +73,7 @@ Ordered by value and risk. Each is a small PR.
 
 | # | Directive item | Gap today | Plan |
 |---|---|---|---|
-| 5.3 | D: per-agent pause; agent-level tool permissions | Only a global pause. `agents.permissions` exists but nothing enforces it per action | per-agent `paused` flag checked before each step; the policy gate reads the agent's allowed action types; Operations shows both |
+| 5.3 | D: per-agent pause; agent-level tool permissions | **Done 2026-12-07** (see CHANGELOG): per-agent pause checked before each step (settings row, no migration); the Developer runner's own tools (`write_file`, `run_tests`, `push_remote`) follow the agent's allowed actions; founder edits permissions; Operations shows both | — |
 | 5.4 | B: escalation to the founder | Blocked requests show in the Task Manager, but no escalation item | an `escalation` approval kind (no action, a "read and decide" item) for blocked requests and health alerts; on the Approvals page |
 | 5.5 | A: event-driven workflows | Only cron schedules | events produce jobs through the same idempotent queue (`event:<type>:<id>` keys): vault changed → `brain.sync`; PR merged → follow-up review (read-only) |
 | 5.6 | C: decisions and lessons proposed automatically; department memory layer | Decision and Lesson notes exist; departments have no own layer | a department filter in the memory layers (the `agents.department` column already exists); weekly "lessons" job that proposes, never writes verified knowledge |

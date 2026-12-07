@@ -21,6 +21,7 @@ ROOT_STOPPED = {"review", "done", "failed", "blocked", "plan_review"}
 PLAN_EDITABLE = {"plan_review", "in_progress", "blocked"}  # request states in which the founder may edit the plan
 PLAN_FIELDS = ("agent", "title", "description", "depends_on", "kind", "reviews")
 MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
+RUNNER_ACTION = "runner_tools"  # what a policy.denied record names when the runner itself is not allowed
 MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
 CONTEXT_RESULT_CHARS = 24000  # all earlier-step results together (keeps prompts and cost bounded)
@@ -430,13 +431,18 @@ class Orchestrator:
         root = self.db.get(Task, root_id)
         if root is None or root.status in ROOT_STOPPED:
             return False
+        paused_agents = control.agent_pauses(self.db)
         if root.status == "todo":
+            if "director" in paused_agents:
+                return False  # the Director is paused: the request waits to be planned
             self._plan(root)
             return True
         children = self._children(root_id)
         by_key = {c.step_key: c for c in children}
         for t in children:
             if t.status == "todo" and all(k in by_key and by_key[k].status == "done" for k in t.depends_on):
+                if t.assignee is not None and t.assignee.key in paused_agents:
+                    continue  # this agent is paused: its step waits, other agents' steps may still run
                 self._execute(t, root, by_key)
                 return True
         if children and all(c.status == "done" for c in children):
@@ -482,6 +488,10 @@ class Orchestrator:
 
     def _execute(self, task: Task, root: Task, by_key: dict[str, Task]) -> None:
         agent = task.assignee
+        runner = policy.check_runner(agent)
+        if runner.outcome == "deny":
+            self._deny(task, agent, root, RUNNER_ACTION, runner.reason)
+            return
         if task.action and not self._action_cleared(task, agent, root):
             return
         task.status = "in_progress"
@@ -494,7 +504,8 @@ class Orchestrator:
                 "repo": root.project.repo, "default_branch": root.project.default_branch,
                 "root_id": root.id, "step_key": task.step_key}
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
-                      "model_provider": agent.model_provider, "model_id": agent.model_id}
+                      "model_provider": agent.model_provider, "model_id": agent.model_id,
+                      "permissions": policy.allowed_actions(agent)}
         self.meter.bind(task.id, root.id)
         try:
             if task.kind == "review":
@@ -524,12 +535,7 @@ class Orchestrator:
         atype = task.action.get("type", "")
         d = policy.evaluate(agent, atype)
         if d.outcome == "deny":
-            task.status = "failed"
-            task.result_summary = f"Denied: {d.reason}"
-            self._msg(task, "system", "error", f"Action '{atype}' denied: {d.reason}", to_agent=agent.key)
-            record(self.db, "system", "policy.denied", f"task:{task.id}",
-                   {"action": atype, "agent": agent.key, "reason": d.reason})
-            self._block_root(root, f"'{task.title}' was refused by policy: {d.reason}")
+            self._deny(task, agent, root, atype, d.reason)
             return False
         if d.outcome == "allow":
             return True
@@ -554,6 +560,14 @@ class Orchestrator:
         record(self.db, f"agent:{agent.key}", "approval.requested", f"approval:{approval.id}",
                {"task": task.id, "action": atype, "risk": d.risk})
         return False
+
+    def _deny(self, task: Task, agent: Agent, root: Task, atype: str, reason: str) -> None:
+        task.status = "failed"
+        task.result_summary = f"Denied: {reason}"
+        self._msg(task, "system", "error", f"Action '{atype}' denied: {reason}", to_agent=agent.key)
+        record(self.db, "system", "policy.denied", f"task:{task.id}",
+               {"action": atype, "agent": agent.key, "reason": reason})
+        self._block_root(root, f"'{task.title}' was refused by policy: {reason}")
 
     def _context(self, task: Task, by_key: dict[str, Task]) -> list[dict]:
         """Full results of the steps this task depends on. A review step brings along the work it

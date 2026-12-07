@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-07 — Reboot-proof processes and self-repair (plan steps C1 and C3)
+- `infra/milestone5/install-tasks.ps1`: API, worker and scheduler as Windows scheduled tasks (at log-on, hidden, restart 1 min after a crash, no time limit, one copy each), optional dashboard task, `-WhatIf` and `-Uninstall`. `run-service.ps1` runs each one with its log in `logs\` (git-ignored).
+- New `app.watchdog` (task every 5 minutes): restarts PostgreSQL, the API, the worker or the scheduler when they are down or hung (`worker.stale`, `worker.none`, `job.held_too_long`), audits every repair, and notifies the founder (Windows pop-up, `watchdog.escalated`) only when a repair fails, does not take, or repeats more than 3 times in an hour (then it holds off 30 minutes). Repair history in `logs/watchdog-state.json`, so it works with PostgreSQL down. `--dry-run` changes nothing.
+- Tests: `tests/test_watchdog.py` (15).
+
+## 2026-12-07 — Milestone 5 phase 5.3: per-agent pause and agent tool permissions (branch `claude/project-thread-csj77y`)
+- Per-agent pause: `POST /agents/{key}/pause` (`{"paused": bool, "reason": str}`), founder only, audited (`agent.paused` / `agent.resumed`). Kept in one settings row (`agent_pauses`), so **no migration**. A paused agent starts no new step and gets no model call; a step it is already running finishes. Other agents keep working; a request waits (not blocked) where it needs the paused agent; a paused Director leaves new requests unplanned. Resuming continues the waiting requests (in queue mode: new `request.run` jobs). The global pause still wins.
+- Tool permissions: the Developer's runner (Claude Code) now checks the agent's allowed actions for the tools it uses on its own: no `write_file` = the step is refused before any model call (`policy.denied`, action `runner_tools`, request blocked); no `run_tests` = tests not run, with a note; no `push_remote` = work stays on the local agent branch, nothing pushed, no PR. Planned step actions were already checked (`policy.evaluate`).
+- `PUT /agents/{key}/permissions` (`{"actions": [...]}`): founder only, audited (`agent.permissions_changed`); unknown action types refused; `payment` can never be granted.
+- `GET /ops` lists every agent with pause state and allowed actions (thread and queue mode). Operations page: new **Agents** card with Pause / Resume and a permission editor.
+- Tests: `tests/test_agent_controls.py` (8), queue-mode test in `tests/test_m5_integration.py`, runner test in `tests/test_gitflow.py`. Full suite on SQLite (Linux): 364 passed, 16 skipped (PostgreSQL-only). Dashboard typecheck and build pass; Operations page checked in a browser against a throwaway preview (SQLite, mock agents).
+
 ## 2026-12-06 — Health check catches a hung step; flaky heartbeat tests fixed (branch `m5-health-held-jobs`, draft PR)
 - Review of #25 found that its long-step fix (the lease thread also reports the worker alive) hid a step that never ends: the job stayed leased and the worker looked alive, so no alert fired. New alert `job.held_too_long`: one worker has held a job longer than `job_max_leased_s` (default 2700 s, `--job-max-leased-s`) since claiming it; heartbeats do not reset it; raised even while paused.
 - Migration 0007: `jobs.leased_at` (one nullable column), set at claim and cleared with the lease. `stats()` reports `oldest_leased_s` (real and in-memory queue).

@@ -240,6 +240,15 @@ class AgentPatch(BaseModel):
     status: Literal["active", "inactive"] | None = None
 
 
+class AgentPauseIn(BaseModel):
+    paused: bool
+    reason: str = Field(default="", max_length=500)
+
+
+class AgentPermissionsIn(BaseModel):
+    actions: list[str] = Field(max_length=20)
+
+
 class BudgetIn(BaseModel):
     monthly_usd: float | None = Field(default=None, ge=0, le=10000)
     daily_usd: float | None = Field(default=None, ge=0, le=10000)
