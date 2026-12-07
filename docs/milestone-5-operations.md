@@ -51,6 +51,19 @@ listens on 127.0.0.1 only. Nothing is reachable from the internet.
   (actor `scheduler`).
 - **First start** never back-fills: a schedule the scheduler has never seen starts from "now".
 
+### Event triggers (phase 5.5)
+Besides the clock, the scheduler queues a job when something happens (`app/job_scheduler/events.py`). Each
+trigger ships **switched off** and is turned on in Operations → Event triggers (`POST /ops/event-sources/{key}`):
+
+| Trigger | Job | Notes |
+|---|---|---|
+| `vault-changed` | `brain.sync` | a note was added, changed, moved or deleted; waits until the vault is quiet for `EVENTS_VAULT_QUIET_S` (60 s) |
+| `pr-merged` | `review.merged` | a new merge commit on `origin/main` of `EVENTS_REPO_DIR`; `git fetch` at most every `EVENTS_GIT_INTERVAL_S` (300 s); read-only review, no model |
+
+Same rules as schedules: one job per event (key `event:<trigger>:<id>`), nothing while paused, no back-fill when
+switched on. A merge review that finds something to do (a migration, new dependencies, a contract or safety
+change, a secret-looking file, code without tests) shows under System alerts on the Approvals page.
+
 Check the schedules without starting anything: `uv run python -m app.job_scheduler --check`.
 Run a single tick and see what it did: `uv run python -m app.job_scheduler --once`.
 

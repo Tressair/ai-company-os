@@ -4,6 +4,7 @@ none of them can spend money.
 - brain.sync     re-read the Company-Brain vault (same all-or-nothing sync as `POST /brain/sync`)
 - report.daily   count the last 24 hours (requests, QA verdicts, spend, approvals waiting, failures)
                  and write them to the audit log as `report.daily`; nothing is sent anywhere
+- review.merged  read-only follow-up review of a merged pull request (app/merge_review.py, phase 5.5)
 
 A handler gets a database session and the job payload and returns a result dict. It raises
 `SystemJobError` for a problem a retry cannot fix (the job fails without retrying); any other
@@ -22,6 +23,7 @@ from ..models import Approval, AuditLog, ModelUsage, Task, utcnow
 
 BRAIN_SYNC = "brain.sync"
 REPORT_DAILY = "report.daily"
+REVIEW_MERGED = "review.merged"
 
 
 class SystemJobError(Exception):
@@ -61,4 +63,10 @@ def report_daily(db: Session, payload: dict[str, Any], actor: str) -> dict[str, 
 HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = {
     BRAIN_SYNC: brain_sync,
     REPORT_DAILY: report_daily,
+    REVIEW_MERGED: lambda db, payload, actor: _review_merged(db, payload, actor),
 }
+
+
+def _review_merged(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from ..merge_review import review_merge
+    return review_merge(db, payload, actor)

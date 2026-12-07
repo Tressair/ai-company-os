@@ -6,6 +6,7 @@ writes anything (no audit event, no health snapshot).
 
 Write side (founder only, every action audited):
 - switch a schedule on or off (schedules ship disabled);
+- switch an event source on or off (phase 5.5; they ship disabled too);
 - cancel a job that has not started (a running job is never cut off mid-step: use the pause);
 - emergency stop: pause switch on + every queued job cancelled. A running job finishes the step it
   is on, starts no new step or model call, and then follows WORKER_PAUSE_POLICY.
@@ -25,7 +26,7 @@ from . import control, policy
 from .audit import record
 from .config import settings
 from .job_contract import JobState
-from .models import Agent
+from .models import Agent, AuditLog
 
 RECENT_JOBS = 40
 
@@ -101,6 +102,7 @@ def status(db: Session) -> dict[str, Any]:
                          "missed_run_policy": s.missed_run_policy, "last_run_at": _iso(store.last_run_at(s.key)),
                          "next_run_at": _next_run(s.cron, s.tz, now) if s.enabled else None}
                         for s in store.list()]
+    out["event_sources"] = event_sources(db)
     rows = db.scalars(select(JobRow).order_by(JobRow.id.desc()).limit(RECENT_JOBS)).all()
     out["jobs"] = [{"id": r.id, "kind": r.kind, "state": r.state, "payload": r.payload,
                     "attempts": r.attempts, "max_attempts": r.max_attempts, "due_at": _iso(r.due_at),
@@ -123,6 +125,36 @@ def set_schedule(db: Session, key: str, enabled: bool, actor: str) -> dict[str, 
            {"kind": s.kind, "cron": s.cron, "tz": s.tz})
     db.commit()
     return {"key": s.key, "enabled": s.enabled}
+
+
+EVENT_SOURCE_INFO = {
+    "vault-changed": ("brain.sync", "A note in the Company-Brain vault was added, changed, moved or deleted "
+                                    "(after a quiet minute)"),
+    "pr-merged": ("review.merged", "A pull request was merged into the default branch: read-only review, no model"),
+}
+
+
+def event_sources(db: Session) -> list[dict[str, Any]]:
+    from .job_scheduler.events import SOURCES, SettingsEventStore
+    enabled = SettingsEventStore(_sf(db)).enabled()
+    out = []
+    for key in SOURCES:
+        last = db.scalar(select(AuditLog.ts).where(AuditLog.action == "event.enqueued",
+                                                   AuditLog.target == f"event_source:{key}")
+                         .order_by(AuditLog.id.desc()).limit(1))
+        kind, text = EVENT_SOURCE_INFO[key]
+        out.append({"key": key, "kind": kind, "description": text, "enabled": enabled.get(key, False),
+                    "last_event_at": _iso(last)})
+    return out
+
+
+def set_event_source(db: Session, key: str, enabled: bool, actor: str) -> dict[str, Any]:
+    _require(db)
+    from .job_scheduler.events import set_enabled
+    set_enabled(db, key, enabled)  # KeyError for an unknown source
+    record(db, actor, "event_source.enabled" if enabled else "event_source.disabled", f"event_source:{key}", {})
+    db.commit()
+    return {"key": key, "enabled": enabled}
 
 
 def cancel_job(db: Session, job_id: int, actor: str, reason: str = "") -> dict[str, Any]:

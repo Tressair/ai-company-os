@@ -1,7 +1,8 @@
 """System escalations (Milestone 5, phase 5.4): what the founder must read and decide that is not tied to a
 request. Blocked requests are escalated as approvals (`escalation` items, see Orchestrator._escalate); this
-module covers the system side: repairs the watchdog could not make (`watchdog.escalated`) and health
-alerts written by the health check (`health.alert`).
+module covers the system side: repairs the watchdog could not make (`watchdog.escalated`), health
+alerts written by the health check (`health.alert`) and merged pull requests whose follow-up review found
+something to do (`review.flagged`, phase 5.5).
 
 They are read from the audit log, so nothing new is stored except which ones the founder acknowledged
 (one settings row, no migration). Acknowledging only hides an item; the audit log keeps everything.
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from .audit import record
 from .models import AuditLog, Setting, as_utc, utcnow
 
-ACTIONS = ("watchdog.escalated", "health.alert")
+ACTIONS = ("watchdog.escalated", "health.alert", "review.flagged")
 ACK_KEY = "escalations_acknowledged"
 WINDOW = timedelta(days=7)
 MAX_ACKS = 500

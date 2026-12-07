@@ -1,6 +1,6 @@
 """Scheduler process: `uv run python -m app.job_scheduler` (from services/api).
 
-    --once           run one tick and exit (prints the result as JSON)
+    --once           run one tick (schedules and event sources) and exit (prints the result as JSON)
     --interval 60    seconds between ticks (default 60)
     --check          only validate the enabled/disabled schedules' cron expressions, enqueue nothing
 
@@ -51,10 +51,15 @@ def main(argv: list[str] | None = None) -> int:
     created = ensure_default_schedules(rt.session_factory)  # created disabled; the founder turns them on
     if created:
         log.info("default schedules created (disabled): %s", ", ".join(created))
-    sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, audit_events(rt.session_factory))
+    emit = audit_events(rt.session_factory)
+    sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, emit)
+    from .events import EventWatcher, SettingsEventStore, default_sources
+    watcher = EventWatcher(rt.queue, default_sources(), SettingsEventStore(rt.session_factory), rt.is_paused, emit)
 
     if a.once:
-        print(json.dumps(sched.tick().as_dict(), indent=2))
+        out = sched.tick().as_dict()
+        out["events"] = watcher.tick().as_dict()  # added key; the schedule fields stay where they were
+        print(json.dumps(out, indent=2))
         return 0
 
     stop = threading.Event()
@@ -69,6 +74,12 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("tick %s", json.dumps(r.as_dict()))
         except Exception:  # keep running: a database blip must not kill the 24/7 process
             log.exception("tick failed; retrying next interval")
+        try:  # separate, so a failing event source can never stop the schedules (or the other way round)
+            e = watcher.tick()
+            if e.enqueued or e.errors:
+                log.info("events %s", json.dumps(e.as_dict()))
+        except Exception:
+            log.exception("event tick failed; retrying next interval")
         stop.wait(a.interval)
     log.info("scheduler stopped")
     return 0

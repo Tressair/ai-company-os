@@ -5,6 +5,7 @@
                 never while the global pause is on
 - health.py     worker heartbeat staleness and queue growth -> alert (audit event + JSON, exit code)
 - drill.py      checks used by the PostgreSQL restore drill (infra/milestone5/)
+- events.py     event-driven jobs (phase 5.5): vault changed -> brain.sync, PR merged -> review.merged
 - store.py      schedule / cursor / heartbeat interfaces and the default (disabled) schedules
 - wiring.py     connects everything to the real database and Lane 1's queue
 

@@ -197,8 +197,10 @@ token when that step comes up; merge #34 after the confirmation run.
    restarts API, worker and scheduler on current `main`; re-registering should also enable the watchdog task
    again, first run 10 min later: check with `Get-ScheduledTask`), make sure only one copy of each runs, and check `logs\watchdog.log` after the first run.
 2. Switch on `daily-report` in Operations.
-3. Merge #34 (talk time) once its CI is green on current `main`.
-4. Phase 5.4 (escalations), then 5.5–5.8, one PR each.
+3. (Done: talk time reached `main` through #41, #43 and #45; turning it on live waits for the founder's caps and model choice.)
+4. (5.4 escalations merged in #44.) Phase 5.5 (event-driven jobs) is in its own PR. After it merges and the scheduler
+   and worker restart on it, the founder can switch on the two triggers in Operations → Event triggers (both ship off).
+   Then 5.6–5.8, one PR each.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No

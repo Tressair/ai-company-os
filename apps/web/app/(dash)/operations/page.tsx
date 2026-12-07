@@ -40,6 +40,7 @@ export default function OperationsPage() {
           <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
+          {s.queue_installed && <EventSources s={s} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
         </div>
       )}
@@ -253,9 +254,40 @@ function Schedules({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
   );
 }
 
+function EventSources({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
+  const act = useAction();
+  const sources = s.event_sources ?? [];
+  return (
+    <Card title="Event triggers" className="lg:col-span-2">
+      <p className="mb-2 text-xs text-slate-400">A job when something happens, checked by the scheduler every minute. Each starts switched off; switching one on only takes a baseline, nothing from before is replayed. No model call, no cost.</p>
+      {sources.length === 0 ? <Empty>No event triggers in this version.</Empty> : (
+        <table className="w-full text-sm [&_td]:pr-4 [&_th]:pr-4 [&_th]:font-normal [&_td:last-child]:pr-0">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Trigger</th><th>Last event</th><th /></tr></thead>
+          <tbody>
+            {sources.map((x) => (
+              <tr key={x.key} className="border-t border-white/5">
+                <td className="py-2"><div className="text-white">{x.key} <span className="text-xs text-slate-500">→ {x.kind}</span></div><div className="text-xs text-slate-500">{x.description}</div></td>
+                <td className="text-xs text-slate-400">{x.last_event_at ? timeAgo(x.last_event_at) : "never"}</td>
+                <td className="text-right">
+                  <Button variant={x.enabled ? "ghost" : "good"} busy={act.busy} onClick={() => act.run(async () => {
+                    await api(`/ops/event-sources/${encodeURIComponent(x.key)}`, { method: "POST", json: { enabled: !x.enabled } });
+                    onDone();
+                  })}>{x.enabled ? "Switch off" : "Switch on"}</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="mt-2"><ErrorNote error={act.error} /></div>
+    </Card>
+  );
+}
+
 function jobLabel(j: OpsJob): string {
-  const p = j.payload as { root_id?: number; schedule_key?: string };
+  const p = j.payload as { root_id?: number; schedule_key?: string; event_source?: string; pr?: number | null };
   if (j.kind === "request.run" && p.root_id) return `request #${p.root_id}`;
+  if (p.event_source) return `${j.kind} (${p.event_source}${p.pr ? ` #${p.pr}` : ""})`;
   return p.schedule_key ? `${j.kind} (${p.schedule_key})` : j.kind;
 }
 

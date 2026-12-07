@@ -102,11 +102,12 @@ function ApprovalCard({ a, onDone }: { a: Approval; onDone: () => void }) {
 const SYS_LABEL: Record<string, string> = {
   "watchdog.escalated": "Self-repair needs you",
   "health.alert": "Health alert",
+  "review.flagged": "Merged PR needs a follow-up",
 };
 
 function SystemAlerts() {
   const list = useLiveData(() => api<SystemEscalation[]>("/escalations/system"),
-    (e) => e.action === "watchdog.escalated" || e.action === "health.alert" || e.action === "escalation.acknowledged", []);
+    (e) => e.action in SYS_LABEL || e.action === "escalation.acknowledged", []);
   const act = useAction();
   if (!list.data?.length) return <ErrorNote error={list.error} />;
 
@@ -120,7 +121,7 @@ function SystemAlerts() {
   return (
     <Card className="mb-4 border-amber-400/30">
       <div className="text-base font-medium text-white">System alerts</div>
-      <p className="mt-1 text-xs text-slate-400">Things the self-repair could not fix on its own, and health alerts from the last 7 days. Acknowledge hides an alert; the activity log keeps it.</p>
+      <p className="mt-1 text-xs text-slate-400">Things the self-repair could not fix on its own, health alerts, and merged pull requests that need a step from you (a migration, new dependencies…), from the last 7 days. Acknowledge hides an alert; the activity log keeps it.</p>
       <ul className="mt-3 space-y-3">
         {list.data.map((s) => (
           <li key={s.id} className="rounded-lg border border-white/10 p-3">

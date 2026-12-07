@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     tressair_status_file: Path | None = None
     session_days: int = 7  # how long a dashboard sign-in lasts
     events_poll_s: float = 1.0  # live event stream checks the audit log this often
+    # Event-driven jobs (phase 5.5, app/job_scheduler/events.py); each source is switched on in Operations
+    events_vault_quiet_s: int = 60      # vault-changed waits until no note changed for this long
+    events_repo_dir: Path = PROJECT_ROOT  # pr-merged reads merges of this git checkout's origin (fetch only)
+    events_repo_branch: str = "main"
+    events_git_interval_s: int = 300    # pr-merged runs `git fetch` at most this often
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
