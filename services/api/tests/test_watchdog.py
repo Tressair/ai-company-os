@@ -219,6 +219,34 @@ def test_start_times_come_from_the_runner_pid_files(tmp_path, monkeypatch):
     assert abs(datetime.now(timezone.utc) - started["api"]) < timedelta(minutes=1)
 
 
+# ---- a replaced worker's stale entry: no repair loop -------------------------------------------------
+
+@pytest.mark.parametrize("alerts, expected", [
+    ([{"code": "worker.stale", "worker": "old-1"}], []),
+    ([{"code": "worker.stale"}, {"code": "job.held_too_long"}], ["worker"]),
+    ([{"code": "worker.none"}], ["worker"]),
+])
+def test_stale_entry_of_a_replaced_worker_needs_no_repair(alerts, expected):
+    assert [r.component for r in plan_repairs(obs(alerts=alerts, worker_alive=True))] == expected
+
+
+def test_stale_worker_with_no_live_worker_is_still_repaired():
+    assert [r.component for r in plan_repairs(obs(alerts=[{"code": "worker.stale"}], worker_alive=False))] == ["worker"]
+
+
+def test_ending_a_worker_does_not_start_a_repair_loop():
+    # the old worker's entry stays stale for 15 min (until health lists it as gone), longer than the grace
+    clock, st = Clock(), MemStore()
+    a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=False), obs()])
+    run_once(a, st, now=clock)
+    assert a.repairs == ["worker"]
+    for _ in range(4):
+        clock.now += timedelta(minutes=5)
+        a = FakeActions([obs(alerts=[{"code": "worker.stale", "worker": "w-1"}], worker_alive=True)])
+        r = run_once(a, st, now=clock)
+        assert a.repairs == [] and r.ok and a.notes == []
+
+
 # ---- boot grace and late children (first live install, 2026-12-07) --------------------------------
 
 def test_after_a_boot_every_part_counts_as_just_started(tmp_path, monkeypatch):

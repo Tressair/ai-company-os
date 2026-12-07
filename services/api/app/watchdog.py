@@ -60,6 +60,9 @@ class Observation:
     running: dict[str, bool]  # task name -> running (api, worker, scheduler)
     alerts: list[dict[str, Any]] = field(default_factory=list)
     started: dict[str, datetime] = field(default_factory=dict)  # task part -> when its runner last started
+    # Some worker sent a heartbeat within the stale limit. Then a `worker.stale` alert is the leftover of a
+    # worker that was ended and already replaced (it stays stale until health lists it as gone, 15 min).
+    worker_alive: bool | None = None
 
 
 @dataclass
@@ -78,6 +81,10 @@ def plan_repairs(obs: Observation) -> list[Repair]:
     if not obs.running.get("scheduler", True):
         out.append(Repair("scheduler", "scheduler task not running"))
     codes = sorted({a.get("code") for a in obs.alerts} & WORKER_ALERTS)
+    if obs.worker_alive:
+        # Restarting the live worker would not clear a replaced worker's stale entry, only add one more
+        # (2026-12-07: the entry outlives STARTUP_GRACE, so every later run restarted the worker again).
+        codes = [c for c in codes if c != "worker.stale"]
     if not obs.running.get("worker", True):
         out.append(Repair("worker", "worker task not running"))
     elif codes and obs.db_ok:
@@ -291,14 +298,16 @@ class WindowsActions:
         running = {k: self._task_running(v) for k, v in TASKS.items()}
         alerts: list[dict[str, Any]] = []
         if db_ok:
-            from .job_scheduler.health import evaluate
+            from .job_scheduler.health import Thresholds, evaluate
             from .job_scheduler.wiring import paused_reader
             from .job_scheduler.store import SettingsHeartbeatStore
             from .job_queue import SqlJobQueue
             report = evaluate(SqlJobQueue(self._sf).stats(), SettingsHeartbeatStore(self._sf).last_seen(),
                               datetime.now(timezone.utc), paused_reader(self._sf)())
             alerts = report.alerts
-        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started())
+            worker_alive = any(age <= Thresholds.worker_stale_s for age in report.workers.values())
+        return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started(),
+                           worker_alive=worker_alive)
 
     def repair(self, component: str) -> None:
         if component == "postgres":

@@ -129,7 +129,7 @@ Get-ScheduledTask -TaskName "AI Company OS - *" | Select TaskName, State
 | PostgreSQL does not answer | `docker restart ai-company-postgres` |
 | API does not answer on `/health`, or its task is not running | end its process tree, run the task again |
 | worker or scheduler task not running | run the task |
-| `worker.stale`, `worker.none` or `job.held_too_long` | restart the worker; the held job's lease runs out and the next worker resumes it |
+| `worker.stale`, `worker.none` or `job.held_too_long` | restart the worker (`worker.stale` only when no other worker is alive: a replaced worker's entry stays stale for 15 min); the held job's lease runs out and the next worker resumes it |
 
 Every repair is in the audit log (`watchdog.repaired`, actor `watchdog`). The founder gets a Windows pop-up
 (built-in notifications, and `watchdog.escalated` in the audit log) only when a repair fails, does not

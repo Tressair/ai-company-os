@@ -32,9 +32,24 @@ Set-Location $dir
 $pidFile = Join-Path $logs "$Name.pid"
 Set-Content -Path $pidFile -Value $PID -Encoding ascii
 "==== $(Get-Date -Format o) start $Name (runner pid $PID) ====" | Out-File -Append -Encoding utf8 $log
+# Output goes straight to the log file through cmd.exe's own redirection. Not `& $exe @argv *>> $log`:
+# in Windows PowerShell 5.1 with ErrorActionPreference 'Stop' the program's first stderr line (Python
+# logs to stderr) becomes a terminating error, so nothing reached the log and the program was left
+# writing to a pipe nobody read; the API then stopped answering (2026-12-07).
+$env:PYTHONUNBUFFERED = '1'        # lines reach the log as they are written
+$env:PYTHONIOENCODING = 'utf-8'    # the log stays UTF-8 (only the standard streams; the app is unchanged)
+function Format-CmdArg([string]$s) { if ($s -match '[\s&|<>^"]') { '"' + ($s -replace '"', '""') + '"' } else { $s } }
+$line = ((@($exe) + $argv) | ForEach-Object { Format-CmdArg $_ }) -join ' '
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$psi.Arguments = '/d /s /c "' + $line + ' >> "' + $log + '" 2>&1"'
+$psi.WorkingDirectory = $dir
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
 try {
-    & $exe @argv *>> $log
-    $code = $LASTEXITCODE
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    $code = $proc.ExitCode
 } finally {
     if ((Get-Content $pidFile -ErrorAction SilentlyContinue) -eq "$PID") { Remove-Item $pidFile -ErrorAction SilentlyContinue }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Scheduled tasks: output reaches the logs; watchdog repair loop fixed
+- `infra/milestone5/run-service.ps1`: each process now writes straight into `logs\<name>.log` through cmd.exe's own redirection (`PYTHONUNBUFFERED=1`, `PYTHONIOENCODING=utf-8`). Before, `& $exe @argv *>> $log` under `$ErrorActionPreference = 'Stop'` turned the program's first stderr line into a terminating error in Windows PowerShell 5.1: nothing reached the logs, the runner ended and the program kept writing to a pipe nobody read. On the PC the API task then stopped answering (18:42–18:59) and the worker stopped sending heartbeats.
+- `app/watchdog.py`: a `worker.stale` alert no longer restarts the worker while another worker is alive (the alert is then the leftover entry of a replaced worker, stale for up to 15 minutes; restarting only added one more, so the watchdog repaired the worker every run and escalated). The entry outlives the 10-minute startup grace of PR #46, so this is still needed with it.
+- Tests: `tests/test_watchdog.py` (+5).
+
 ## 2026-12-07 — Milestone 5 phase 5.4: escalations to the founder
 - A blocked request (failed step, refused action, expired approval, budget or step limit) now raises one pending `escalation` item on the Approvals page (`risk: info`, 30-day expiry, audited `escalation.raised`). One per request: a second block while it is open only updates the reason. **No migration** (uses the approvals table).
 - Deciding it: **Retry** (approve) resumes the request like `POST /tasks/{id}/resume`; **Close request** (reject) marks it failed ("Closed by the founder", audited `request.closed`). Resuming from the Task Manager closes the open item. An expired escalation never fails the request; it stays blocked and can still be resumed.
