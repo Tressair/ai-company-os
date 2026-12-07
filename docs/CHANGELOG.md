@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Milestone 5 phase 5.4: escalations to the founder
+- A blocked request (failed step, refused action, expired approval, budget or step limit) now raises one pending `escalation` item on the Approvals page (`risk: info`, 30-day expiry, audited `escalation.raised`). One per request: a second block while it is open only updates the reason. **No migration** (uses the approvals table).
+- Deciding it: **Retry** (approve) resumes the request like `POST /tasks/{id}/resume`; **Close request** (reject) marks it failed ("Closed by the founder", audited `request.closed`). Resuming from the Task Manager closes the open item. An expired escalation never fails the request; it stays blocked and can still be resumed.
+- System side: `GET /escalations/system` lists failed or repeated self-repairs (`watchdog.escalated`) and health alerts (`health.alert`) from the last 7 days; `POST /escalations/system/{audit_id}/acknowledge` hides one (settings row `escalations_acknowledged`, audited `escalation.acknowledged`; the audit log keeps everything). Shown as a **System alerts** card on the Approvals page.
+- Reliability test kept valid: its driver decides only action approvals (never escalations), and its check ignores escalation items, so blocked variants still end blocked.
+- Closing a request also withdraws its other pending action approvals, and a late rejection never reopens a closed request. Acknowledged alerts are filtered before the list limit. The sidebar badge counts new escalations.
+- Tests: `tests/test_escalations.py` (10); `test_approval_expires` and `test_payment_is_always_refused` now expect the escalation item (still never a payment approval).
+
 ## 2026-12-07 — Talk time: Claude and ChatGPT hold a conversation (PR #34)
 - New `app/conversation.py`: the founder gives a topic and Claude and ChatGPT take turns (2–12, default 6), each answering the transcript so far. Stops when both say done, at the turn limit or at the first error, keeping the turns it has.
 - `POST /conversations`, `GET /conversations` (history from the audit log, `conversation.held`), CLI `uv run python -m app.cli talk "<topic>" [turns]`.

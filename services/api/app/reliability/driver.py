@@ -290,7 +290,9 @@ class Driver:
             self.fault("approvals", "error", error=str(e)[:200])
             return
         n = 0
-        for a in sorted(pending, key=lambda a: a["id"]):
+        # escalations (phase 5.4) are the founder's read-and-decide items for blocked requests; the test
+        # leaves them alone so blocked variants stay blocked and only real action approvals are decided
+        for a in sorted((a for a in pending if a.get("action_type") != "escalation"), key=lambda a: a["id"]):
             decision = "approve" if self.decisions % 2 == 0 else "reject"
             self.decisions += 1
             with self.sf() as db:

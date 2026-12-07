@@ -75,7 +75,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const pending = useLiveData(
     () => api<Approval[]>("/approvals"),
-    (e) => e.action.startsWith("approval."),
+    (e) => e.action.startsWith("approval.") || e.action === "escalation.raised" || e.action === "request.resumed",
   );
   const count = pending.data?.length ?? 0;
 

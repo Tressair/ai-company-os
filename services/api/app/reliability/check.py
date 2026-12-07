@@ -324,7 +324,8 @@ def evaluate(out: Path, database_url: str) -> list[Result]:
         reqs = [x for x in ledger if x["type"] == "request"]
         decisions = {x["root_id"]: x["decision"] for x in ledger if x["type"] == "decision"}
         pending_roots = {r["root_id"] for r in q(
-            "SELECT t.root_id FROM approvals a JOIN tasks t ON t.id = a.task_id WHERE a.status = 'pending'")}
+            "SELECT t.root_id FROM approvals a JOIN tasks t ON t.id = a.task_id "
+            "WHERE a.status = 'pending' AND a.action_type <> 'escalation'")}
         probs = []
         for x in reqs:
             rid = x["root_id"]

@@ -73,6 +73,15 @@ export interface TaskDetail extends Task {
   approvals: Approval[];
 }
 
+export interface SystemEscalation {
+  id: number;
+  action: string;
+  target: string;
+  details: Record<string, unknown>;
+  created_at: string;
+  acknowledged: boolean;
+}
+
 export interface AuditEvent {
   id: number;
   ts: string;

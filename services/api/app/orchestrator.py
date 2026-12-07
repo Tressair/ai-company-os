@@ -21,6 +21,8 @@ ROOT_STOPPED = {"review", "done", "failed", "blocked", "plan_review"}
 PLAN_EDITABLE = {"plan_review", "in_progress", "blocked"}  # request states in which the founder may edit the plan
 PLAN_FIELDS = ("agent", "title", "description", "depends_on", "kind", "reviews")
 MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
+ESCALATION_ACTION = "escalation"  # a "read and decide" item for the founder: no action runs on approval itself
+ESCALATION_TTL_DAYS = 30  # an unanswered escalation just expires; the request stays blocked
 RUNNER_ACTION = "runner_tools"  # what a policy.denied record names when the runner itself is not allowed
 MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
@@ -115,6 +117,29 @@ class Orchestrator:
         root.status = "blocked"
         self._msg(root, "director", "error", f"Blocked: {reason}", to_agent="founder")
         record(self.db, "agent:director", "task.blocked", f"task:{root.id}", {"reason": reason})
+        self._escalate(root, reason)
+
+    def _escalate(self, root: Task, reason: str) -> None:
+        """Phase 5.4: a blocked request becomes one item on the Approvals page. Approve = retry it
+        (same as Resume); reject = close it. One pending escalation per request."""
+        pending = self.db.scalar(select(Approval).where(
+            Approval.task_id == root.id, Approval.action_type == ESCALATION_ACTION, Approval.status == "pending"))
+        if pending is not None:
+            pending.details = {**pending.details, "reason": reason[:1000]}
+            return
+        esc = Approval(task_id=root.id, requested_by="director", action_type=ESCALATION_ACTION, risk="info",
+                       details={"kind": "request.blocked", "request": root.title, "reason": reason[:1000]},
+                       expires_at=utcnow() + timedelta(days=ESCALATION_TTL_DAYS))
+        self.db.add(esc)
+        self.db.flush()
+        record(self.db, "agent:director", "escalation.raised", f"approval:{esc.id}",
+               {"request": root.id, "reason": reason[:300]})
+
+    def _close_escalations(self, root: Task, actor: str, note: str) -> None:
+        for a in self.db.scalars(select(Approval).where(
+                Approval.task_id == root.id, Approval.action_type == ESCALATION_ACTION,
+                Approval.status == "pending")):
+            a.status, a.decided_by, a.decided_at, a.note = "approved", actor, utcnow(), note
 
     # ---------- public API ----------
     def submit_request(self, project: Project, text: str, actor: str = "founder", review_plan: bool = False) -> Task:
@@ -158,6 +183,8 @@ class Orchestrator:
         approval.note = note
         if approval.action_type == MEMORY_ACTION:
             return self._decide_memory(approval, actor, note)
+        if approval.action_type == ESCALATION_ACTION:
+            return self._decide_escalation(approval, actor, note)
         task = approval.task
         root = self.db.get(Task, task.root_id)
         record(self.db, actor, "approval.decided", f"approval:{approval.id}",
@@ -170,10 +197,39 @@ class Orchestrator:
             task.status = "failed"
             task.result_summary = f"Rejected by founder. {note}".strip()
             self._msg(task, actor, "error", task.result_summary, to_agent=task.assignee_key)
-            self._block_root(root, f"'{task.title}' was rejected by the founder.")
+            if root.status not in ("failed", "done"):  # never reopen a closed or finished request
+                self._block_root(root, f"'{task.title}' was rejected by the founder.")
         self.db.commit()
         if approval.status == "approved":
             self._launch(root.id)
+        return approval
+
+    def _decide_escalation(self, approval: Approval, actor: str, note: str) -> Approval:
+        """Approve = retry the blocked request (Resume). Reject = close it for good (status failed)."""
+        root = approval.task
+        record(self.db, actor, "approval.decided", f"approval:{approval.id}",
+               {"decision": approval.status, "task": root.id, "action": ESCALATION_ACTION, "note": note})
+        if root.status != "blocked":  # already resumed, closed or finished some other way
+            approval.note = (note + f" (request was already '{root.status}')").strip()
+            self.db.commit()
+            return approval
+        if approval.status == "approved":
+            self.db.flush()
+            self.resume(root.id, actor=actor, note=note or "retried from the escalation")
+        else:
+            root.status = "failed"
+            root.result_summary = f"Closed by the founder. {note}".strip()
+            # a closed request takes nothing further: its other pending action approvals go with it
+            for other in self.db.scalars(select(Approval).join(Task, Task.id == Approval.task_id).where(
+                    Task.root_id == root.id, Approval.status == "pending",
+                    Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))):
+                other.status, other.decided_by, other.decided_at = "rejected", actor, utcnow()
+                other.note = "request closed by the founder"
+                if other.task.status not in ("done", "failed"):
+                    other.task.status = "failed"
+            self._msg(root, actor, "instruction", root.result_summary, to_agent="director")
+            record(self.db, actor, "request.closed", f"task:{root.id}", {"note": note})
+            self.db.commit()
         return approval
 
     def _decide_memory(self, approval: Approval, actor: str, note: str) -> Approval:
@@ -201,7 +257,7 @@ class Orchestrator:
         now = utcnow()
         count = 0
         for a in list(self.db.scalars(select(Approval).where(Approval.status == "pending"))):
-            if as_utc(a.expires_at) <= now and a.action_type == MEMORY_ACTION:
+            if as_utc(a.expires_at) <= now and a.action_type in (MEMORY_ACTION, ESCALATION_ACTION):
                 # an unanswered proposal just stays an unapproved assumption in Proposals/
                 a.status, a.decided_by, a.decided_at = "expired", "system", now
                 record(self.db, "system", "approval.expired", f"approval:{a.id}", {"task": a.task_id})
@@ -241,6 +297,7 @@ class Orchestrator:
                 t.status, t.attempts = "todo", 0
                 retried.append(t.id)
         root.status = "in_progress" if children else "todo"
+        self._close_escalations(root, actor, f"resumed. {note}".strip())
         self._msg(root, actor, "instruction", f"Resumed by founder. {note}".strip(), to_agent="director")
         record(self.db, actor, "request.resumed", f"task:{root.id}",
                {"retried_tasks": retried, "redo": sorted(redo), "note": note})
@@ -540,7 +597,7 @@ class Orchestrator:
         if d.outcome == "allow":
             return True
         approvals = list(self.db.scalars(select(Approval).where(  # memory-note approvals never clear an action
-            Approval.task_id == task.id, Approval.action_type != MEMORY_ACTION)))
+            Approval.task_id == task.id, Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))))
         if any(a.status == "approved" for a in approvals):
             return True
         if any(a.status == "pending" for a in approvals):

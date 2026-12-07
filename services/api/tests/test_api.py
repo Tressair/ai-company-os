@@ -131,7 +131,8 @@ def test_approval_expires(client, db):
     approval = db.scalars(select(Approval)).one()
     approval.expires_at = utcnow() - timedelta(minutes=1)
     db.commit()
-    assert client.get("/approvals").json() == []
+    # the expired approval blocks the request, which becomes one escalation for the founder (phase 5.4)
+    assert [a["action_type"] for a in client.get("/approvals").json()] == ["escalation"]
     expired = client.get("/approvals", params={"status": "expired"}).json()
     assert len(expired) == 1
     assert client.get(f"/tasks/{root['id']}").json()["status"] == "blocked"
@@ -141,7 +142,8 @@ def test_payment_is_always_refused(client):
     root = submit(client, "Build it [mock:payment]")
     assert subtasks(client, root["id"])["pay"]["status"] == "failed"
     assert client.get(f"/tasks/{root['id']}").json()["status"] == "blocked"
-    assert client.get("/approvals").json() == []
+    # never an approval for the payment itself; only the blocked request is escalated (phase 5.4)
+    assert [a["action_type"] for a in client.get("/approvals").json()] == ["escalation"]
     assert "policy.denied" in audit_actions(client)
 
 
