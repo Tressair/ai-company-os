@@ -4,7 +4,7 @@ _Read this first in a new session, then resume from "Exact next step". Update it
 
 ## Last verified checkpoint
 - **Date:** 2026-12-07
-- **`main`:** `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
+- **`main`:** `6efd4d0` = #38 (handoff) on top of `8549f2f` = #37 (reboot-proof processes, watchdog), #36 (phase 5.3) and #33 (directive v3.0), merged
   by the founder 2026-12-07 18:04–18:17 local, on top of `d54060b` = #35 (C2 brain-sync fix, full run record) on top of
   `3ac89a1` = #32 (handoff) on top of `760c7bf` = #31 (checker S1/C2 fixes) on top of `702e631` = #28 (reliability driver fixes), #29 (dry-run checker / timings) and #23 (go-live docs)
   merged on top of `15d0380` (#27). Earlier: #22 = Milestone 5 code.
@@ -90,6 +90,18 @@ _Read this first in a new session, then resume from "Exact next step". Update it
       **Not covered:** #36 (phase 5.3) and #37 (watchdog) were merged during this dry run; it tested `d54060b`
       without them. The live stack stayed healthy (`/ops` after the run: health ok, no alerts) and was not
       restarted; the main checkout is at `d54060b`.
+  13. **Live stack updated to `main` `6efd4d0` (#36 phase 5.3, #37 watchdog) on the founder's yes, 2026-12-07
+      18:29–18:36 local.** Before: `/ops` health ok, queue empty (nothing leased); no dependency or migration
+      changes (`uv sync --locked` changed nothing); every live agent already holds the permission #36 now requires
+      for its runner (developer: `read, write_file, run_tests, push_remote, deploy`), so no agent is refused.
+      Backup `backups\aico_2026-12-07_182903.dump`, 768,614 bytes, `pg_restore -l` reads 150 entries.
+      Main checkout fast-forwarded `d54060b` → `6efd4d0` (the founder's own uncommitted files untouched).
+      Restarted in the Terminal-panel tabs: API on 8010 (its old copy waited on an open dashboard connection after
+      Ctrl+C, so its tab was closed and a new "aico API 8010" tab opened), worker (stopped cleanly, now
+      `CoreBookR5-17068`), scheduler (stopped cleanly at its next tick). After: `/ops` `queue` mode, health ok,
+      no alerts, worker seen 6 s before, the new per-agent list shows all six agents, none paused;
+      `worker_runtime --check` ok; dashboard `/operations` HTTP 200. The #37 scheduled tasks and watchdog are
+      **not** installed: only the nightly backup task exists; API, worker and scheduler still run in terminal tabs.
 
 ## Test results at this checkpoint
 | Suite | Result |
@@ -155,10 +167,10 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
    host, pause policy, alerts, schedules).
 
 ## Exact next step
-The 24-hour test is passed and counted (checkpoint items 11–12). The main checkout is at `d54060b` (the live
-stack was not restarted); `main` is at `8549f2f` (#36, #37). Updating the live stack to it is the founder's call (pull, then restart
-API, worker and scheduler; #37 adds `infra/milestone5/install-tasks.ps1`). Phases 5.4–5.8 wait for the founder's
-go-ahead.
+The 24-hour test is passed and counted (checkpoint items 11–12) and the live stack runs `main` `6efd4d0`
+(item 13). Founder decides whether to move the processes to the #37 scheduled tasks and watchdog
+(`infra\milestone5\install-tasks.ps1 -WhatIf`, then `-Start` after stopping the terminal copies; see
+docs/milestone-5-operations.md). Phases 5.4–5.8 wait for the founder's go-ahead.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. Draft PRs only; never merge unless the founder allows one specific merge (as for #22). No
