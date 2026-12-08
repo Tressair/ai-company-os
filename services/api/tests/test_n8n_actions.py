@@ -123,6 +123,28 @@ def test_runner_posts_only_to_the_listed_webhook_with_the_secret(connected):
     assert len(hook.requests) == 1
 
 
+def test_runner_never_retries_a_run_that_may_have_started(connected):
+    from app.adapters import AdapterError
+    agent = {"key": "automation", "workflows": {"trend-scout": {"name": "Trend scout", "webhook_path": "trend-scout"}}}
+    task = {"action": {"type": "trigger_workflow", "workflow": "trend-scout"}}
+
+    def runner(handler):
+        return N8nRunner(settings=connected, http=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    def timeout(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    def refused(request):
+        raise httpx.ConnectError("down", request=request)
+    with pytest.raises(NonRetryableError, match="may have run"):
+        runner(timeout).execute(agent, task, [])
+    with pytest.raises(NonRetryableError, match="may have started"):
+        runner(Hook(502)).execute(agent, task, [])
+    with pytest.raises(AdapterError) as e:  # nothing was sent: an ordinary retry is safe
+        runner(refused).execute(agent, task, [])
+    assert not isinstance(e.value, NonRetryableError)
+
+
 def test_director_sees_the_workflows_and_names_one():
     text = prompts.plan_system([{"key": "automation", "role": "Automation",
                                  "workflows": {"trend-scout": "Trend scout"}}])
