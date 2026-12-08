@@ -162,8 +162,9 @@ export interface OpsStatus {
 export interface OpsBackups {
   error?: string;
   backups?: { state: "ok" | "stale" | "missing" | "too_small"; count: number; newest: string | null; at: string | null; age_hours: number | null; size_bytes: number | null };
-  restore_test?: { ok: boolean; at: string; file: string; seconds?: number; problems?: string[]; tables?: number; tables_restored?: number; revision?: string; last_pass_at?: string | null } | null;
+  restore_test?: { ok: boolean; at: string; file: string; seconds?: number; problems?: string[]; tables?: number; tables_restored?: number; revision?: string; last_pass_at?: string | null; source?: string } | null;
   restore_test_due?: boolean;
+  offsite?: { state: "off" | "ok" | "behind" | "unreachable"; directory?: string; copies?: number; newest?: string | null; at?: string | null; missing?: string };
   alerts: Record<string, unknown>[];
 }
 

@@ -85,6 +85,7 @@ def status(db: Session) -> dict[str, Any]:
     out["agents"] = agents(db)
     from . import events
     out["event_rules"] = events.rules(db)
+    out["backups"] = _backups(db, now)  # phase 6.1/6.2: independent of the job queue
     if not out["queue_installed"]:
         out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out
@@ -97,7 +98,6 @@ def status(db: Session) -> dict[str, Any]:
     report = evaluate(stats, beats, now, out["pause"].get("paused", False))
     out["queue"] = stats
     out["health"] = report.as_dict()
-    out["backups"] = _backups(db, now)
     if out["backups"]["alerts"]:  # phase 6.1: a missed backup or a failed restore test is a health alert too
         out["health"]["alerts"] = out["health"]["alerts"] + out["backups"]["alerts"]
         out["health"]["ok"] = False

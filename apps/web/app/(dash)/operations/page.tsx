@@ -256,11 +256,20 @@ function Backups({ b }: { b: OpsBackups }) {
         <div className="text-xs text-slate-400">Not run yet. The watchdog queues the first one.</div>
       ) : (
         <div className={cx("text-xs", r.ok ? "text-emerald-300" : "text-rose-300")}>
-          {r.ok ? `Passed ${timeAgo(r.at)}: ${r.tables_restored ?? "?"}/${r.tables ?? "?"} tables came back (${r.file}).` : `Failed ${timeAgo(r.at)}: ${(r.problems ?? []).join("; ")}`}
+          {r.ok ? `Passed ${timeAgo(r.at)}: ${r.tables_restored ?? "?"}/${r.tables ?? "?"} tables came back (${r.file}${r.source === "offsite" ? ", off-site copy" : ""}).` : `Failed ${timeAgo(r.at)}: ${(r.problems ?? []).join("; ")}`}
           {!r.ok && r.last_pass_at && <div className="text-slate-400">last pass {timeAgo(r.last_pass_at)}</div>}
         </div>
       )}
       {b.restore_test_due && r?.ok !== false && <div className="mt-1 text-xs text-amber-200">Due: the watchdog queues it for the worker.</div>}
+      <div className="mt-3 text-sm text-slate-300">Off-site copy (encrypted)</div>
+      <div className={cx("text-xs", (({ ok: "text-emerald-300", off: "text-slate-400" }) as Record<string, string>)[b.offsite?.state ?? "off"] ?? "text-rose-300")}>
+        {{
+          off: "Not set up: backups are only on this PC.",
+          ok: `Up to date: ${b.offsite?.copies ?? 0} copies${b.offsite?.at ? `, newest ${timeAgo(b.offsite.at)}` : ""}.`,
+          behind: `The newest backup has no copy yet. The watchdog copies it.`,
+          unreachable: `The copy folder is not reachable (drive unplugged or signed out?).`,
+        }[b.offsite?.state ?? "off"]}
+      </div>
     </Card>
   );
 }

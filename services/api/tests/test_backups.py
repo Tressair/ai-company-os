@@ -335,7 +335,24 @@ def test_ops_shows_backups(client, tmp_path, monkeypatch):
     r = client.get("/ops")
     assert r.status_code == 200
     body = r.json()
-    if not body.get("queue_installed"):
-        pytest.skip("queue not installed in this test database")
-    assert body["backups"]["backups"]["state"] == "missing"
-    assert "backup.missing" in [a["code"] for a in body["health"]["alerts"]] and body["health"]["ok"] is False
+    assert body["backups"]["backups"]["state"] == "missing"  # shown even without the job queue
+    assert "backup.missing" in [a["code"] for a in body["backups"]["alerts"]]
+
+
+def test_backup_alerts_join_the_health_alerts(client, tmp_path, monkeypatch):
+    from app import ops
+    from app.config import settings
+    from app.job_scheduler.health import HealthReport
+    monkeypatch.setattr(settings, "backup_dir", tmp_path / "none-here")
+    monkeypatch.setattr(ops, "queue_installed", lambda db: True)
+
+    class Q:
+        def __init__(self, sf):
+            pass
+
+        def stats(self):
+            return {"queued": 0}
+    monkeypatch.setattr("app.job_queue.SqlJobQueue", Q)
+    body = client.get("/ops").json()
+    assert body["health"]["ok"] is False
+    assert "backup.missing" in [a["code"] for a in body["health"]["alerts"]]
