@@ -19,7 +19,7 @@ class WorkerSettings(BaseSettings):
     id: str = ""
     # Job kinds this worker runs: request.run (agents) and the $0 maintenance jobs in system_jobs.py.
     kinds: str = ("request.run,brain.sync,report.daily,review.followup,lessons.weekly,backup.restore_test,"
-                  "shopify.refresh,n8n.refresh")
+                  "shopify.refresh,n8n.refresh,tressair.weekly")
     # A lease lasts this long; the worker renews it every heartbeat_s seconds (0 = a third of the lease).
     lease_seconds: int = 300
     heartbeat_s: float = 0.0

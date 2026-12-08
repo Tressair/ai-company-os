@@ -327,3 +327,7 @@ class StoreChangeIn(BaseModel):
 
 class StoreDecisionIn(BaseModel):
     decision: Literal["approve", "reject"]
+
+
+class ResearchIn(BaseModel):
+    note: str = Field(default="", max_length=2000)

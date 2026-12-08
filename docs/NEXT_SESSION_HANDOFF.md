@@ -341,6 +341,9 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    phases 7.1–7.6). 7.1 (read-only Shopify connection, `app/shopify.py`) is built; live once the founder makes the
    read-only Dev Dashboard app and the PC session sets `SHOPIFY_SHOP` / `SHOPIFY_CLIENT_ID` / `SHOPIFY_CLIENT_SECRET`
    (steps in the plan). Every TRESSAIR n8n workflow was switched off on 2026-12-07; the system does not switch them on.
+   Phases 7.2–7.6 are built (daily routine, n8n read-only, approved n8n runs, gated store changes switched off with
+   migration 0008, research templates and weekly note). The founder confirmed the store gates on 2026-12-08. The
+   switches still owed are listed at the end of docs/MILESTONE_7_PLAN.md.
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 6. **Dashboard:** stays on the founder's own `next dev` on 127.0.0.1:3000 (founder 2026-12-08: "Leave the dashboard on
    the next dev for now"). docs/PHONE_APP.md step 2 waits for the founder. That step is the `AI Company OS - dashboard`

@@ -26,6 +26,7 @@ export default function ProjectsPage() {
         })}
       </div>
       <TressairStore />
+      <TressairResearch />
       <StoreChanges />
       {projects.data?.some((p) => p.key === "tressair" && p.kind === "connected") && <TressairStatus />}
     </>
@@ -133,7 +134,30 @@ type StoreChanges = {
   changes: StoreChange[];
 };
 
-const WAITING = ["pending", "held", "sending"];
+// Milestone 7.6: ready-made TRESSAIR research requests. Each is planned, then waits for Start in Tasks.
+function TressairResearch() {
+  const { data } = useLiveData(() => api<{ key: string; title: string; text: string }[]>("/tressair/research"), () => false);
+  const act = useAction();
+  const [filed, setFiled] = useState<string | null>(null);
+  if (!data?.length) return null;
+  return (
+    <Card title="TRESSAIR · ask the team" className="mt-4">
+      <p className="mb-2 text-sm text-slate-400">Each one is planned first and waits for your Start in Tasks. Proposals only: nothing in the store changes.</p>
+      <div className="flex flex-wrap gap-2">
+        {data.map((t) => (
+          <Button key={t.key} variant="ghost" busy={act.busy} title={t.text} onClick={() => act.run(async () => {
+            const r = await api<{ id: number }>(`/tressair/research/${t.key}`, { method: "POST", json: {} });
+            setFiled(`${t.title}: request #${r.id} is planned and waits for your Start in Tasks.`);
+          })}>{t.title}</Button>
+        ))}
+      </div>
+      {filed && <p className="mt-2 text-sm text-emerald-300">{filed}</p>}
+      <ErrorNote error={act.error} />
+    </Card>
+  );
+}
+
+const WAITING = ["pending", "held", "sending", "undoing"];
 
 // Milestone 7.5: every proposed store change, what the gates decided, and the founder's buttons.
 function StoreChanges() {

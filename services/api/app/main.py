@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
-               n8n, n8n_actions, policy, pricing, runner, schemas, shopify, store_changes, tressair_status, workflow)
+               n8n, n8n_actions, policy, pricing, runner, schemas, shopify, store_changes, tressair_research, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -864,6 +864,27 @@ def store_change_undo(change_id: int, db: Session = Depends(get_db), _: str = De
     except (store_changes.ProposalError, ShopifyError) as e:
         raise HTTPException(409, str(e)) from None
     return store_changes.as_dict(row)
+
+
+@app.get("/tressair/research")
+def tressair_templates(_: str = Depends(require_founder)):
+    """Ready-made TRESSAIR research requests (Milestone 7.6)."""
+    return tressair_research.templates()
+
+
+@app.post("/tressair/research/{key}", response_model=schemas.TaskDetail, status_code=201)
+def tressair_research_start(key: str, body: schemas.ResearchIn | None = None, db: Session = Depends(get_db),
+                            actor: str = Depends(require_founder)):
+    """File one research request; it is planned, then waits for the founder's Start (nothing spent before)."""
+    try:
+        root = tressair_research.file_request(db, _orchestrator(db), key, actor=actor,
+                                              extra=body.note if body else "")
+    except KeyError:
+        raise HTTPException(404, "no such research template") from None
+    except LookupError as e:
+        raise HTTPException(409, str(e)) from None
+    db.refresh(root)
+    return _task_detail(db, root)
 
 
 @app.get("/n8n/allowlist")

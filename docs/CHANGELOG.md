@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 phase 7.6: TRESSAIR research workflows, weekly note; Milestone 7 closed in code
+- New `app/tressair_research.py`: five ready-made TRESSAIR requests (product research, trend scan, stock advice,
+  campaign proposal, customer-support drafts). `GET /tressair/research`, `POST /tressair/research/{key}` (optional
+  founder note). Each is filed with plan review, so it waits for the founder's Start; the text tells agents to use
+  the read-only store summary and to propose only (no store changes, no messages, no spending).
+- New schedule `tressair-weekly` (job `tressair.weekly`, Monday 08:00 Europe/Rome, **ships off**): writes
+  "TRESSAIR week <date>" into the vault's `Projects/` folder from the store and n8n summaries and the number of
+  store changes waiting. No model call.
+- Projects page: card "TRESSAIR · ask the team".
+- docs/MILESTONE_7_PLAN.md lists every remaining switch for the founder and the PC session.
+- No new migration. Tests: `tests/test_tressair_research.py` (2).
+
 ## 2026-12-08 — Milestone 7 phase 7.5: one gated door for store changes (switched off)
 - New `app/store_changes.py` and table `store_changes` (**migration 0008**). Any integrated AI submits a proposal
   (`POST /store/changes`); the founder's gates (confirmed 2026-12-08) decide: text, tags and images apply by
