@@ -66,6 +66,6 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
 8. Milestone 6 = operational readiness; Shopify = Milestone 7 (read-only first; automated changes by any connected
    AI later, behind safety gates; the founder still sets which changes may run without approval).
 
-Still open: Shopify automation limits (M7), off-site backup target, remote access or cloud host, fine-grained
-GitHub token (the founder creates it; Claude reminds them when that step comes up).
+Still open: Shopify automation limits (M7), off-site backup target, remote access or cloud host. (The fine-grained
+GitHub token for the agents was created 2026-12-08: docs/SECURITY.md.)
 

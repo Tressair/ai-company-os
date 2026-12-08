@@ -121,7 +121,9 @@ def github(db: Session) -> dict:
             counts[p["project"]] = counts.get(p["project"], 0) + 1
     return {
         "tools": {"git": bool(shutil.which(gitflow.GIT) or os.path.isfile(gitflow.GIT)),
-                  "gh": bool(shutil.which(gitflow.GH) or os.path.isfile(gitflow.GH))},
+                  "gh": bool(shutil.which(gitflow.GH) or os.path.isfile(gitflow.GH)),
+                  # True = the agents use the fine-grained GITHUB_TOKEN; False = the founder's own login
+                  "token": bool(gitflow.github_token())},
         "projects": [{"key": p.key, "name": p.name, "kind": p.kind, "repo": p.repo,
                       "default_branch": p.default_branch, "pull_requests": counts.get(p.key, 0)} for p in projects],
         "pull_requests": prs,

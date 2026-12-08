@@ -73,7 +73,7 @@ def test_github_lists_agent_pull_requests_once_with_qa_result(client, db):
     assert pr["step"]["key"] == "build#2" and pr["request"]["id"] == root["id"]
     assert pr["qa"]["verdict"] == "PASS" and pr["qa"]["round"] == 2  # the round-2 review passed
     assert {p["key"]: p["pull_requests"] for p in g["projects"]}["os"] == 1
-    assert set(g["tools"]) == {"git", "gh"}
+    assert set(g["tools"]) == {"git", "gh", "token"}
 
 
 def test_github_without_pull_requests_is_empty(client):

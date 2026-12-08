@@ -1,10 +1,12 @@
 """GitHub workflow, tested against a real local git repository standing in for GitHub.
 The `gh` calls (pull requests) are faked; nothing reaches the network."""
+import base64
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from app import gitflow
 from app.adapters import ClaudeCodeRunner, NotConfigured
@@ -134,3 +136,69 @@ def test_runner_tools_follow_agent_permissions(db, origin, monkeypatch, tmp_path
     assert gh.calls == []
     assert "agent/req-7-build" not in git(origin, "branch", "--list", "agent/req-7-build")
     assert not any(a["kind"] == "pull_request" for a in out["artifacts"])
+
+
+# ---- fine-grained GitHub token (plan step C5) -------------------------------------------------------
+
+FAKE_TOKEN = "github_pat_" + "x" * 40
+
+
+def _git_config(env: dict) -> dict:
+    return {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+
+
+def test_without_a_token_git_and_gh_keep_the_founders_login(monkeypatch):
+    monkeypatch.setattr(settings, "github_token", SecretStr(""))
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    assert gitflow.auth_env() is None
+    seen = {}
+    gitflow.Git(run=lambda cmd, **kw: seen.update(kw) or subprocess.CompletedProcess(cmd, 0, "", ""))(Path("."), "status")
+    assert seen["env"] is None  # inherits this process's environment, as before
+    assert "GH_TOKEN" not in gitflow.gh_env()
+
+
+def test_with_a_token_git_uses_only_the_token(monkeypatch):
+    monkeypatch.setattr(settings, "github_token", SecretStr(FAKE_TOKEN))
+    seen = {}
+
+    def run(cmd, **kw):
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    gitflow.Git(run=run)(Path("."), "push", "origin", "HEAD:refs/heads/agent/req-1-x")
+    assert FAKE_TOKEN not in " ".join(seen["cmd"])  # never in the command line
+    cfg = _git_config(seen["env"])
+    assert cfg["credential.helper"] == ""  # no fallback to the founder's stored login
+    header = cfg["http.https://github.com/.extraheader"]
+    assert header.startswith("AUTHORIZATION: basic ")
+    assert base64.b64decode(header.split()[-1]).decode() == f"x-access-token:{FAKE_TOKEN}"
+    assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_token_config_is_added_after_existing_git_config_entries(monkeypatch):
+    monkeypatch.setattr(settings, "github_token", SecretStr(FAKE_TOKEN))
+    env = gitflow.auth_env({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "false"})
+    cfg = _git_config(env)
+    assert env["GIT_CONFIG_COUNT"] == "3" and cfg["core.autocrlf"] == "false" and cfg["credential.helper"] == ""
+
+
+def test_with_a_token_gh_uses_only_the_token(monkeypatch):
+    monkeypatch.setattr(settings, "github_token", SecretStr(FAKE_TOKEN))
+    monkeypatch.setenv("GITHUB_TOKEN", "some-other-token")
+    env = gitflow.gh_env()
+    assert env["GH_TOKEN"] == FAKE_TOKEN and "GITHUB_TOKEN" not in env
+    assert _git_config(env)["credential.helper"] == ""
+
+
+def test_claude_code_never_gets_a_github_token(monkeypatch):
+    from app.adapters import claude_code
+    env = claude_code.clean_env({"PATH": "x", "GITHUB_TOKEN": FAKE_TOKEN, "GH_TOKEN": FAKE_TOKEN})
+    assert env == {"PATH": "x"}
+
+
+def test_github_page_says_which_login_the_agents_use(client, monkeypatch):
+    monkeypatch.setattr(settings, "github_token", SecretStr(""))
+    assert client.get("/connections/github").json()["tools"]["token"] is False
+    monkeypatch.setattr(settings, "github_token", SecretStr(FAKE_TOKEN))
+    body = client.get("/connections/github").text
+    assert client.get("/connections/github").json()["tools"]["token"] is True and FAKE_TOKEN not in body

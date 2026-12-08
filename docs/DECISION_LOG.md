@@ -2,6 +2,11 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-08 — Fine-grained GitHub token for the agents (plan step C5)
+- **Decision:** the founder created a fine-grained token `ai-company-os agents` (owner Tressair, 90 days, until 2027-03-08) for `Tressair/ai-company-demo` only, with Contents and Pull requests read and write; it lives in the PC's `.env` as `GITHUB_TOKEN`.
+- **Reason:** the agents only push `agent/*` branches and open draft pull requests in the demo sandbox (the only project with a repository); `ai-company-os` is public, so reading it needs no token. The founder's own `gh` login could reach every repository.
+- **Consequence:** the agents' `git` and `gh` calls use only this token; a new project with another repository needs that repository added to the token (or a new token) first.
+
 ## 2026-12-06 — Claude Code may merge #22 (one-time, with conditions)
 - **Decision:** the founder allowed Claude Code to merge #22 itself, only if every test passes on a throwaway PostgreSQL database with the one expected skip, GitHub CI is green, and its review finds nothing blocking.
 - **Outcome:** all conditions held (303 passed, 0 failed, 1 expected skip on a fresh `aico_test`; CI green; review clean). Merged as `3164769`.
