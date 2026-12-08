@@ -237,3 +237,10 @@ def test_orchestrator_context_adds_store_only_for_tressair(db, connected):
         db.flush()
         ctx = orch._context(task, {})
         assert any(c.get("memory") == "store" for c in ctx) is expect
+
+
+def test_store_and_automation_keys_never_reach_the_developer_agent():
+    from app.adapters import claude_code
+    env = claude_code.clean_env({"PATH": "x", "SHOPIFY_CLIENT_SECRET": SECRET, "SHOPIFY_ACCESS_TOKEN": TOKEN,
+                                 "N8N_API_KEY": "n8n", "OFFSITE_KEY": "k"})
+    assert env == {"PATH": "x"}

@@ -22,9 +22,11 @@ from .base import AdapterError, NotConfigured
 ALLOWED_TOOLS = "Read,Edit,Write,Glob,Grep"
 STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "N8N_API_KEY", "DATABASE_URL",
              "FOUNDER_TOKEN", "POSTGRES_PASSWORD", "TEST_DATABASE_URL", "GITHUB_TOKEN", "GH_TOKEN")
+# SHOPIFY_ / N8N_ / OFFSITE_: store, automation and backup keys never reach the Developer agent (Milestone 7).
 # Variables of a parent Claude session (desktop app / SDK): they would make the child think it is
 # a sub-session using the parent's login, and some carry session tokens.
-STRIP_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK_", "CLAUDECODE", "CLAUDE_PID", "USE_LOCAL_OAUTH",
+STRIP_PREFIXES = ("SHOPIFY_", "N8N_", "OFFSITE_", "CLAUDE_CODE_", "CLAUDE_AGENT_SDK_", "CLAUDECODE", "CLAUDE_PID",
+                  "USE_LOCAL_OAUTH",
                   "USE_STAGING_OAUTH")
 SAFE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
