@@ -60,6 +60,14 @@ def test_sync_copies_missing_verifies_and_prunes(tmp_path, drive):
     newest = drive / "aico_2026-12-03.dump.enc"
     assert offsite.decrypt(newest.read_bytes(), KEY, newest.name) == (src / "aico_2026-12-03.dump").read_bytes()
     assert offsite.sync(src, drive, KEY, keep=2)["copied"] == []  # ... and are not copied again
+
+
+def test_half_written_backup_is_never_copied_or_counted(tmp_path, drive):
+    # backup.ps1 copies the dump as aico_<stamp>.dump.partial and renames it only when complete.
+    src = local(tmp_path, "aico_2026-12-01.dump", "aico_2026-12-02.dump.partial")
+    assert offsite.sync(src, drive, KEY)["copied"] == ["aico_2026-12-01.dump.enc"]
+    b = backups.inspect_backups(src)
+    assert b["count"] == 1 and b["newest"] == "aico_2026-12-01.dump"
     assert offsite.status(src, drive, KEY)["state"] == "ok"
 
 

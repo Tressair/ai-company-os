@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-08 — Fixes from the Codex reviews of #64 and #67
+- `infra/backup.ps1` copies the dump as `aico_<stamp>.dump.partial` and renames it to `aico_<stamp>.dump` only after the size check, so the off-site sync, the health check and the restore test never see a half-written backup (Codex P1 on #64). A failed copy removes its `.partial`; leftovers older than an hour are deleted on the next run. Test: `test_half_written_backup_is_never_copied_or_counted`.
+- `test_ops_and_daily_report_show_history` builds its samples from the real clock, because `/ops` and the daily report read it; with the fixed 8 Dec time it would have failed from 9 Dec on (Codex P2 on #67).
+
 ## 2026-12-08 — Milestone 6 phase 6.7: hosting evaluated; Milestone 6 closed
 - New docs/HOSTING_OPTIONS.md: what could leave the PC and what must stay (Developer agent, Obsidian), and three priced options: keep the PC (free), an always-on mini PC at home (about $220–260 once), a small EU cloud server (Hetzner CX23/CX33, about €5.49–8.49 a month before VAT). Steps for a later move are written down.
 - **Founder decision 2026-12-08: keep the PC.** Nothing bought or rented.
