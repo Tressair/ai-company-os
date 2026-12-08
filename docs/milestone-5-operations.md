@@ -113,7 +113,7 @@ exactly as for the nightly backup.
 | `AI Company OS - dashboard` (only with `-Dashboard`) | `npm run dev` on 127.0.0.1:3000 | at log-on |
 
 Each task runs hidden through `infra\milestone5\run-service.ps1`, which writes `logs\<name>.log` and
-`logs\<name>.pid` in the repository (git-ignored). The log is written by `servicespippog_writer.py`, which
+`logs\<name>.pid` in the repository (git-ignored). The log is written by `services\api\app\log_writer.py`, which
 starts the program and rolls the log over itself past 20 MB (`.1` to `.3`), so a running service's log never grows
 without limit. No time limit, never two copies of one task.
 
