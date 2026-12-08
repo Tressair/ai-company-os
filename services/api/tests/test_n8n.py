@@ -110,5 +110,8 @@ def test_refresh_job(db, connected, monkeypatch):
     real = httpx.Client
     monkeypatch.setattr(n8n.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(N8n())))
     assert system_jobs.n8n_refresh(db, {}, "worker")["workflows"] == 2
+    monkeypatch.setattr(n8n.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(N8n(status=401))))
+    with pytest.raises(system_jobs.SystemJobError, match="n8n refresh failed"):
+        system_jobs.n8n_refresh(db, {}, "worker")
     monkeypatch.setattr(settings, "n8n_api_key", SecretStr(""))
     assert system_jobs.n8n_refresh(db, {}, "worker") == {"skipped": "n8n not connected"}

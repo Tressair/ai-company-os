@@ -167,7 +167,8 @@ def n8n_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[str, A
         return {"skipped": "n8n not connected"}
     value = n8n.refresh(db, settings)
     if value.get("error"):
-        return {"error": value["error"]}
+        # The error is already stored with the snapshot; fail the job so Operations shows it.
+        raise SystemJobError(f"n8n refresh failed: {value['error']}")
     return {**value["counts"], "failures_24h": len(value["failures_24h"])}
 
 
