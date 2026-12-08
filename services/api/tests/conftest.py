@@ -33,6 +33,8 @@ def _isolated_settings(monkeypatch, tmp_path):
     backup_dir.mkdir()
     (backup_dir / "aico_test.dump").write_bytes(b"x" * 2048)
     monkeypatch.setattr(settings, "backup_dir", backup_dir)
+    monkeypatch.setattr(settings, "offsite_dir", None)  # the PC's off-site folder and key never reach a test
+    monkeypatch.setattr(settings, "offsite_key", SecretStr(""))
     from app import embeddings
     embeddings.set_embedder(None)  # keyword search by default; test_brain.py switches on a stand-in
     yield

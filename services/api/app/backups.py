@@ -122,11 +122,14 @@ def alerts(backups: dict[str, Any], restore: dict[str, Any] | None, now: datetim
 
 
 def summary(db, directory: Path = BACKUP_DIR, now: datetime | None = None) -> dict[str, Any]:
+    from . import offsite
+    from .config import settings
     now = now or datetime.now(timezone.utc)
     b = inspect_backups(directory, now)
     r = restore_test_state(db)
-    return {"backups": b, "restore_test": r, "restore_test_due": restore_test_due(r, now),
-            "alerts": alerts(b, r, now)}
+    o = offsite.status(directory, settings.offsite_dir, settings.offsite_key.get_secret_value())
+    return {"backups": b, "restore_test": r, "restore_test_due": restore_test_due(r, now), "offsite": o,
+            "alerts": alerts(b, r, now) + offsite.alerts(o)}
 
 
 # ---- the restore test ---------------------------------------------------------------------------
@@ -241,9 +244,33 @@ def live_revision(db) -> str | None:
 
 def restore_test_job(db, payload: dict[str, Any], actor: str, directory: Path = BACKUP_DIR,
                      run: Runner = subprocess.run, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
-    """The worker's `backup.restore_test` job: test the newest backup (or `payload["file"]`)."""
+    """The worker's `backup.restore_test` job: test the newest backup (or `payload["file"]`). With the off-site
+    copy set up (phase 6.2), the newest off-site copy is decrypted and tested instead: that proves the copy
+    that would be used after losing this PC."""
     from .worker_runtime.system_jobs import SystemJobError
     name = (payload or {}).get("file")
+    copy = _offsite_copy() if not name else None
+    if copy is not None:
+        import tempfile
+        from . import offsite
+        from .config import settings
+        try:
+            data = offsite.decrypt(copy.read_bytes(), settings.offsite_key.get_secret_value(), copy.name)
+        except offsite.OffsiteError as e:
+            result = {"ok": False, "at": _iso(datetime.now(timezone.utc)), "file": copy.name, "source": "offsite",
+                      "problems": [str(e)]}
+            record_restore_test(db, result, actor)
+            raise SystemJobError(f"restore test failed: {e}") from e
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / offsite.plain_name(copy.name)
+            plain.write_bytes(data)
+            result = run_restore_test(plain, run=run, sleep=sleep, expected_revision=live_revision(db))
+        result["source"] = "offsite"
+        value = record_restore_test(db, result, actor)
+        if not result["ok"]:
+            raise SystemJobError("restore test failed: " + "; ".join(result["problems"])[:300])
+        return {k: value.get(k) for k in ("ok", "file", "source", "seconds", "tables", "tables_restored", "rows",
+                                          "revision")}
     if name:
         dump = directory / Path(str(name)).name  # a bare file name inside the backup folder, nothing else
     else:
@@ -259,6 +286,15 @@ def restore_test_job(db, payload: dict[str, Any], actor: str, directory: Path = 
     if not result["ok"]:
         raise SystemJobError("restore test failed: " + "; ".join(result["problems"])[:300])
     return {k: value.get(k) for k in ("ok", "file", "seconds", "tables", "tables_restored", "rows", "revision")}
+
+
+def _offsite_copy() -> Path | None:
+    from . import offsite
+    from .config import settings
+    d, key = settings.offsite_dir, settings.offsite_key.get_secret_value()
+    if not offsite.configured(d, key) or not d.is_dir():
+        return None
+    return offsite.newest_copy(d)
 
 
 def run_backup(run: Runner = subprocess.run, script: Path = BACKUP_SCRIPT) -> str:

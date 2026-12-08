@@ -15,6 +15,7 @@ What it checks, and the repair for each:
 | jobs waiting and no worker has ever reported (`worker.none`) | start the worker task |
 | newest nightly backup missing, too small or older than 26 h (phase 6.1) | run `infra\\backup.ps1` now (at most once an hour) |
 | the last passing restore test is older than 30 days, or none yet (phase 6.1) | queue a `backup.restore_test` job for the worker (at most once a day) |
+| off-site copy set up but the newest backup has no copy, or the folder is gone (phase 6.2) | encrypt and copy it now (at most every 3 h) |
 
 A restore test that failed is not repaired: the founder is told once per failed test.
 
@@ -52,9 +53,9 @@ TASK_PARTS = ("api", "worker", "scheduler")
 # repository root /logs (git-ignored *.log; this .json is ignored through /logs/ in .gitignore)
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 DEFAULT_STATE = LOG_DIR / "watchdog-state.json"
-COMPONENTS = ("postgres", "api", "worker", "scheduler", "backup", "restore_test")
+COMPONENTS = ("postgres", "api", "worker", "scheduler", "backup", "restore_test", "offsite")
 # Slow parts are tried at most once per gap, and a failed try counts as a try (no pop-up every 5 minutes).
-MIN_GAP = {"backup": timedelta(hours=1), "restore_test": timedelta(hours=24)}
+MIN_GAP = {"backup": timedelta(hours=1), "restore_test": timedelta(hours=24), "offsite": timedelta(hours=3)}
 WORKER_ALERTS = {"worker.stale", "worker.none", "job.held_too_long"}
 
 
@@ -74,6 +75,7 @@ class Observation:
     restore_due: bool | None = None          # no passing restore test within RESTORE_EVERY
     restore_failed_at: str | None = None     # time of the last restore test, when it failed
     restore_problems: list[str] = field(default_factory=list)
+    offsite_state: str | None = None         # app.offsite.status state: off / ok / behind / unreachable
 
 
 @dataclass
@@ -104,6 +106,9 @@ def plan_repairs(obs: Observation) -> list[Repair]:
         out.append(Repair("backup", f"nightly backup {obs.backup_state}"))
     elif obs.db_ok and obs.backup_state == "ok" and obs.restore_due:
         out.append(Repair("restore_test", "monthly restore test due"))
+    if obs.backup_state == "ok" and obs.offsite_state in ("behind", "unreachable"):
+        out.append(Repair("offsite", "off-site copy " + ("missing for the newest backup" if obs.offsite_state ==
+                                                          "behind" else "folder not reachable")))
     return out
 
 
@@ -124,6 +129,8 @@ def still_broken(obs: Observation, component: str) -> bool:
         return obs.backup_state not in (None, "ok")
     if component == "restore_test":  # only queued: the worker's result is judged on a later run
         return False
+    if component == "offsite":
+        return obs.offsite_state not in (None, "ok", "off")
     return not obs.running.get(component, True)
 
 
@@ -355,7 +362,17 @@ class WindowsActions:
             backup_state, restore_due, restore_failed_at, restore_problems = self._backups()
         return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started(),
                            worker_alive=worker_alive, backup_state=backup_state, restore_due=restore_due,
-                           restore_failed_at=restore_failed_at, restore_problems=restore_problems)
+                           restore_failed_at=restore_failed_at, restore_problems=restore_problems,
+                           offsite_state=self._offsite())
+
+    def _offsite(self) -> str | None:
+        from . import offsite
+        from .config import settings
+        try:
+            return offsite.status(settings.backup_dir, settings.offsite_dir,
+                                  settings.offsite_key.get_secret_value())["state"]
+        except Exception:  # noqa: BLE001 - never stops the watchdog
+            return None
 
     def _backups(self):
         from . import backups
@@ -374,6 +391,11 @@ class WindowsActions:
         if component == "backup":
             from .backups import run_backup
             run_backup(self._run)
+            return
+        if component == "offsite":
+            from . import offsite
+            from .config import settings
+            offsite.sync(settings.backup_dir, settings.offsite_dir, settings.offsite_key.get_secret_value())
             return
         if component == "restore_test":
             from .backups import RESTORE_JOB

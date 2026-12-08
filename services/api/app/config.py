@@ -66,6 +66,9 @@ class Settings(BaseSettings):
 
     # Milestone 6.1: where infra\backup.ps1 writes the nightly backups (read by /ops and the watchdog)
     backup_dir: Path = PROJECT_ROOT / "backups"
+    # Milestone 6.2: encrypted off-site copy. Both empty = off. The key never leaves .env.
+    offsite_dir: Path | None = None
+    offsite_key: SecretStr = SecretStr("")
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}

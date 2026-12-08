@@ -45,9 +45,26 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 | # | State | PR |
 |---|---|---|
 | 6.1 | done (see CHANGELOG 2026-12-08); live after the local PC session restarts worker, API and watchdog | #63 |
-| 6.2 | not started | — |
+| 6.2 | done (see CHANGELOG 2026-12-08); off until the founder picks the folder and the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` | next PR |
 | 6.3 | not started | — |
 | 6.4 | not started | — |
 | 6.5 | not started | — |
 | 6.6 | not started | — |
 | 6.7 | not started | — |
+
+## Switching on the off-site copy (phase 6.2)
+
+Founder:
+1. Choose the place. Recommended: **Google Drive for desktop** (free app from Google; sign in with your Google account). It
+   adds a drive such as `G:\My Drive`. Make a folder there, for example `AI Company OS backups`. (A USB disk that stays
+   plugged in also works, but does not protect against theft or fire.)
+2. Keep the key safe: the PC session shows it to you once. Save it in your password manager (or print it). Without it the
+   copies cannot be opened; with it anyone holding the files could open them.
+
+Local PC session (not the founder):
+1. `uv sync --locked` in `services\api` (adds `cryptography`).
+2. `uv run python -m app.offsite make-key`, then add to `.env`: `OFFSITE_DIR=G:\My Drive\AI Company OS backups` and
+   `OFFSITE_KEY=<the key>`. Never commit `.env`.
+3. `uv run python -m app.offsite sync` once, then `status` (state `ok`). Restart the API and worker tasks (the watchdog reads
+   `.env` on its next run).
+4. Optional: `uv run python -m app.backups restore-test` to prove the copy restores now instead of within the month.

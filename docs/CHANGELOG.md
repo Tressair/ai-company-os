@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.2: encrypted off-site copy of the backups
+- New `app/offsite.py`: each nightly `backups\aico_<stamp>.dump` is encrypted on the PC (AES-256-GCM, file name bound in, format `AICOENC1` + nonce + ciphertext) and copied to `OFFSITE_DIR` as `aico_<stamp>.dump.enc`. Every copy is decrypted again and compared before it counts; a copy that does not read back is removed. The folder keeps the newest 30 nights; a night that fell out is not copied again. The key is only in `.env` (`OFFSITE_KEY`); `/ops` never shows it.
+- **Off by default**: nothing happens until both `OFFSITE_DIR` and `OFFSITE_KEY` are set (setup: docs/MILESTONE_6_PLAN.md, "Switching on the off-site copy").
+- The **watchdog** copies the newest backup when it has no copy yet (at most every 3 h; pop-up only when copying fails, for example the drive is unplugged or signed out).
+- The **monthly restore test** now tests the newest off-site copy when the copy is set up (decrypted to a temp file, then the same throwaway-container restore). That proves the copy you would use after losing the PC, and that the key works.
+- `/ops` → `backups.offsite`: `off`, `ok`, `behind` (alert `offsite.behind`) or `unreachable` (alert `offsite.unreachable`). The Backups card on Operations shows it. The `backups` section now shows even when the job queue is not installed.
+- CLI: `uv run python -m app.offsite make-key | status | sync | decrypt --file <x.dump.enc> --out <x.dump>`.
+- **New dependency** `cryptography` (free, open source; `uv sync` on the PC downloads it). No migration, no model call, nothing paid.
+- Tests: `tests/test_offsite.py` (16), `tests/test_backups.py` (+1).
+
 ## 2026-12-08 — Milestone 6 phase 6.1: backups checked, repaired and restore-tested automatically
 - **Backup health** (`app/backups.py`, $0, read-only): the newest `backups\aico_*.dump` decides: `ok`, `stale` (older than 26 h), `missing` or `too_small` (under 1 KB). `GET /ops` returns it under `backups` and adds `backup.stale` / `backup.missing` / `backup.too_small` to the health alerts. Operations shows a new **Backups** card. Folder: `BACKUP_DIR` (default `<project>\backups`).
 - **Watchdog repairs a missed backup**: a missing, stale or too-small backup makes the watchdog run `infra\backup.ps1` itself (at most once an hour; a failed try counts, so no pop-up every 5 minutes). It pops up only when the backup fails or leaves no good file.
