@@ -11,6 +11,8 @@ none of them can spend money.
                  migration or new dependencies become a System alert (`review.flagged`).
 - lessons.weekly (phase 5.6) propose one lesson note per department with repeated problems this week, and
                  one decision note per action the founder declined repeatedly; proposals only (app/lessons.py)
+- backup.restore_test (phase 6.1) restore the newest nightly backup into a throwaway PostgreSQL container and
+                 check it (app/backups.py); queued by the watchdog once a month. Never touches the live database
 
 A handler gets a database session and the job payload and returns a result dict. It raises
 `SystemJobError` for a problem a retry cannot fix (the job fails without retrying); any other
@@ -31,6 +33,7 @@ BRAIN_SYNC = "brain.sync"
 REPORT_DAILY = "report.daily"
 REVIEW_FOLLOWUP = "review.followup"
 LESSONS_WEEKLY = "lessons.weekly"
+BACKUP_RESTORE_TEST = "backup.restore_test"
 
 
 class SystemJobError(Exception):
@@ -126,9 +129,15 @@ def lessons_weekly(db: Session, payload: dict[str, Any], actor: str) -> dict[str
     return propose_weekly(db, actor)
 
 
+def backup_restore_test(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from ..backups import restore_test_job
+    return restore_test_job(db, payload, actor)
+
+
 HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = {
     BRAIN_SYNC: brain_sync,
     REPORT_DAILY: report_daily,
     REVIEW_FOLLOWUP: review_followup,
     LESSONS_WEEKLY: lessons_weekly,
+    BACKUP_RESTORE_TEST: backup_restore_test,
 }

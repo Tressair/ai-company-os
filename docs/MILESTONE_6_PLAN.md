@@ -44,7 +44,7 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 
 | # | State | PR |
 |---|---|---|
-| 6.1 | in progress | — |
+| 6.1 | done (see CHANGELOG 2026-12-08); live after the local PC session restarts worker, API and watchdog | #63 |
 | 6.2 | not started | — |
 | 6.3 | not started | — |
 | 6.4 | not started | — |

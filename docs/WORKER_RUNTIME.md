@@ -27,7 +27,7 @@ job's lease then runs out and another worker continues the request.
 | Setting | Default | Meaning |
 |---|---|---|
 | `WORKER_QUEUE_FACTORY` | `app.job_queue:default_queue` | `module:function` that returns the JobQueue. |
-| `WORKER_KINDS` | `request.run,brain.sync,report.daily` | Job kinds this worker takes. |
+| `WORKER_KINDS` | `request.run,brain.sync,report.daily,review.followup,lessons.weekly,backup.restore_test` | Job kinds this worker takes. |
 | `WORKER_ID` | host name + process id | Name in leases and the audit log. |
 | `WORKER_LEASE_SECONDS` | 300 | Lease length. Renewed every `WORKER_HEARTBEAT_S` (default: a third of the lease). |
 | `WORKER_POLL_S` | 5 | Wait between queue checks when idle or paused. |

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, timeAgo, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { OpsAgent, OpsJob, OpsStatus, EventRule } from "@/lib/types";
+import type { OpsAgent, OpsBackups, OpsJob, OpsStatus, EventRule } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 // Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
@@ -13,7 +13,7 @@ import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inpu
 const OPS_EVENT = (a: string) =>
   a.startsWith("job.") || a.startsWith("schedule.") || a.startsWith("system.") || a.startsWith("health.") ||
   a.startsWith("request.") || a.startsWith("approval.") || a.startsWith("plan.") || a.startsWith("task.") ||
-  a.startsWith("agent.") || a.startsWith("event.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced";
+  a.startsWith("agent.") || a.startsWith("event.") || a === "run.crashed" || a === "report.daily" || a === "brain.synced" || a.startsWith("backup.") || a.startsWith("watchdog.");
 
 export default function OperationsPage() {
   const ops = useLiveData(() => api<OpsStatus>("/ops"), (e) => OPS_EVENT(e.action));
@@ -39,6 +39,7 @@ export default function OperationsPage() {
           <EmergencyStop s={s} onDone={ops.refresh} />
           <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
+          {s.backups && <Backups b={s.backups} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
           {s.queue_installed && <EventRules rules={s.event_rules ?? []} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
@@ -223,6 +224,43 @@ function Workers({ s }: { s: OpsStatus }) {
           })}
         </ul>
       )}
+    </Card>
+  );
+}
+
+const BACKUP_STATE: Record<string, string> = {
+  ok: "Last night's backup is there.",
+  stale: "The newest backup is more than a day old. The watchdog runs one now and tells you if that fails.",
+  missing: "No backup found. The watchdog runs one now and tells you if that fails.",
+  too_small: "The newest backup is too small to be real. The watchdog runs a new one.",
+};
+
+function Backups({ b }: { b: OpsBackups }) {
+  if (b.error) return <Card title="Backups"><ErrorNote error={b.error} /></Card>;
+  const k = b.backups;
+  const r = b.restore_test;
+  const good = k?.state === "ok";
+  const mb = k?.size_bytes ? `${(k.size_bytes / 1024 / 1024).toFixed(1)} MB` : "";
+  return (
+    <Card title="Backups">
+      <div className={cx("rounded-xl border p-3 text-sm", good ? "border-emerald-400/30 bg-emerald-400/5 text-emerald-200" : "border-rose-400/40 bg-rose-400/10 text-rose-200")}>
+        {BACKUP_STATE[k?.state ?? "missing"]}
+      </div>
+      {k?.newest && (
+        <div className="mt-2 text-xs text-slate-400">
+          newest {k.newest} · {k.at ? timeAgo(k.at) : ""} · {mb} · {k.count} kept
+        </div>
+      )}
+      <div className="mt-3 text-sm text-slate-300">Restore test (monthly, automatic)</div>
+      {!r ? (
+        <div className="text-xs text-slate-400">Not run yet. The watchdog queues the first one.</div>
+      ) : (
+        <div className={cx("text-xs", r.ok ? "text-emerald-300" : "text-rose-300")}>
+          {r.ok ? `Passed ${timeAgo(r.at)}: ${r.tables_restored ?? "?"}/${r.tables ?? "?"} tables came back (${r.file}).` : `Failed ${timeAgo(r.at)}: ${(r.problems ?? []).join("; ")}`}
+          {!r.ok && r.last_pass_at && <div className="text-slate-400">last pass {timeAgo(r.last_pass_at)}</div>}
+        </div>
+      )}
+      {b.restore_test_due && r?.ok !== false && <div className="mt-1 text-xs text-amber-200">Due: the watchdog queues it for the worker.</div>}
     </Card>
   );
 }

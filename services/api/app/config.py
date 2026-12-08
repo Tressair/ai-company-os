@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     events_repo_branch: str = "main"
     events_git_interval_s: int = 300
 
+    # Milestone 6.1: where infra\backup.ps1 writes the nightly backups (read by /ops and the watchdog)
+    backup_dir: Path = PROJECT_ROOT / "backups"
+
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
 
