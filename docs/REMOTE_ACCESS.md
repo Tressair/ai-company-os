@@ -37,7 +37,10 @@ Local PC session (not the founder):
 1. `uv run python -m app.totp setup` in `services\api`; put `FOUNDER_TOTP_SECRET=...` in `.env`; the founder adds it to
    the authenticator app (type the setup key, or open the `otpauth://` link on the phone). Check: `uv run python -m app.totp now`
    shows the same code as the app.
-2. In `.env`: `COOKIE_SECURE=true`, `REMOTE_ACCESS=true`, and a shorter session, for example `SESSION_DAYS=1`.
+2. Generate a separate server-only key with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and put it in
+   `SESSION_SIGNING_KEY` in `.env`. Keep it distinct from the founder token and authenticator secret.
+   Enabling two-step sign-in or rotating any of these values invalidates existing dashboard sessions.
+   In `.env`: `COOKIE_SECURE=true`, `REMOTE_ACCESS=true`, and a shorter session, for example `SESSION_DAYS=1`.
 3. Restart the API task. Sign in once on the PC (`http://localhost:3000`) with token + code.
 4. Start the dashboard task if it is not running (`install-tasks.ps1 -Dashboard`).
 5. `tailscale serve --bg --https=443 localhost:3000` (private to the founder's network only; **never** `tailscale funnel`,

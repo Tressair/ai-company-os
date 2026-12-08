@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     backup_dir: Path = PROJECT_ROOT / "backups"
     # Milestone 6.6: remote access, all off by default (docs/REMOTE_ACCESS.md).
     founder_totp_secret: SecretStr = SecretStr("")  # set = the dashboard sign-in also needs a 6-digit code
+    session_signing_key: SecretStr = SecretStr("")  # independent key required for two-step sessions
     cookie_secure: bool = False   # true behind https (Tailscale Serve): the session cookie is never sent over http
     remote_access: bool = False   # true = reachable from other devices: refuses to sign in without two-step codes
     # Milestone 6.2: encrypted off-site copy. Both empty = off. The key never leaves .env.
