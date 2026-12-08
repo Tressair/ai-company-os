@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     sched = Scheduler(rt.queue, rt.schedules, rt.cursors, rt.is_paused, audit_events(rt.session_factory))
     from ..events import vault_watcher
     watch = vault_watcher(rt.session_factory, rt.queue)  # phase 5.5: vault.changed -> brain.sync (rule off by default)
+    from ..merge_review import merge_watcher
+    merges = merge_watcher(rt.session_factory, rt.queue)  # new merges on main -> pr.merged (same rule switch)
 
     if a.once:
         print(json.dumps(sched.tick().as_dict(), indent=2))
@@ -74,6 +76,12 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("event %s", json.dumps(ev))
         except Exception:  # keep running: a database blip must not kill the 24/7 process
             log.exception("tick failed; retrying next interval")
+        try:  # separate: a git or network problem must never stop the schedules or the vault watcher
+            mw = merges()
+            if mw:
+                log.info("merge watch %s", json.dumps(mw))
+        except Exception:
+            log.exception("merge watch failed; retrying next interval")
         stop.wait(a.interval)
     log.info("scheduler stopped")
     return 0

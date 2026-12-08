@@ -8,7 +8,8 @@ Event types and the job each one starts:
 
     vault.changed  ->  brain.sync        notes in the Company-Brain vault changed since the last sync
                                          (seen by the scheduler; waits until nobody edited for QUIET_S)
-    pr.merged      ->  review.followup   a pull request was merged (POST /events/incoming or the CLI); the job
+    pr.merged      ->  review.followup   a pull request was merged (the scheduler's merge watch in
+                                         app/merge_review.py, POST /events/incoming or the CLI); the job
                                          files a read-only follow-up review request and parks it on
                                          Approvals unplanned, so nothing is spent until the founder retries it
 
@@ -48,7 +49,8 @@ class Rule:
 RULES: dict[str, Rule] = {
     VAULT_CHANGED: Rule(VAULT_CHANGED, "brain.sync", "Vault notes changed: read the Company-Brain vault again"),
     PR_MERGED: Rule(PR_MERGED, REVIEW_FOLLOWUP,
-                    "Pull request merged: file a read-only follow-up review, parked on Approvals until you retry it"),
+                    "Pull request merged (seen by the scheduler's merge watch, or sent by hand): free checklist, then a "
+                    "read-only follow-up review parked on Approvals until you retry it"),
 }
 
 _ID = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
