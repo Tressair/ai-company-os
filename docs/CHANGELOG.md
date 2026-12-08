@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.3: integration health, Docker Desktop started by the watchdog
+- New `app/integration_health.py`: free checks of every outside part the system depends on: Docker, the test sandbox image, the Obsidian vault, GitHub sign-in (`gh auth status`) and reach (`git ls-remote origin`), the Anthropic and OpenAI keys (the free list-models endpoint, only for live providers), Claude Code (`claude --version`, only when live) and Ollama (only when installed). No model call, nothing paid; command output (which can name the account) is never kept, only "worked / did not".
+- The **watchdog** runs them every 30 minutes and keeps the result in the settings row `integrations.health`. A check that **starts** failing pops up once, with the fix in plain words (for example "The GitHub sign-in on the PC expired: run `gh auth login`"); it is not repeated every run. Failing again after a recovery is told again.
+- **Repair: Docker Desktop.** Its auto-start is off on this PC, so after a reboot or crash the database could not come back by itself. Before restarting PostgreSQL the watchdog now checks `docker info`, starts Docker Desktop if needed and waits up to 150 s. Pop-up only if Docker does not come up (or Docker Desktop is not installed where expected).
+- `/ops` → `integrations` (last results, `integration.failed` alerts with the fix, also in the health alerts); Operations shows an **Integrations** card.
+- By hand: `uv run python -m app.integration_health` (prints the checks, stores nothing).
+- No migration, no new dependency. Tests: `tests/test_integration_health.py` (9).
+
 ## 2026-12-08 — Milestone 6 phase 6.2: encrypted off-site copy of the backups
 - New `app/offsite.py`: each nightly `backups\aico_<stamp>.dump` is encrypted on the PC (AES-256-GCM, file name bound in, format `AICOENC1` + nonce + ciphertext) and copied to `OFFSITE_DIR` as `aico_<stamp>.dump.enc`. Every copy is decrypted again and compared before it counts; a copy that does not read back is removed. The folder keeps the newest 30 nights; a night that fell out is not copied again. The key is only in `.env` (`OFFSITE_KEY`); `/ops` never shows it.
 - **Off by default**: nothing happens until both `OFFSITE_DIR` and `OFFSITE_KEY` are set (setup: docs/MILESTONE_6_PLAN.md, "Switching on the off-site copy").

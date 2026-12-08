@@ -45,8 +45,8 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 | # | State | PR |
 |---|---|---|
 | 6.1 | done (see CHANGELOG 2026-12-08); live after the local PC session restarts worker, API and watchdog | #63 |
-| 6.2 | done (see CHANGELOG 2026-12-08); off until the founder picks the folder and the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` | next PR |
-| 6.3 | not started | — |
+| 6.2 | done, merged; founder chose Google Drive for desktop (2026-12-08); on once the founder has installed it and the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` | #64 |
+| 6.3 | done (see CHANGELOG 2026-12-08) | next PR |
 | 6.4 | not started | — |
 | 6.5 | not started | — |
 | 6.6 | not started | — |

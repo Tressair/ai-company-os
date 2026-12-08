@@ -8,7 +8,7 @@ Run once every few minutes by Windows Task Scheduler (infra/milestone5/install-t
 What it checks, and the repair for each:
 | Problem | Repair |
 |---|---|
-| PostgreSQL does not answer | start / restart the `ai-company-postgres` container |
+| PostgreSQL does not answer | start Docker Desktop if Docker is not running (phase 6.3), then start / restart the `ai-company-postgres` container |
 | API does not answer on 127.0.0.1:8010/health | restart the API task |
 | worker or scheduler task is not running | start it |
 | worker heartbeat stale (`worker.stale`), or a job held too long (`job.held_too_long`: a hung step) | restart the worker task; the job's lease runs out and the next worker resumes it |
@@ -18,6 +18,9 @@ What it checks, and the repair for each:
 | off-site copy set up but the newest backup has no copy, or the folder is gone (phase 6.2) | encrypt and copy it now (at most every 3 h) |
 
 A restore test that failed is not repaired: the founder is told once per failed test.
+Every 30 minutes it also runs the free integration checks (app/integration_health.py: Docker, sandbox image,
+vault, GitHub sign-in and reach, model keys, Claude Code, Ollama) and tells the founder once when one starts
+failing, with the fix.
 
 A part that started (or was restarted) less than `STARTUP_GRACE` ago is left alone while it is running:
 on a busy PC the API can take minutes to answer /health and a new worker minutes to send its first
@@ -76,6 +79,7 @@ class Observation:
     restore_failed_at: str | None = None     # time of the last restore test, when it failed
     restore_problems: list[str] = field(default_factory=list)
     offsite_state: str | None = None         # app.offsite.status state: off / ok / behind / unreachable
+    integration_failures: list[dict[str, Any]] = field(default_factory=list)  # checks that just started failing
 
 
 @dataclass
@@ -191,11 +195,15 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
     history = store.load()
     t = now()
     report = failed_restore_report(obs, history)
-    if not repairs and not report:
+    told = [{"component": f"integration:{f['name']}", "reason": f"{f.get('detail')}. {f.get('fix', '')}".strip()}
+            for f in obs.integration_failures]
+    if not repairs and not report and not told:
         return result
     if report and not dry_run:
         history.setdefault("restore_test", {})["reported"] = obs.restore_failed_at
         result.escalated.append(report)
+    if not dry_run:
+        result.escalated.extend(told)
     repairs = [r for r in repairs if not starting(obs, history, r.component, t)]
     if not repairs and not result.escalated:
         return result  # only parts that are still starting: look again on the next run
@@ -260,6 +268,8 @@ def _safe(fn, *args) -> None:
 TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
          "scheduler": "AI Company OS - scheduler"}
 CONTAINER = "ai-company-postgres"
+DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
+DOCKER_WAIT = 150  # seconds; the watchdog task may run 4 minutes in all
 API_HEALTH = "http://127.0.0.1:8010/health"
 
 
@@ -363,7 +373,23 @@ class WindowsActions:
         return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started(),
                            worker_alive=worker_alive, backup_state=backup_state, restore_due=restore_due,
                            restore_failed_at=restore_failed_at, restore_problems=restore_problems,
-                           offsite_state=self._offsite())
+                           offsite_state=self._offsite(),
+                           integration_failures=self._integrations() if db_ok else [])
+
+    def _integrations(self) -> list[dict[str, Any]]:
+        """Run the free integration checks when due (every 30 min) and return those that just started failing.
+        Docker is left out: a Docker problem is repaired through PostgreSQL, not reported on its own."""
+        from . import integration_health as ih
+        from .config import settings
+        try:
+            now = datetime.now(timezone.utc)
+            with self._sf() as db:
+                if not ih.due(ih.state(db), now):
+                    return []
+                value = ih.store(db, ih.run_checks(settings, run=self._run), now)
+            return [dict(f, fix=ih.FIX.get(f["name"], "")) for f in ih.newly_failing(value) if f["name"] != "docker"]
+        except Exception:  # noqa: BLE001 - a check must never stop the watchdog
+            return []
 
     def _offsite(self) -> str | None:
         from . import offsite
@@ -406,6 +432,7 @@ class WindowsActions:
                                                   payload={"by": "watchdog"}, max_attempts=2))
             return
         if component == "postgres":
+            self._ensure_docker()
             cmd = ["docker", "restart", CONTAINER]
             p = self._run(cmd, capture_output=True, text=True, timeout=180)
         else:
@@ -422,6 +449,28 @@ class WindowsActions:
             p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
+
+    def _docker_up(self) -> bool:
+        try:
+            return self._run(["docker", "info"], capture_output=True, text=True, timeout=30).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def _ensure_docker(self) -> None:
+        """Docker Desktop's auto-start is off on this PC (docs/SECURITY.md section 7): after a reboot or a crash
+        the database cannot come back by itself. Start Docker Desktop and wait up to DOCKER_WAIT for it."""
+        if self._docker_up():
+            return
+        if not DOCKER_DESKTOP.exists():
+            raise RuntimeError(f"Docker is not running and Docker Desktop was not found at {DOCKER_DESKTOP}")
+        self._run(["cmd", "/c", "start", "", str(DOCKER_DESKTOP)], capture_output=True, text=True, timeout=30)
+        waited = 0
+        while waited < DOCKER_WAIT:
+            self._sleep(5)
+            waited += 5
+            if self._docker_up():
+                return
+        raise RuntimeError(f"Docker Desktop was started but Docker did not answer within {DOCKER_WAIT} s")
 
     def notify(self, title: str, text: str) -> None:
         """Windows pop-up with the built-in notification API (nothing to install)."""
