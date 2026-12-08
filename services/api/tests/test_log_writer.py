@@ -99,7 +99,10 @@ def test_the_running_log_can_be_rotated_while_the_service_writes(tmp_path):
                     sys.executable, "-c", script]) == 0
     files = sorted(p.name for p in path.parent.iterdir())
     assert files == ["svc.log", "svc.log.1", "svc.log.2"]
-    assert path.read_text().rstrip().endswith("000000399" * 10)
+    # The newest text ends the live log, or .1 when the last chunk itself filled the log and rolled it over
+    # (then the live log is empty: how the output arrives in chunks decides which, so check both in order).
+    newest = (path.with_name("svc.log.1").read_text() + path.read_text()).rstrip()
+    assert newest.endswith("000000399" * 10)
 
 
 def test_the_runner_starts_services_through_the_log_writer():
