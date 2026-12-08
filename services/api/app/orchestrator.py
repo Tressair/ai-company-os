@@ -5,6 +5,7 @@ Everything goes through the database (tasks, messages, approvals, audit_log), so
 person can see the full history. Phase 1 runs synchronously; Phase 2 moves this into a
 LangGraph graph with checkpoints behind the same public methods.
 """
+import json
 from datetime import timedelta
 
 from sqlalchemy import delete, select, update
@@ -576,19 +577,21 @@ class Orchestrator:
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
                       "model_provider": agent.model_provider, "model_id": agent.model_id,
                       "permissions": policy.allowed_actions(agent)}
-        agent_info, _ = routing.choose(self.db, agent_info, call=task.kind, kind=task.kind,
-                                       texts=(task.title, task.description, root.description),
-                                       live=_live_providers())
         self.meter.bind(task.id, root.id)
         try:
+            # the material actually sent (earlier results, memory, the reviewed work) counts for privacy
+            material = self._work_of(by_key[task.reviews_key]) if task.kind == "review" else self._context(task, by_key)
+            agent_info, _ = routing.choose(self.db, agent_info, call=task.kind, kind=task.kind,
+                                           texts=(task.title, task.description, root.description),
+                                           private_texts=(json.dumps(material, default=str),),
+                                           live=_live_providers())
             if task.kind == "review":
-                target = by_key[task.reviews_key]
-                result = self.adapter.review(agent_info, info, self._work_of(target))
+                result = self.adapter.review(agent_info, info, material)
                 verdict = str(result.get("verdict", "")).upper()
                 if verdict not in ("PASS", "FAIL"):
                     raise ValueError(f"invalid review verdict {result.get('verdict')!r}")
             else:
-                result = self.adapter.execute(agent_info, info, self._context(task, by_key))
+                result = self.adapter.execute(agent_info, info, material)
         except NonRetryableError as e:  # budget, refusal, missing key: retrying would not help
             task.status = "todo"  # left runnable: POST /tasks/{root}/resume continues after the fix
             self._msg(task, "system", "error", f"{type(e).__name__}: {str(e)[:500]}", to_agent="founder")
