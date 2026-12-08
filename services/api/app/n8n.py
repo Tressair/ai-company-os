@@ -150,7 +150,7 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
                      "failed": bool(lr and lr["status"] in FAILED), "webhook": webhook(w)})
     return {"generated_at": now.isoformat(timespec="seconds"), "source": "n8n", "jobs": jobs,
             "counts": {"workflows": len(jobs), "on": sum(j["enabled"] for j in jobs)},
-            "failures_24h": failures[:20]}
+            "failures_24h": failures[:20], "failures_24h_count": len(failures)}
 
 
 # ---------- kept in the database ----------

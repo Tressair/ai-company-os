@@ -14,6 +14,7 @@ none of them can spend money.
 - shopify.refresh (phase 7.2) fetch the TRESSAIR store summary (read-only queries, app/shopify.py); skipped while
                  Shopify is not connected. A failure keeps the last good summary and is not retried
 - n8n.refresh    (phase 7.3) fetch the TRESSAIR workflows and their last runs from n8n (GET only, app/n8n.py)
+- tressair.weekly (phase 7.6) write the week's TRESSAIR note (store, automations, store changes) into the vault
 - backup.restore_test (phase 6.1) restore the newest nightly backup into a throwaway PostgreSQL container and
                  check it (app/backups.py); queued by the watchdog once a month. Never touches the live database
 
@@ -39,6 +40,7 @@ LESSONS_WEEKLY = "lessons.weekly"
 BACKUP_RESTORE_TEST = "backup.restore_test"
 SHOPIFY_REFRESH = "shopify.refresh"
 N8N_REFRESH = "n8n.refresh"
+TRESSAIR_WEEKLY = "tressair.weekly"
 
 
 class SystemJobError(Exception):
@@ -172,6 +174,12 @@ def n8n_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[str, A
     return {**value["counts"], "failures_24h": len(value["failures_24h"])}
 
 
+def tressair_weekly(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from ..config import settings
+    from ..tressair_research import weekly_note
+    return weekly_note(db, settings)
+
+
 def backup_restore_test(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
     from ..backups import restore_test_job
     return restore_test_job(db, payload, actor)
@@ -185,4 +193,5 @@ HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = 
     BACKUP_RESTORE_TEST: backup_restore_test,
     SHOPIFY_REFRESH: shopify_refresh,
     N8N_REFRESH: n8n_refresh,
+    TRESSAIR_WEEKLY: tressair_weekly,
 }

@@ -118,13 +118,32 @@ Switching writes on (only when the founder says so):
    off), add `SHOPIFY_WRITE_CLIENT_ID`, `SHOPIFY_WRITE_CLIENT_SECRET` and `STORE_WRITES_ENABLED=true` to `.env`,
    restart the API.
 
+## Phase 7.6: research workflows and the weekly note
+
+Projects → **TRESSAIR · ask the team**: product research, trend scan, stock advice, campaign proposal,
+customer-support drafts. Each button files a request for the `tressair` project with plan review: the Director
+plans it, then it waits for your **Start** in Tasks, so nothing is spent before you say go. Agents read the store
+summary and only propose. The `tressair-weekly` schedule (Monday 08:00, ships off) writes a TRESSAIR note into the
+vault's `Projects/` folder from the read-only summaries.
+
+## What the founder and the PC session still switch on
+
+| Step | Who | Needs |
+|---|---|---|
+| Read-only Shopify app, keys in `.env` | founder, PC session | phase 7.1 steps |
+| `shopify-refresh`, `n8n-refresh`, `tressair-weekly` schedules on | founder (Operations → Schedules) | 7.1 / 7.3 live |
+| n8n API key in `.env` | founder, PC session | phase 7.3 steps |
+| `n8n` in `LIVE_PROVIDERS`, allow workflows | PC session, founder | phase 7.4 steps |
+| `alembic upgrade head` (0008) | PC session | after pulling main |
+| Store writes on, write app | founder decides | phase 7.5 steps |
+
 ## Status
 
 | # | State | PR |
 |---|---|---|
-| 7.1 | done, merged; live once the founder has made the read-only app and the PC session has set the keys | this PR |
-| 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
-| 7.3 | built; live once the founder has made the n8n API key and the PC session sets it (steps below) | this PR |
-| 7.4 | built; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | this PR |
-| 7.5 | built, switched off (migration 0008); live only when the founder says so and makes the write app | this PR |
-| 7.6 | last | |
+| 7.1 | merged; live once the founder has made the read-only app and the PC session has set the keys | #79 |
+| 7.2 | merged; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | #81 |
+| 7.3 | merged; live once the founder has made the n8n API key (scopes `workflow:list`, `workflow:read`, `execution:list`, `execution:read`) and the PC session sets it | #82 |
+| 7.4 | merged; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | #83 |
+| 7.5 | merged, switched off (migration 0008); live only when the founder says so and makes the write app | #84 |
+| 7.6 | research templates on Projects, weekly vault note (`tressair-weekly`, ships off); Milestone 7 closed in code | this PR |

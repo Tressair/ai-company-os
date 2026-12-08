@@ -32,6 +32,8 @@ DEFAULT_SCHEDULES: tuple[Schedule, ...] = (
              enabled=False, missed_run_policy="skip"),  # phase 7.2: TRESSAIR store summary, hourly, read-only
     Schedule(key="n8n-refresh", kind="n8n.refresh", cron="10 * * * *", tz="Europe/Rome",
              enabled=False, missed_run_policy="skip"),  # phase 7.3: TRESSAIR n8n workflows and runs, hourly, read-only
+    Schedule(key="tressair-weekly", kind="tressair.weekly", cron="0 8 * * 1", tz="Europe/Rome",
+             enabled=False, missed_run_policy="run_once"),  # phase 7.6: Monday 08:00, weekly store note in the vault
 )
 
 
