@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 phase 7.5: one gated door for store changes (switched off)
+- New `app/store_changes.py` and table `store_changes` (**migration 0008**). Any integrated AI submits a proposal
+  (`POST /store/changes`); the founder's gates (confirmed 2026-12-08) decide: text, tags and images apply by
+  themselves; a price change up to 10% and stock changes too, within daily limits (`STORE_AUTO_*`); everything else
+  waits for the founder; payments, refunds, payouts, orders and checkout are refused, also when hidden in an
+  "other" description. A price the system cannot read first waits for the founder.
+- Every change keeps the replaced value (`before`, read with the read-only key) for **Undo**. Stock changes are sent
+  with `changeFromQuantity` (Shopify refuses if the stock moved meanwhile) and an idempotency key.
+- `WriteClient`: a separate Shopify app (`SHOPIFY_WRITE_CLIENT_ID` / `_SECRET`) and exactly three fixed mutation
+  documents (productUpdate, productVariantsBulkUpdate, inventorySetQuantities). Kind `other` is never sent.
+- **Off by default** (`STORE_WRITES_ENABLED=false`): proposals are recorded and judged, nothing is sent.
+- `STORE_PROPOSAL_TOKEN` lets another AI submit proposals only (it cannot list, approve or undo).
+- Endpoints: `GET /store/changes`, `POST /store/changes/{id}/decision`, `POST /store/changes/{id}/undo`.
+  Projects page: card "TRESSAIR · store changes" with Approve / Reject / Undo.
+- Audit: `store.change_proposed`, `_applied`, `_failed`, `_approved`, `_rejected`, `_undone`.
+- Tests: `tests/test_store_changes.py` (8); migration head is now 0008.
+
 ## 2026-12-08 — Milestone 7 phase 7.4: the Automation agent runs approved n8n workflows
 - New `app/n8n_actions.py`: the founder's allow-list of n8n workflows (settings row `n8n.allowlist`, key -> name and
   webhook path), managed only with the founder's sign-in: `GET /n8n/allowlist`, `PUT /n8n/allowlist/{key}`,

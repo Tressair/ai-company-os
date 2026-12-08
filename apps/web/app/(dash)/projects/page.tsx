@@ -26,6 +26,7 @@ export default function ProjectsPage() {
         })}
       </div>
       <TressairStore />
+      <StoreChanges />
       {projects.data?.some((p) => p.key === "tressair" && p.kind === "connected") && <TressairStatus />}
     </>
   );
@@ -100,6 +101,57 @@ function TressairStore() {
           )}
         </>
       )}
+    </Card>
+  );
+}
+
+type StoreChange = {
+  id: number; created_at: string; source: string; kind: string; summary: string; gate: string; status: string;
+  reason: string; error: string; before: Record<string, unknown> | null;
+};
+type StoreChanges = {
+  rules: { writes_enabled: boolean; auto_price_pct: number; daily_limits: Record<string, number> };
+  changes: StoreChange[];
+};
+
+// Milestone 7.5: every proposed store change, what the gates decided, and the founder's buttons.
+function StoreChanges() {
+  const { data, error, refresh } = useLiveData(() => api<StoreChanges>("/store/changes"), (e) => e.action.startsWith("store."));
+  const act = useAction();
+  const call = (path: string, json?: object) => act.run(async () => { await api(path, { method: "POST", json }); await refresh(); });
+  if (!data || data.changes.length === 0) return error ? <ErrorNote error={error} /> : null;
+  return (
+    <Card title="TRESSAIR · store changes" className="mt-4">
+      <ErrorNote error={act.error} />
+      <p className="mb-2 text-sm text-slate-400">
+        {data.rules.writes_enabled ? "Store writes are ON." : "Store writes are OFF: nothing is sent to the store."}{" "}
+        Text, tags, images, prices up to {data.rules.auto_price_pct}% and stock apply by themselves within daily limits;
+        everything else waits for you; payments are always refused.
+      </p>
+      <ul className="divide-y divide-white/10">
+        {data.changes.slice(0, 30).map((c) => (
+          <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <div className="break-words text-sm text-slate-200">{c.summary}</div>
+              <div className="break-words text-xs text-slate-400">
+                {c.kind} · from {c.source} · {toDate(c.created_at).toLocaleString()} · {c.error || c.reason}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={c.status === "applied" ? "done" : c.status === "pending" ? "pending" : c.status === "refused" || c.status === "failed" || c.status === "rejected" ? "failed" : "inactive"} label={c.status} />
+              {(c.status === "pending" || c.status === "held") && (
+                <>
+                  <Button busy={act.busy} onClick={() => call(`/store/changes/${c.id}/decision`, { decision: "approve" })}>Approve</Button>
+                  <Button variant="ghost" busy={act.busy} onClick={() => call(`/store/changes/${c.id}/decision`, { decision: "reject" })}>Reject</Button>
+                </>
+              )}
+              {c.status === "applied" && c.before && ["text", "tags", "price", "stock"].includes(c.kind) && (
+                <Button variant="ghost" busy={act.busy} onClick={() => call(`/store/changes/${c.id}/undo`)}>Undo</Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }

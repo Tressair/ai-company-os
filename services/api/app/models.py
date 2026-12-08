@@ -210,3 +210,24 @@ class Setting(Base):
 
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class StoreChange(Base):
+    """Milestone 7.5: one proposed change to the TRESSAIR store, from any integrated AI, and what the gates
+    decided. `before` keeps the old value so an applied change can be undone."""
+    __tablename__ = "store_changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    source: Mapped[str] = mapped_column(String(64))           # e.g. claude, chatgpt, codex, agent:research, founder
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # text | tags | image | price | stock | other
+    target: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    change: Mapped[dict] = mapped_column(JSON, default=dict)
+    before: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    gate: Mapped[str] = mapped_column(String(20))              # auto | approval | refused
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")

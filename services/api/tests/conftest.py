@@ -45,6 +45,10 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "n8n_base_url", "")  # the real n8n instance never reaches a test
     monkeypatch.setattr(settings, "n8n_api_key", SecretStr(""))
     monkeypatch.setattr(settings, "n8n_webhook_secret", SecretStr(""))
+    monkeypatch.setattr(settings, "store_writes_enabled", False)  # no test can write to a real store
+    monkeypatch.setattr(settings, "shopify_write_client_id", "")
+    monkeypatch.setattr(settings, "shopify_write_client_secret", SecretStr(""))
+    monkeypatch.setattr(settings, "store_proposal_token", SecretStr(""))
     from app import ops_history  # the PC's real logs, history and disk never reach a test
     monkeypatch.setattr(ops_history, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(ops_history, "HISTORY", tmp_path / "logs" / "health-history.jsonl")
