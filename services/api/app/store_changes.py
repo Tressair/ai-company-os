@@ -24,13 +24,14 @@ inventorySetQuantities. Kind `other` is never sent by this system: once approved
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 KINDS = ("text", "tags", "image", "price", "stock", "other")
 REFUSED_KINDS = ("payment", "refund", "payout", "order", "checkout", "gift_card")
@@ -41,6 +42,14 @@ _REFUSE_WORDS = re.compile(r"\b(payment|refund|payout|charge|checkout|gift ?card
 
 class ProposalError(ValueError):
     pass
+
+
+# Kinds whose change replaces a value we must know first (for undo and for stock's changeFromQuantity).
+NEEDS_BEFORE = ("text", "tags", "price", "stock")
+# Statuses that use up a daily automatic slot: kept for later, being sent, sent, or sent with an error.
+_SLOT_STATUSES = ("held", "sending", "applied", "failed", "undone")
+_GATE_LOCK = threading.Lock()   # one judge-and-record at a time in this process (SQLite and tests)
+_PG_LOCK_ID = 7_507_001         # the same across processes on PostgreSQL (transaction advisory lock)
 
 
 def _gid(v: Any, kind: str) -> str:
@@ -91,10 +100,10 @@ def normalize(kind: str, change: dict) -> tuple[str, dict, str]:
     if kind == "stock":
         iid = _gid(c.get("inventory_item_id"), "InventoryItem")
         lid = _gid(c.get("location_id"), "Location")
-        try:
-            qty = int(c.get("quantity"))
-        except (TypeError, ValueError):
-            raise ProposalError("stock: quantity must be a whole number") from None
+        raw = c.get("quantity")
+        if isinstance(raw, bool) or not (isinstance(raw, int) or (isinstance(raw, str) and re.fullmatch(r"\d{1,6}", raw.strip()))):
+            raise ProposalError("stock: quantity must be a whole number (no fractions)")
+        qty = int(raw)
         if not 0 <= qty <= 100000:
             raise ProposalError("stock: quantity between 0 and 100000")
         return iid, {"inventory_item_id": iid, "location_id": lid, "quantity": qty}, f"Stock to {qty}"
@@ -158,7 +167,7 @@ def _today_auto(db, group: str, now: datetime) -> int:
     kinds = [k for k, g in AUTO_KINDS.items() if g == group]
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     return int(db.scalar(select(func.count()).select_from(StoreChange).where(
-        StoreChange.kind.in_(kinds), StoreChange.gate == "auto", StoreChange.status.in_(("applied", "held")),
+        StoreChange.kind.in_(kinds), StoreChange.gate == "auto", StoreChange.status.in_(_SLOT_STATUSES),
         StoreChange.created_at >= start)) or 0)
 
 
@@ -171,6 +180,8 @@ def judge(db, settings, kind: str, change: dict, before: dict | None, now: datet
             return "refused", "It touches payments, refunds or checkout: never done by any AI."
         return "approval", "Not a text, tag, image, small price or stock change: the founder decides."
     group = AUTO_KINDS[kind]
+    if kind in NEEDS_BEFORE and before is None:
+        return "approval", "The current value could not be read, so the change could not be undone: the founder decides."
     if kind == "price":
         if not before or not before.get("price"):
             return "approval", "The current price could not be read, so the 10% rule cannot be checked."
@@ -281,8 +292,13 @@ def _send(client: WriteClient, kind: str, change: dict) -> None:
 
 
 def _apply(db, settings, row, actor: str, http=None) -> None:
+    """Send one change. The row is committed as `sending` first, so a crash after Shopify accepted it still leaves
+    a record (the founder checks the store; a `sending` row is never sent again by itself)."""
     from .audit import record
     from .shopify import ShopifyError
+    row.status = "sending"
+    record(db, actor, "store.change_sending", f"store_change:{row.id}", {"kind": row.kind, "target": row.target})
+    db.commit()
     change = dict(row.change)
     if row.kind == "stock" and row.before and "quantity" in row.before:
         change["_from"] = row.before["quantity"]  # Shopify refuses if the stock moved in the meantime
@@ -291,10 +307,17 @@ def _apply(db, settings, row, actor: str, http=None) -> None:
     except (ShopifyError, ProposalError) as e:
         row.status, row.error = "failed", str(e)[:1000]
         record(db, actor, "store.change_failed", f"store_change:{row.id}", {"kind": row.kind, "error": str(e)[:300]})
+        db.commit()
         return
     row.status, row.applied_at, row.error = "applied", datetime.now(timezone.utc), ""
     record(db, actor, "store.change_applied", f"store_change:{row.id}",
            {"kind": row.kind, "target": row.target, "gate": row.gate, "source": row.source})
+    db.commit()
+
+
+def _paused(db) -> bool:
+    from .control import is_paused
+    return is_paused(db)
 
 
 # ---------- the door ----------
@@ -314,21 +337,29 @@ def submit(db, settings, source: str, kind: str, change: dict, note: str = "", r
             before = read_before(read_client, kind, clean)
         except Exception:  # noqa: BLE001 - unknown current value: the gate then asks the founder
             before = None
-    gate, reason = judge(db, settings, kind, clean, before, now)
-    status = {"refused": "refused", "approval": "pending"}.get(gate, "held")
-    row = StoreChange(created_at=now, source=source[:64], kind=kind, target=target, summary=(note or summary)[:2000],
-                      change=clean, before=before, gate=gate, status=status, reason=reason, error="")
-    db.add(row)
-    db.flush()
-    record(db, source[:64], "store.change_proposed", f"store_change:{row.id}",
-           {"kind": kind, "gate": gate, "target": target, "reason": reason})
-    if gate == "auto" and settings.store_writes_enabled:
+    # Judge and record under one lock, so two proposals at once can't both take the last daily slot.
+    with _GATE_LOCK:
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_LOCK_ID})
+        gate, reason = judge(db, settings, kind, clean, before, now)
+        status = {"refused": "refused", "approval": "pending"}.get(gate, "held")
+        paused = gate == "auto" and _paused(db)
+        if paused:
+            reason += " Held: the company is paused (emergency stop); approve it after resuming."
+        row = StoreChange(created_at=now, source=source[:64], kind=kind, target=target,
+                          summary=(note or summary)[:2000], change=clean, before=before, gate=gate, status=status,
+                          reason=reason, error="")
+        db.add(row)
+        db.flush()
+        record(db, source[:64], "store.change_proposed", f"store_change:{row.id}",
+               {"kind": kind, "gate": gate, "target": target, "reason": reason})
+        db.commit()  # recorded (and the slot taken) before anything is sent
+    if gate == "auto" and settings.store_writes_enabled and not paused:
         _apply(db, settings, row, actor="system", http=http)
-    db.commit()
     return row
 
 
-def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", http=None):
+def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", http=None, read_client=None):
     from .audit import record
     from .models import StoreChange
     row = db.get(StoreChange, change_id)
@@ -346,8 +377,20 @@ def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", 
     elif not settings.store_writes_enabled:
         row.status = "approved"
         record(db, actor, "store.change_approved", f"store_change:{row.id}", {"kind": row.kind, "sent": False})
+    elif _paused(db):
+        raise ProposalError("the company is paused (emergency stop): resume it first")
     else:
+        # The store may have changed while this waited: read what it replaces NOW, so undo puts back the right value.
+        if row.kind in NEEDS_BEFORE:
+            try:
+                fresh = read_before(read_client, row.kind, row.change)
+            except Exception:  # noqa: BLE001
+                fresh = None
+            if fresh is None:
+                raise ProposalError("the current value could not be read from the store; try again")
+            row.before = fresh
         _apply(db, settings, row, actor=actor, http=http)
+        return row
     db.commit()
     return row
 

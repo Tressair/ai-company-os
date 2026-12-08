@@ -844,7 +844,8 @@ def store_change_list(db: Session = Depends(get_db), _: str = Depends(require_fo
 def store_change_decide(change_id: int, body: schemas.StoreDecisionIn, db: Session = Depends(get_db),
                         _: str = Depends(require_founder)):
     try:
-        row = store_changes.decide(db, settings, change_id, body.decision == "approve")
+        read = shopify.Client(settings) if shopify.configured(settings) else None
+        row = store_changes.decide(db, settings, change_id, body.decision == "approve", read_client=read)
     except LookupError:
         raise HTTPException(404, "no such change") from None
     except store_changes.ProposalError as e:

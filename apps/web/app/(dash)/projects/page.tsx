@@ -107,8 +107,27 @@ function TressairStore() {
 
 type StoreChange = {
   id: number; created_at: string; source: string; kind: string; summary: string; gate: string; status: string;
-  reason: string; error: string; before: Record<string, unknown> | null;
+  reason: string; error: string; before: Record<string, unknown> | null; target: string;
+  change: Record<string, unknown>;
 };
+
+// What exactly a change would send and what it replaces, so the founder sees it before pressing Approve.
+function ChangeDetail({ c }: { c: StoreChange }) {
+  const show = (v: unknown) => (v === null || v === undefined ? "(empty)" : typeof v === "string" ? v : JSON.stringify(v));
+  const keys = Object.keys(c.change ?? {}).filter((k) => !k.endsWith("_id"));
+  return (
+    <div className="mt-1 space-y-0.5 break-words rounded-lg bg-white/5 p-2 text-xs text-slate-300">
+      {c.target && <div><span className="text-slate-500">Target:</span> {c.target}</div>}
+      {keys.map((k) => (
+        <div key={k}>
+          <span className="text-slate-500">{k}:</span>{" "}
+          {c.before && k in c.before && <><span className="line-through decoration-rose-400/70">{show(c.before[k]).slice(0, 300)}</span>{" → "}</>}
+          <span className="text-slate-100">{show(c.change[k]).slice(0, 600)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 type StoreChanges = {
   rules: { writes_enabled: boolean; auto_price_pct: number; daily_limits: Record<string, number> };
   changes: StoreChange[];
@@ -136,6 +155,7 @@ function StoreChanges() {
               <div className="break-words text-xs text-slate-400">
                 {c.kind} · from {c.source} · {toDate(c.created_at).toLocaleString()} · {c.error || c.reason}
               </div>
+              {(c.status === "pending" || c.status === "held" || c.status === "sending") && <ChangeDetail c={c} />}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge status={c.status === "applied" ? "done" : c.status === "pending" ? "pending" : c.status === "refused" || c.status === "failed" || c.status === "rejected" ? "failed" : "inactive"} label={c.status} />

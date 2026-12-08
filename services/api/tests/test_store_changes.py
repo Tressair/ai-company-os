@@ -63,7 +63,7 @@ def test_gates_with_writes_off_nothing_is_sent(db):
     big = submit(db, "price", {"product_id": P, "variant_id": V, "price": "25.00"})                   # +25%
     assert big.gate == "approval" and big.status == "pending" and "25.0%" in big.reason
     assert submit(db, "price", {"product_id": P, "variant_id": V, "price": "21"}, read=None).gate == "approval"
-    assert submit(db, "other", {"description": "Publish the Cryo Pair"}).gate == "approval"
+    assert submit(db, "other", {"description": "Publish the new product"}).gate == "approval"
     for kind, change in (("refund", {}), ("payment", {}), ("other", {"description": "Refund order 1001"})):
         assert submit(db, kind, change).status == "refused"
 
@@ -100,10 +100,19 @@ def test_pending_change_waits_for_the_founder(db, writes):
     shop = Shop()
     row = submit(db, "price", {"product_id": P, "variant_id": V, "price": "40.00"}, shop)
     assert row.status == "pending" and shop.sent == []
-    sc.decide(db, settings, row.id, approve=True, http=shop.client())
-    assert row.status == "applied" and len(shop.sent) == 1
+    with pytest.raises(sc.ProposalError, match="could not be read"):   # no current value: never sent blind
+        sc.decide(db, settings, row.id, approve=True, http=shop.client())
+    assert row.status == "pending" and shop.sent == []
+
+    class Moved(Read):   # the price moved to 30.00 while the proposal waited
+        def query(self, doc, variables):
+            out = super().query(doc, variables)
+            out["productVariant"]["price"] = "30.00"
+            return out
+    sc.decide(db, settings, row.id, approve=True, http=shop.client(), read_client=Moved())
+    assert row.status == "applied" and len(shop.sent) == 1 and row.before == {"price": "30.00"}  # undo restores 30
     other = submit(db, "other", {"description": "Make a discount code"}, shop)
-    sc.decide(db, settings, other.id, approve=True, http=shop.client())
+    sc.decide(db, settings, other.id, approve=True, http=shop.client(), read_client=Read())
     assert other.status == "approved" and len(shop.sent) == 1  # never sent by the system
 
 
@@ -134,3 +143,47 @@ def test_api_door(client, db, monkeypatch):
     assert d.json()["status"] == "rejected"
     assert client.post("/store/changes", json={"kind": "price", "change": {}}).status_code == 422
     assert WRITE_SECRET not in json.dumps(listed)
+
+
+def test_unknown_current_value_waits_for_the_founder(db):
+    for kind, change in (("text", {"product_id": P, "title": "New"}), ("tags", {"product_id": P, "tags": ["x"]}),
+                         ("stock", {"inventory_item_id": I, "location_id": L, "quantity": 3})):
+        row = submit(db, kind, change, read=None)
+        assert row.gate == "approval" and "could not be read" in row.reason
+    assert submit(db, "image", {"product_id": P, "url": "https://x/y.jpg"}, read=None).gate == "auto"
+
+
+def test_fractional_or_odd_stock_is_refused():
+    for q in (1.9, -0.5, True, "2.5", "-1", None):
+        with pytest.raises(sc.ProposalError):
+            sc.normalize("stock", {"inventory_item_id": I, "location_id": L, "quantity": q})
+    assert sc.normalize("stock", {"inventory_item_id": I, "location_id": L, "quantity": "12"})[1]["quantity"] == 12
+
+
+def test_emergency_stop_holds_automatic_changes(db, writes):
+    from app import control
+    control.set_pause(db, True, "test", actor="founder")
+    shop = Shop()
+    row = submit(db, "tags", {"product_id": P, "tags": ["x"]}, shop)
+    assert row.status == "held" and "paused" in row.reason and shop.sent == []
+    with pytest.raises(sc.ProposalError, match="paused"):
+        sc.decide(db, settings, row.id, approve=True, http=shop.client(), read_client=Read())
+    control.set_pause(db, False, "", actor="founder")
+    sc.decide(db, settings, row.id, approve=True, http=shop.client(), read_client=Read())
+    assert row.status == "applied" and len(shop.sent) == 1
+
+
+def test_change_is_recorded_before_it_is_sent(db, writes):
+    from sqlalchemy import select
+
+    from app.models import StoreChange
+    seen = []
+
+    class Watch(Shop):
+        def __call__(self, request):
+            if not request.url.path.endswith("/access_token"):
+                unsaved = bool(db.new or db.dirty)  # committed = nothing left unsaved when Shopify is called
+                seen.append((db.scalar(select(StoreChange.status).order_by(StoreChange.id.desc())), unsaved))
+            return super().__call__(request)
+    row = submit(db, "tags", {"product_id": P, "tags": ["x"]}, Watch())
+    assert seen == [("sending", False)] and row.status == "applied"
