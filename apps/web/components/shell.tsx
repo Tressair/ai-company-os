@@ -50,6 +50,11 @@ function Frame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [pathname]);
+  const pending = useLiveData(
+    () => api<Approval[]>("/approvals"),
+    (e) => e.action.startsWith("approval.") || e.action === "escalation.raised" || e.action === "request.resumed",
+  );
+  const pendingCount = pending.data?.length ?? 0;
 
   return (
     <div className="flex min-h-screen">
@@ -60,24 +65,61 @@ function Frame({ children }: { children: React.ReactNode }) {
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <Sidebar onClose={() => setOpen(false)} />
+        <Sidebar onClose={() => setOpen(false)} count={pendingCount} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setOpen(true)} />
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:pb-6">{children}</main>
       </div>
+      <BottomBar onMenu={() => setOpen(true)} count={pendingCount} />
     </div>
   );
 }
 
-function Sidebar({ onClose }: { onClose: () => void }) {
+// Phone app: a thumb-reach tab bar for the screens used most on the go. Hidden on large screens, where the
+// sidebar is always visible. The safe-area padding keeps it clear of Android's gesture bar.
+const TABS = [
+  { href: "/", label: "Home", icon: "command" },
+  { href: "/approvals", label: "Approvals", icon: "approvals" },
+  { href: "/activity", label: "Activity", icon: "activity" },
+  { href: "/tasks", label: "Tasks", icon: "tasks" },
+];
+
+function BottomBar({ onMenu, count }: { onMenu: () => void; count: number }) {
+  const pathname = usePathname();
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-20 flex border-t border-white/10 bg-navy-950/90 backdrop-blur-xl lg:hidden"
+      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      aria-label="Main"
+    >
+      {TABS.map((t) => {
+        const active = t.href === "/" ? pathname === "/" : pathname.startsWith(t.href);
+        return (
+          <Link
+            key={t.href}
+            href={t.href}
+            className={cx("relative flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px]", active ? "text-cyan-300" : "text-slate-400")}
+          >
+            <Icon name={t.icon} className="h-5 w-5" />
+            {t.label}
+            {t.href === "/approvals" && count > 0 && (
+              <span className="absolute right-[calc(50%-20px)] top-1.5 rounded-full bg-amber-400 px-1.5 text-[10px] font-semibold text-navy-950">{count}</span>
+            )}
+          </Link>
+        );
+      })}
+      <button onClick={onMenu} className="flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px] text-slate-400" aria-label="More screens">
+        <Icon name="menu" className="h-5 w-5" />
+        More
+      </button>
+    </nav>
+  );
+}
+
+function Sidebar({ onClose, count }: { onClose: () => void; count: number }) {
   const pathname = usePathname();
   const router = useRouter();
-  const pending = useLiveData(
-    () => api<Approval[]>("/approvals"),
-    (e) => e.action.startsWith("approval.") || e.action === "escalation.raised" || e.action === "request.resumed",
-  );
-  const count = pending.data?.length ?? 0;
 
   async function signOut() {
     await api("/auth/logout", { method: "POST" }).catch(() => {});

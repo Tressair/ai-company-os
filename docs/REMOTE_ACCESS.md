@@ -47,6 +47,8 @@ Local PC session (not the founder):
    which would make it public).
 6. On the phone, with Tailscale on: open `https://<pc-name>.<tailnet>.ts.net`, sign in with token + code.
 
+Phone app: once this works, the dashboard can be installed as an app on the phone, see `docs/PHONE_APP.md`.
+
 Switching it off again: `tailscale serve --https=443 localhost:3000 off`, then `REMOTE_ACCESS=false` (two-step sign-in can stay on).
 
 ## Rules that do not change
