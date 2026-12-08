@@ -97,6 +97,10 @@ def status(db: Session) -> dict[str, Any]:
     report = evaluate(stats, beats, now, out["pause"].get("paused", False))
     out["queue"] = stats
     out["health"] = report.as_dict()
+    out["backups"] = _backups(db, now)
+    if out["backups"]["alerts"]:  # phase 6.1: a missed backup or a failed restore test is a health alert too
+        out["health"]["alerts"] = out["health"]["alerts"] + out["backups"]["alerts"]
+        out["health"]["ok"] = False
     out["workers"] = [{"id": w, "last_seen": _iso(at), "seconds_ago": report.workers.get(w)}
                       for w, at in sorted(beats.items())]
     store = ScheduleStore(sf)
@@ -111,6 +115,15 @@ def status(db: Session) -> dict[str, Any]:
                     "last_error": r.last_error, "result": r.result, "created_at": _iso(r.created_at),
                     "finished_at": _iso(r.finished_at)} for r in rows]
     return out
+
+
+def _backups(db: Session, now: datetime) -> dict[str, Any]:
+    from . import backups
+    try:
+        return backups.summary(db, settings.backup_dir, now)
+    except Exception as e:  # noqa: BLE001 - the backup folder must never break the Operations page
+        db.rollback()
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}", "alerts": []}
 
 
 def _require(db: Session) -> None:

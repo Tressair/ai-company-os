@@ -13,6 +13,10 @@ What it checks, and the repair for each:
 | worker or scheduler task is not running | start it |
 | worker heartbeat stale (`worker.stale`), or a job held too long (`job.held_too_long`: a hung step) | restart the worker task; the job's lease runs out and the next worker resumes it |
 | jobs waiting and no worker has ever reported (`worker.none`) | start the worker task |
+| newest nightly backup missing, too small or older than 26 h (phase 6.1) | run `infra\\backup.ps1` now (at most once an hour) |
+| the last passing restore test is older than 30 days, or none yet (phase 6.1) | queue a `backup.restore_test` job for the worker (at most once a day) |
+
+A restore test that failed is not repaired: the founder is told once per failed test.
 
 A part that started (or was restarted) less than `STARTUP_GRACE` ago is left alone while it is running:
 on a busy PC the API can take minutes to answer /health and a new worker minutes to send its first
@@ -48,7 +52,9 @@ TASK_PARTS = ("api", "worker", "scheduler")
 # repository root /logs (git-ignored *.log; this .json is ignored through /logs/ in .gitignore)
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 DEFAULT_STATE = LOG_DIR / "watchdog-state.json"
-COMPONENTS = ("postgres", "api", "worker", "scheduler")
+COMPONENTS = ("postgres", "api", "worker", "scheduler", "backup", "restore_test")
+# Slow parts are tried at most once per gap, and a failed try counts as a try (no pop-up every 5 minutes).
+MIN_GAP = {"backup": timedelta(hours=1), "restore_test": timedelta(hours=24)}
 WORKER_ALERTS = {"worker.stale", "worker.none", "job.held_too_long"}
 
 
@@ -63,6 +69,11 @@ class Observation:
     # Some worker sent a heartbeat within the stale limit. Then a `worker.stale` alert is the leftover of a
     # worker that was ended and already replaced (it stays stale until health lists it as gone, 15 min).
     worker_alive: bool | None = None
+    # Phase 6.1 (None = not checked, e.g. the database is down)
+    backup_state: str | None = None          # app.backups.inspect_backups state: ok / stale / missing / too_small
+    restore_due: bool | None = None          # no passing restore test within RESTORE_EVERY
+    restore_failed_at: str | None = None     # time of the last restore test, when it failed
+    restore_problems: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -89,6 +100,10 @@ def plan_repairs(obs: Observation) -> list[Repair]:
         out.append(Repair("worker", "worker task not running"))
     elif codes and obs.db_ok:
         out.append(Repair("worker", "health alert: " + ", ".join(codes)))
+    if obs.db_ok and obs.backup_state in ("missing", "stale", "too_small"):
+        out.append(Repair("backup", f"nightly backup {obs.backup_state}"))
+    elif obs.db_ok and obs.backup_state == "ok" and obs.restore_due:
+        out.append(Repair("restore_test", "monthly restore test due"))
     return out
 
 
@@ -105,12 +120,19 @@ def still_broken(obs: Observation, component: str) -> bool:
     """Right after a repair: did it fail to take? Only what a repair fixes at once is checked here."""
     if component == "postgres":
         return not obs.db_ok
+    if component == "backup":  # the backup runs synchronously: a good one must be there now
+        return obs.backup_state not in (None, "ok")
+    if component == "restore_test":  # only queued: the worker's result is judged on a later run
+        return False
     return not obs.running.get(component, True)
 
 
 def allowed(history: dict[str, Any], component: str, now: datetime) -> tuple[bool, str]:
     """May this part be repaired now? No while held off, or after MAX_REPAIRS within WINDOW."""
     entry = history.get(component) or {}
+    gap = MIN_GAP.get(component)
+    if gap and any(now - datetime.fromisoformat(t) < gap for t in entry.get("tries", [])):
+        return False, "tried recently"
     held = entry.get("held_until")
     if held and datetime.fromisoformat(held) > now:
         return False, "held off after repeated repairs"
@@ -122,6 +144,9 @@ def allowed(history: dict[str, Any], component: str, now: datetime) -> tuple[boo
 
 def remember(history: dict[str, Any], component: str, now: datetime, hold: bool = False) -> None:
     entry = history.setdefault(component, {})
+    if component in MIN_GAP:
+        gap = MIN_GAP[component]
+        entry["tries"] = [t for t in entry.get("tries", []) if now - datetime.fromisoformat(t) < gap] + [now.isoformat()]
     entry["repairs"] = [t for t in entry.get("repairs", []) if now - datetime.fromisoformat(t) < WINDOW]
     if hold:
         entry["held_until"] = (now + HOLD_OFF).isoformat()
@@ -156,12 +181,16 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
     result = RunResult()
     obs = actions.observe()
     repairs = plan_repairs(obs)
-    if not repairs:
-        return result
     history = store.load()
     t = now()
+    report = failed_restore_report(obs, history)
+    if not repairs and not report:
+        return result
+    if report and not dry_run:
+        history.setdefault("restore_test", {})["reported"] = obs.restore_failed_at
+        result.escalated.append(report)
     repairs = [r for r in repairs if not starting(obs, history, r.component, t)]
-    if not repairs:
+    if not repairs and not result.escalated:
         return result  # only parts that are still starting: look again on the next run
     result.ok = False
     if dry_run:
@@ -170,6 +199,8 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
     for r in repairs:
         ok, why = allowed(history, r.component, t)
         if not ok:
+            if why == "tried recently":
+                continue  # a slow part (backup, restore test): its last try is still recent
             if why.startswith("repaired"):  # the limit was just reached: hold off and tell the founder once
                 remember(history, r.component, t, hold=True)
                 result.escalated.append({"component": r.component, "reason": f"{r.reason}; {why}"})
@@ -178,6 +209,8 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
             actions.repair(r.component)
         except Exception as e:  # noqa: BLE001 - a failed repair is exactly what the founder must hear about
             result.escalated.append({"component": r.component, "reason": f"{r.reason}; repair failed: {e}"})
+            if r.component in MIN_GAP:
+                remember(history, r.component, t)  # counts as a try: next one after the gap
             continue
         remember(history, r.component, t)
         result.repaired.append({"component": r.component, "reason": r.reason})
@@ -197,6 +230,15 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
         _safe(actions.notify, "AI Company OS needs you", lines[:250])
     _safe(store.save, history)
     return result
+
+
+def failed_restore_report(obs: Observation, history: dict[str, Any]) -> dict[str, Any] | None:
+    """A failed restore test is told to the founder once (per failed test), not repaired."""
+    at = obs.restore_failed_at
+    if not at or (history.get("restore_test") or {}).get("reported") == at:
+        return None
+    why = "; ".join(obs.restore_problems[:3]) or "see Operations"
+    return {"component": "restore_test", "reason": f"the backup restore test of {at[:10]} failed: {why}"}
 
 
 def _safe(fn, *args) -> None:
@@ -297,6 +339,7 @@ class WindowsActions:
             api_ok = False
         running = {k: self._task_running(v) for k, v in TASKS.items()}
         alerts: list[dict[str, Any]] = []
+        worker_alive = None  # unknown while PostgreSQL is down (before 6.1 this name was unset then: crash)
         if db_ok:
             from .job_scheduler.health import Thresholds, evaluate
             from .job_scheduler.wiring import paused_reader
@@ -306,10 +349,40 @@ class WindowsActions:
                               datetime.now(timezone.utc), paused_reader(self._sf)())
             alerts = report.alerts
             worker_alive = any(age <= Thresholds.worker_stale_s for age in report.workers.values())
+        backup_state = restore_due = restore_failed_at = None
+        restore_problems: list[str] = []
+        if db_ok:
+            backup_state, restore_due, restore_failed_at, restore_problems = self._backups()
         return Observation(db_ok=db_ok, api_ok=api_ok, running=running, alerts=alerts, started=self._started(),
-                           worker_alive=worker_alive)
+                           worker_alive=worker_alive, backup_state=backup_state, restore_due=restore_due,
+                           restore_failed_at=restore_failed_at, restore_problems=restore_problems)
+
+    def _backups(self):
+        from . import backups
+        from .config import settings
+        try:
+            now = datetime.now(timezone.utc)
+            with self._sf() as db:
+                state = backups.restore_test_state(db)
+            failed = state.get("at") if state and state.get("ok") is False else None
+            return (backups.inspect_backups(settings.backup_dir, now)["state"], backups.restore_test_due(state, now),
+                    failed, list((state or {}).get("problems") or []))
+        except Exception:  # noqa: BLE001 - a backup check must never stop the watchdog
+            return None, None, None, []
 
     def repair(self, component: str) -> None:
+        if component == "backup":
+            from .backups import run_backup
+            run_backup(self._run)
+            return
+        if component == "restore_test":
+            from .backups import RESTORE_JOB
+            from .job_contract import JobSpec
+            from .job_queue import SqlJobQueue
+            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            SqlJobQueue(self._sf).enqueue(JobSpec(kind=RESTORE_JOB, idempotency_key=f"{RESTORE_JOB}:{day}",
+                                                  payload={"by": "watchdog"}, max_attempts=2))
+            return
         if component == "postgres":
             cmd = ["docker", "restart", CONTAINER]
             p = self._run(cmd, capture_output=True, text=True, timeout=180)

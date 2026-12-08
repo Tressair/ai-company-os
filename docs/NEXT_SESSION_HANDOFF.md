@@ -228,7 +228,10 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    `weekly-lessons` schedule; cheap / private model routes per agent on AI Agents. Local private model (Ollama)
    only after the install approval.
 3. **Plan step C5:** the founder creates the fine-grained GitHub token (Claude reminds with the exact clicks).
-4. Then close Milestone 5 and start Milestone 6 (operational readiness, directive v3).
+4. Milestone 6 (operational readiness, directive v3) started 2026-12-08 on the founder's go: plan and status in
+   docs/MILESTONE_6_PLAN.md, phases 6.1–6.7, one PR each. 6.1 (backup health, watchdog redoes a missed backup,
+   automatic monthly restore test; no migration) is in #63; after merge the local PC session pulls `main` and restarts
+   the worker, API and watchdog tasks. Next: 6.2 (encrypted off-site copy; the founder picks the folder).
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 
 Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and

@@ -28,6 +28,11 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "embeddings_enabled", False)  # never load the real model in tests
     monkeypatch.setattr(settings, "background_runs", False)  # requests run inline, so tests see results at once
     monkeypatch.setattr(settings, "model_mode", "mock")  # MODEL_MODE=live in .env must never reach a test
+    # never the real backups folder; one fresh backup, so /ops health is not about backups unless a test says so
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    (backup_dir / "aico_test.dump").write_bytes(b"x" * 2048)
+    monkeypatch.setattr(settings, "backup_dir", backup_dir)
     from app import embeddings
     embeddings.set_embedder(None)  # keyword search by default; test_brain.py switches on a stand-in
     yield

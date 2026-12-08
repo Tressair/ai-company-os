@@ -155,6 +155,16 @@ export interface OpsStatus {
   jobs?: OpsJob[];
   agents?: OpsAgent[];
   event_rules?: EventRule[];
+  backups?: OpsBackups;
+}
+
+// Milestone 6 phase 6.1: nightly backups and the monthly restore test (GET /ops "backups")
+export interface OpsBackups {
+  error?: string;
+  backups?: { state: "ok" | "stale" | "missing" | "too_small"; count: number; newest: string | null; at: string | null; age_hours: number | null; size_bytes: number | null };
+  restore_test?: { ok: boolean; at: string; file: string; seconds?: number; problems?: string[]; tables?: number; tables_restored?: number; revision?: string; last_pass_at?: string | null } | null;
+  restore_test_due?: boolean;
+  alerts: Record<string, unknown>[];
 }
 
 export interface EventRule {
