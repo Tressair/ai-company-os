@@ -255,6 +255,16 @@ class AgentPauseIn(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class RouteIn(BaseModel):
+    provider: str = Field(max_length=30)
+    model_id: str = Field(default="", max_length=100)
+
+
+class AgentRoutesIn(BaseModel):
+    cheap: RouteIn | None = None
+    private: RouteIn | None = None
+
+
 class AgentPermissionsIn(BaseModel):
     actions: list[str] = Field(max_length=20)
 

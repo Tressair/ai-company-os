@@ -243,6 +243,33 @@ def set_agent_permissions(key: str, body: schemas.AgentPermissionsIn, db: Sessio
     return agent
 
 
+@app.get("/agents/{key}/routes")
+def get_agent_routes(key: str, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.7: the agent's extra model routes (cheap, private) and the latest routing decisions."""
+    from . import routing
+    if db.scalar(select(Agent).where(Agent.key == key)) is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    recent = db.scalars(select(AuditLog).where(AuditLog.action == "model.routed", AuditLog.target == f"agent:{key}")
+                        .order_by(AuditLog.id.desc()).limit(20))
+    return {"routes": routing.routes(db, key),
+            "decisions": [{"at": a.ts.isoformat(), **(a.details or {})} for a in recent]}
+
+
+@app.put("/agents/{key}/routes")
+def set_agent_routes(key: str, body: schemas.AgentRoutesIn, db: Session = Depends(get_db),
+                     actor: str = Depends(require_founder)):
+    """Set an agent's extra routes: {"cheap": {"provider", "model_id"} | null, "private": ... | null}.
+    Models need a price (so the caps apply); `local` is accepted for `private` only and is not used until
+    a local model is installed. Founder only; audited."""
+    from . import routing
+    if db.scalar(select(Agent).where(Agent.key == key)) is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    try:
+        return {"routes": routing.set_routes(db, key, body.model_dump(exclude_none=True), actor)}
+    except routing.RouteError as e:
+        raise HTTPException(422, str(e))
+
+
 @app.get("/system")
 def system_status(db: Session = Depends(get_db), _: str = Depends(require_founder)):
     return {"pause": control.pause_state(db), "model_mode": settings.model_mode,

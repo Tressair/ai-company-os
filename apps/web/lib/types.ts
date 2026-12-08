@@ -173,6 +173,8 @@ export interface OpsAgent {
   actions: string[];
   paused: boolean;
   pause: { reason: string; since: string; by: string } | null;
+  model_id?: string;
+  routes?: Record<string, { provider: string; model_id: string }>;
 }
 
 export interface Analytics {

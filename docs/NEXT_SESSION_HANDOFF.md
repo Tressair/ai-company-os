@@ -216,9 +216,10 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Phase 5.7 (model routing by complexity, cost, latency, privacy) is starting in its own chat; then 5.8, one PR each.
+1. Phase 5.8 (usage pages: token usage per model, model configuration, memory activity), its own PR.
    Done so far: 5.4 (#44), 5.5 (#50) and its follow-up #55 (merge watch + free merge checklist; merged once GitHub's
-   tests are green), 5.6 department memory and weekly proposed lessons (#54); talk time (#41, #43, #45).
+   tests are green), 5.6 department memory and weekly proposed lessons (#54), 5.7 model routing (#57);
+   talk time (#41, #43, #45).
    After #55 merges, the scheduler and worker need a restart to run it; the `pr.merged` rule stays off until the
    founder switches it on in Operations → Event rules.
 2. Live talk time needs the founder's caps; the live stack already runs its code.
