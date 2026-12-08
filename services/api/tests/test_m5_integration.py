@@ -269,7 +269,8 @@ def test_ops_endpoints_need_the_founder(client):
 
 # ---------- schedules and maintenance jobs ----------
 def test_default_schedules_ship_disabled_and_the_founder_turns_them_on(client, db, engine):
-    assert sorted(ensure_default_schedules(sessions(engine))) == ["brain-sync-nightly", "daily-report", "weekly-lessons"]
+    assert sorted(ensure_default_schedules(sessions(engine))) == ["brain-sync-nightly", "daily-report", "shopify-refresh",
+                                                               "weekly-lessons"]
     assert ensure_default_schedules(sessions(engine)) == []  # idempotent, never changes existing ones
     listed = {s["key"]: s for s in client.get("/ops").json()["schedules"]}
     assert listed["daily-report"]["enabled"] is False and listed["daily-report"]["next_run_at"] is None

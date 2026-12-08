@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 phase 7.2: TRESSAIR in the daily routine
+- New schedule `shopify-refresh` (job `shopify.refresh`, minute 5 of every hour, Europe/Rome, **ships off**): fetches the
+  read-only store summary. Skipped while Shopify is not connected; a failure keeps the last good summary.
+- The daily report (`report.daily`) has a `tressair` section when Shopify is connected: orders and sales for 24 h and
+  7 days, products on sale, low-stock count, when the summary was fetched and whether it is stale (over 26 h).
+- Agents working on a request for the `tressair` project get the store summary as read-only context (`memory: store`,
+  marked as data, not instructions). No customer data is in it.
+- The worker runs `shopify.refresh` by default (`WORKER_KINDS` default extended).
+- Founder confirmed the store-change gates for phase 7.5 (docs/MILESTONE_7_PLAN.md).
+- No migration, no new dependency. Tests: `tests/test_shopify.py` (+5).
+
 ## 2026-12-08 — Milestone 7 plan; phase 7.1: TRESSAIR store on Shopify, read-only
 - New docs/MILESTONE_7_PLAN.md: TRESSAIR on Shopify and real n8n automation in six phases (read-only store, daily
   routine, n8n read-only, n8n actions behind approval, gated store changes built but off, research workflows).

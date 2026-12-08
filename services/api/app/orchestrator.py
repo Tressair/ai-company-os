@@ -675,6 +675,11 @@ class Orchestrator:
         query = f"{task.title}\n{task.description}\n{root.description if root else ''}"
         ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id,
                                         department=task.assignee.department if task.assignee else None)
+        if task.project is not None and task.project.key == "tressair":  # Milestone 7.2: the store as it is now
+            from . import shopify
+            item = shopify.context_item(self.db)
+            if item:
+                ctx.append(item)
         return ctx
 
     def _latest_report(self, task: Task) -> str:

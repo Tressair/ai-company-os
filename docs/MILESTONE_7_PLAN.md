@@ -39,13 +39,13 @@ has confirmed the gates.
 | # | What | Founder step |
 |---|---|---|
 | 7.1 | **Shopify read-only connection.** `app/shopify.py`: gets a token for a Dev Dashboard app (client credentials, 24 h token), refuses any key that has a scope other than `read_*`, refuses any mutation, asks only for products, stock and order totals (no customer data). Summary kept in the database; Projects page card "TRESSAIR · Shopify store (read-only)" with sales (24 h / 7 d / 30 d), products on sale, low stock; integration check `shopify` every 30 min. | Make the read-only app (below), about 5 minutes |
-| 7.2 | **TRESSAIR in the daily routine.** The store summary refreshes on a schedule (hourly, off by default like every schedule), the daily report gets a TRESSAIR section (sales, stock, what changed), a weekly store note goes into the Obsidian vault, and the Director can use the store summary when planning a TRESSAIR request. | none |
+| 7.2 | **TRESSAIR in the daily routine.** The store summary refreshes on a schedule (`shopify-refresh`, hourly, off by default like every schedule), the daily report gets a TRESSAIR section (sales, products on sale, low stock, how fresh the summary is), and agents working on a TRESSAIR request get the store summary as read-only context. | Switch on the `shopify-refresh` schedule once 7.1 is live |
 | 7.3 | **Real n8n, read-only.** An n8n API client replaces the hand-exported file: which TRESSAIR workflows exist, on or off, last run, failures, in the Projects page and the integration checks. Workflow failures become one System alert. | Create an n8n API key (n8n → Settings → n8n API), give it to the PC session |
 | 7.4 | **Real n8n actions.** The Automation agent stops being simulated: it may run only workflows on an allow-list the founder approves, each run asks for approval first (as today), and the result is recorded. No workflow is created, changed, switched on or off by the system. | Approve the allow-list |
 | 7.5 | **Store changes through one gated door (built, off).** Any integrated AI (Claude, Claude Code, ChatGPT, Codex, later ones) can submit a *change proposal* for the store; nothing writes directly. Gates decide: apply, ask the founder, or refuse. Every change keeps the old value so it can be undone, has daily limits, and is in the audit log. A second, separate Shopify app holds the write key. Off until the founder confirms the gates. | Confirm the gates; later make the write app |
-| 7.6 | **Approved research workflows and close.** Store-aware research tasks (product and trend research, stock advice, campaign proposals, customer-support drafts) as request templates that use the read-only data; results are proposals for the founder. Docs updated, Milestone 7 closed. | none |
+| 7.6 | **Approved research workflows and close.** A weekly store note in the Obsidian vault; store-aware research tasks (product and trend research, stock advice, campaign proposals, customer-support drafts) as request templates that use the read-only data; results are proposals for the founder. Docs updated, Milestone 7 closed. | none |
 
-Suggested gates for 7.5 (not confirmed yet): product text, tags and images apply by themselves; a price change of at
+Gates for 7.5, **confirmed by the founder on 2026-12-08**: product text, tags and images apply by themselves; a price change of at
 most 10% and stock changes apply by themselves within a daily limit; everything else (new products, publishing or
 archiving, discounts, larger price changes, theme, customer messages) waits for the founder; payments and refunds are
 refused.
@@ -81,9 +81,9 @@ Local PC session (not the founder):
 
 | # | State | PR |
 |---|---|---|
-| 7.1 | built (this PR); live once the founder has made the read-only app and the PC session has set the keys | this PR |
-| 7.2 | next | |
+| 7.1 | done, merged; live once the founder has made the read-only app and the PC session has set the keys | this PR |
+| 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
 | 7.3 | waits for the n8n API key (code can be built before) | |
 | 7.4 | after 7.3 | |
-| 7.5 | waits for the founder to confirm the gates (code can be built, switched off) | |
+| 7.5 | gates confirmed 2026-12-08; built switched off; live only with a separate write app | |
 | 7.6 | last | |
