@@ -80,7 +80,7 @@ Local PC session (not the founder):
 ## Phase 7.3: the n8n API key
 
 Founder: in n8n open **Settings → n8n API → Create an API key**, label `AI Company OS (read-only)`. If your n8n plan
-lets you choose scopes, tick only `workflow:read` and `execution:read`. Give the key to the PC session, not the chat.
+lets you choose scopes, tick only `workflow:list`, `workflow:read`, `execution:list` and `execution:read` (all read-only; the lists need the `:list` scopes). Give the key to the PC session, not the chat.
 
 Local PC session:
 1. Add to `.env`: `N8N_BASE_URL=https://<name>.app.n8n.cloud` and `N8N_API_KEY=...`. Never commit `.env`.
