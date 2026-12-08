@@ -65,6 +65,11 @@ def report_daily(db: Session, payload: dict[str, Any], actor: str) -> dict[str, 
     report = {"since": since.isoformat(timespec="seconds"), "requests": len(roots), "by_status": by_status,
               "qa_passed": verdicts.count("PASS"), "qa_failed": verdicts.count("FAIL"),
               "spend_usd": round(spend, 4), "approvals_pending": pending, "crashes_and_alerts": crashes}
+    try:  # phase 6.4: uptime of the 24/7 parts and disk space, from the watchdog's history
+        from ..ops_history import report_line
+        report["ops"] = report_line()
+    except Exception:  # noqa: BLE001 - the report never fails over this
+        pass
     record(db, actor, "report.daily", "system", report)
     db.commit()
     return report

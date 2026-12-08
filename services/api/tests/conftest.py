@@ -35,6 +35,10 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "backup_dir", backup_dir)
     monkeypatch.setattr(settings, "offsite_dir", None)  # the PC's off-site folder and key never reach a test
     monkeypatch.setattr(settings, "offsite_key", SecretStr(""))
+    from app import ops_history  # the PC's real logs, history and disk never reach a test
+    monkeypatch.setattr(ops_history, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(ops_history, "HISTORY", tmp_path / "logs" / "health-history.jsonl")
+    monkeypatch.setattr(ops_history, "DISK_LOW_GB", 0.0)
     from app import embeddings
     embeddings.set_embedder(None)  # keyword search by default; test_brain.py switches on a stand-in
     yield

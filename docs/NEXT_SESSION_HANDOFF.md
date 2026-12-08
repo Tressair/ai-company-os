@@ -233,8 +233,9 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    automatic monthly restore test; no migration) is in #63; after merge the local PC session pulls `main` and restarts
    the worker, API and scheduler tasks (#63 merged 2026-12-08). 6.2 (encrypted off-site copy, new dependency
    `cryptography`) is built and off by default; switching it on: docs/MILESTONE_6_PLAN.md, "Switching on the
-   off-site copy" (#64 merged; the founder chose Google Drive for desktop). 6.3 integration health + Docker Desktop
-   start by the watchdog is the next PR. Next: 6.4 (health history, log rotation).
+   off-site copy" (#64 merged; the founder chose Google Drive for desktop and finished the Drive install; the local PC
+   session sets `OFFSITE_DIR` / `OFFSITE_KEY`). 6.3 integration health + Docker Desktop start by the watchdog: #65
+   merged. 6.4 health history, disk space, log rotation: next PR. Then 6.5 (security tests).
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 
 Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and

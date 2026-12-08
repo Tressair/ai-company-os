@@ -80,6 +80,8 @@ class Observation:
     restore_problems: list[str] = field(default_factory=list)
     offsite_state: str | None = None         # app.offsite.status state: off / ok / behind / unreachable
     integration_failures: list[dict[str, Any]] = field(default_factory=list)  # checks that just started failing
+    disk_low: bool | None = None             # phase 6.4: free space on the project drive below DISK_LOW_GB
+    disk_free_gb: float | None = None
 
 
 @dataclass
@@ -197,6 +199,15 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
     report = failed_restore_report(obs, history)
     told = [{"component": f"integration:{f['name']}", "reason": f"{f.get('detail')}. {f.get('fix', '')}".strip()}
             for f in obs.integration_failures]
+    disk_entry = history.get("disk") or {}
+    if obs.disk_low and not disk_entry.get("reported"):
+        told.append({"component": "disk", "reason": f"only {obs.disk_free_gb} GB free on the project drive: "
+                                                    "make room (old downloads, the recycle bin)"})
+        if not dry_run:
+            history["disk"] = {"reported": t.isoformat()}
+    elif obs.disk_low is False and disk_entry.get("reported") and not dry_run:
+        history.pop("disk", None)  # fine again: tell again next time it runs low
+        _safe(store.save, history)
     if not repairs and not report and not told:
         return result
     if report and not dry_run:
@@ -348,6 +359,14 @@ class WindowsActions:
             self._sleep(1)
 
     def observe(self) -> Observation:
+        obs = self._observe()
+        if getattr(self, "first_obs", None) is None:
+            self.first_obs = obs  # the look before any repair: what main() writes to the health history
+        return obs
+
+    def _observe(self) -> Observation:
+        from .ops_history import disk
+        d = disk()
         db_ok = self._db_ok()
         try:
             with urllib.request.urlopen(API_HEALTH, timeout=10) as r:  # noqa: S310 - fixed local URL
@@ -374,7 +393,8 @@ class WindowsActions:
                            worker_alive=worker_alive, backup_state=backup_state, restore_due=restore_due,
                            restore_failed_at=restore_failed_at, restore_problems=restore_problems,
                            offsite_state=self._offsite(),
-                           integration_failures=self._integrations() if db_ok else [])
+                           integration_failures=self._integrations() if db_ok else [],
+                           disk_low=d.get("low"), disk_free_gb=d.get("free_gb"))
 
     def _integrations(self) -> list[dict[str, Any]]:
         """Run the free integration checks when due (every 30 min) and return those that just started failing.
@@ -517,6 +537,15 @@ class LocalStore:
             db.commit()
 
 
+def _keep_history(actions: "WindowsActions") -> None:
+    """Phase 6.4: one line of health history per run, and log rotation. Never stops the watchdog."""
+    from . import ops_history
+    obs = getattr(actions, "first_obs", None)
+    if obs is not None:
+        _safe(ops_history.record, ops_history.sample(obs, datetime.now(timezone.utc), obs.disk_free_gb))
+    _safe(ops_history.rotate_logs)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.watchdog", description=__doc__.split("\n")[0])
     p.add_argument("--dry-run", action="store_true", help="report what would be repaired; change nothing")
@@ -526,7 +555,10 @@ def main(argv: list[str] | None = None) -> int:
     from .config import settings
     from .db import make_engine
     sf = sessionmaker(bind=make_engine(settings.database_url), expire_on_commit=False)
-    result = run_once(WindowsActions(sf), LocalStore(a.state, sf), dry_run=a.dry_run)
+    actions = WindowsActions(sf)
+    result = run_once(actions, LocalStore(a.state, sf), dry_run=a.dry_run)
+    if not a.dry_run:
+        _keep_history(actions)
     print(json.dumps(result.as_dict()))
     return 0 if not result.escalated else 1
 
