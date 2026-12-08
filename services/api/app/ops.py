@@ -87,6 +87,7 @@ def status(db: Session) -> dict[str, Any]:
     out["event_rules"] = events.rules(db)
     out["backups"] = _backups(db, now)  # phase 6.1/6.2: independent of the job queue
     out["integrations"] = _integrations(db)  # phase 6.3: last checks by the watchdog
+    out["history"] = _history(db, now)  # phase 6.4: uptime, repairs, disk, logs
     if not out["queue_installed"]:
         out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out
@@ -99,7 +100,7 @@ def status(db: Session) -> dict[str, Any]:
     report = evaluate(stats, beats, now, out["pause"].get("paused", False))
     out["queue"] = stats
     out["health"] = report.as_dict()
-    extra = out["backups"]["alerts"] + out["integrations"]["alerts"]
+    extra = out["backups"]["alerts"] + out["integrations"]["alerts"] + out["history"]["alerts"]
     if extra:  # phase 6.1-6.3: a missed backup, a failed restore test or a broken integration is a health alert
         out["health"]["alerts"] = out["health"]["alerts"] + extra
         out["health"]["ok"] = False
@@ -124,6 +125,23 @@ def _backups(db: Session, now: datetime) -> dict[str, Any]:
     try:
         return backups.summary(db, settings.backup_dir, now)
     except Exception as e:  # noqa: BLE001 - the backup folder must never break the Operations page
+        db.rollback()
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}", "alerts": []}
+
+
+def _history(db: Session, now: datetime) -> dict[str, Any]:
+    from datetime import timedelta
+    from . import ops_history
+    from .models import AuditLog
+    try:
+        d, lg = ops_history.disk(), ops_history.logs()
+        rows = db.scalars(select(AuditLog).where(AuditLog.action.in_(("watchdog.repaired", "watchdog.escalated")),
+                                                 AuditLog.ts >= now - timedelta(days=7))
+                          .order_by(AuditLog.id.desc()).limit(30)).all()
+        return {**ops_history.summary(now=now), "disk": d, "logs": lg, "alerts": ops_history.alerts(d, lg),
+                "repairs": [{"at": _iso(r.ts), "action": r.action, "component": (r.details or {}).get("component"),
+                             "reason": (r.details or {}).get("reason")} for r in rows]}
+    except Exception as e:  # noqa: BLE001 - history must never break the Operations page
         db.rollback()
         return {"error": f"{type(e).__name__}: {str(e)[:200]}", "alerts": []}
 

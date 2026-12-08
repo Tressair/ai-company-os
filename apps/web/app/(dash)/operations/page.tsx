@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, timeAgo, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { OpsAgent, OpsBackups, OpsIntegrations, OpsJob, OpsStatus, EventRule } from "@/lib/types";
+import type { OpsAgent, OpsBackups, OpsHistory, OpsIntegrations, OpsJob, OpsStatus, EventRule } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 // Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
@@ -41,6 +41,7 @@ export default function OperationsPage() {
           {s.queue_installed && <Workers s={s} />}
           {s.backups && <Backups b={s.backups} />}
           {s.integrations && <Integrations i={s.integrations} />}
+          {s.history && <History h={s.history} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
           {s.queue_installed && <EventRules rules={s.event_rules ?? []} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
@@ -271,6 +272,54 @@ function Backups({ b }: { b: OpsBackups }) {
           unreachable: `The copy folder is not reachable (drive unplugged or signed out?).`,
         }[b.offsite?.state ?? "off"]}
       </div>
+    </Card>
+  );
+}
+
+function pct(v: number | null | undefined) {
+  return v === null || v === undefined ? "n/a" : `${v}%`;
+}
+
+function History({ h }: { h: OpsHistory }) {
+  if (h.error) return <Card title="Health history"><ErrorNote error={h.error} /></Card>;
+  const parts = ["postgres", "api", "worker", "scheduler"];
+  const repairs = h.repairs ?? [];
+  return (
+    <Card title="Health history" className="lg:col-span-2">
+      {!h.samples_7d ? <Empty>No history yet. The watchdog adds one line every 5 minutes.</Empty> : (
+        <table className="w-full text-sm [&_td]:pr-4">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1 font-normal">Part</th><th className="font-normal">Up, last 24 h</th><th className="font-normal">Up, last 7 days</th></tr></thead>
+          <tbody>
+            {parts.map((p) => {
+              const d = h.uptime_24h?.[p];
+              return (
+                <tr key={p} className="border-t border-white/5">
+                  <td className="py-1.5 text-white">{p === "postgres" ? "database" : p}</td>
+                  <td className={cx("text-xs", d !== null && d !== undefined && d < 99 ? "text-amber-300" : "text-slate-300")}>{pct(d)}</td>
+                  <td className="text-xs text-slate-400">{pct(h.uptime_7d?.[p])}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-3 text-xs text-slate-400">
+        <div>
+          Disk: <span className={cx(h.disk?.low ? "text-rose-300" : "text-slate-200")}>{h.disk?.free_gb ?? "?"} GB free</span>
+          {h.disk?.total_gb ? ` of ${h.disk.total_gb} GB` : ""}
+        </div>
+        <div>Logs: {(h.logs ?? []).map((l) => `${l.name} ${l.mb} MB`).join(", ") || "none"}</div>
+      </div>
+      <div className="mt-3 text-sm text-slate-300">Self-repairs, last 7 days</div>
+      {repairs.length === 0 ? <div className="text-xs text-slate-500">None needed.</div> : (
+        <ul className="mt-1 space-y-1 text-xs">
+          {repairs.slice(0, 10).map((r, i) => (
+            <li key={i} className={cx(r.action === "watchdog.escalated" ? "text-rose-300" : "text-slate-400")}>
+              {r.at ? timeAgo(r.at) : ""} · {r.component}: {r.reason}{r.action === "watchdog.escalated" ? " (told you)" : " (repaired)"}
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   );
 }
