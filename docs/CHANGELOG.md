@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Agents use a fine-grained GitHub token (plan step C5)
+- New setting `GITHUB_TOKEN` (`.env` only, never logged). When set, every `git` call of the Developer flow (`app/gitflow.py`: clone, fetch, push of `agent/*` branches) sends the token to github.com through `GIT_CONFIG_*` environment entries and switches git's credential helpers off; `gh` (draft pull requests) gets `GH_TOKEN`. So the agents can only do what the token allows, and a refused or expired token fails at once instead of falling back to the founder's own login. Without it nothing changes.
+- The token is never in a command line, URL or workspace config, and `GITHUB_TOKEN` / `GH_TOKEN` are stripped from Claude Code's environment.
+- GitHub page: the git/gh tile says whether the agents use the agent token or the founder's own login (`tools.token` in `GET /connections/github`).
+- Checked live (read-only): the token reads the private `ai-company-demo`; with a wrong token git and gh are refused (no fallback).
+- Tests: `tests/test_gitflow.py` (+6).
+
 ## 2026-12-08 — Milestone 6 phase 6.4: health history, disk space, log rotation
 - New `app/ops_history.py`. The watchdog writes one line per run (every 5 minutes) to `logs\health-history.jsonl`: database, API, worker and scheduler up or not, plus free disk space. Kept 30 days (a few hundred KB). A file, not a table, so it keeps working while PostgreSQL is down, and no migration.
 - **Uptime** per part over the last 24 hours and 7 days, and the moments something was down, in `GET /ops` → `history` and on the Operations page (**Health history** card, with the last 7 days of self-repairs and the ones that were told to the founder).
@@ -25,6 +32,7 @@
 - CLI: `uv run python -m app.offsite make-key | status | sync | decrypt --file <x.dump.enc> --out <x.dump>`.
 - **New dependency** `cryptography` (free, open source; `uv sync` on the PC downloads it). No migration, no model call, nothing paid.
 - Tests: `tests/test_offsite.py` (16), `tests/test_backups.py` (+1).
+
 
 ## 2026-12-08 — Milestone 6 phase 6.1: backups checked, repaired and restore-tested automatically
 - **Backup health** (`app/backups.py`, $0, read-only): the newest `backups\aico_*.dump` decides: `ok`, `stale` (older than 26 h), `missing` or `too_small` (under 1 KB). `GET /ops` returns it under `backups` and adds `backup.stale` / `backup.missing` / `backup.too_small` to the health alerts. Operations shows a new **Backups** card. Folder: `BACKUP_DIR` (default `<project>\backups`).

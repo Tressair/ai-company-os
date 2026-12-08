@@ -7,6 +7,7 @@ Rules (docs/SECURITY.md):
 - the system only ever pushes `agent/*` branches and opens DRAFT pull requests;
 - nothing here can push to or merge into the default branch: merging is the founder's decision.
 """
+import base64
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .adapters.base import AdapterError, NotConfigured
+from .config import settings
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 def find_exe(name: str, *fallbacks: str) -> str:
@@ -53,6 +55,31 @@ def remote_url(repo: str) -> str:
     return repo
 
 
+def github_token() -> str:
+    return settings.github_token.get_secret_value().strip()
+
+
+def auth_env(base: dict | None = None) -> dict | None:
+    """Environment for the agents' git calls. With GITHUB_TOKEN set, git sends that token to github.com and
+    every credential helper is switched off, so git can never fall back to the founder's own (broader) login.
+    The token travels in the environment only: never in the command line, a URL or the workspace's config.
+    Without a token: None, i.e. git inherits this process's environment as before."""
+    token = github_token()
+    if not token:
+        return None
+    env = dict(os.environ if base is None else base)
+    n = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    for i, (key, value) in enumerate([("credential.helper", ""),  # empty value = clear the helper list
+                                      ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {basic}")]):
+        env[f"GIT_CONFIG_KEY_{n + i}"] = key
+        env[f"GIT_CONFIG_VALUE_{n + i}"] = value
+    env["GIT_CONFIG_COUNT"] = str(n + 2)
+    env["GIT_TERMINAL_PROMPT"] = "0"  # a refused token fails at once instead of waiting for a password
+    env["GCM_INTERACTIVE"] = "never"
+    return env
+
+
 class Git:
     def __init__(self, run=subprocess.run, timeout: int = 300):
         self._run = run
@@ -60,7 +87,7 @@ class Git:
 
     def __call__(self, cwd: Path, *args: str, check: bool = True) -> str:
         proc = self._run([GIT, *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=self.timeout)
+                         errors="replace", timeout=self.timeout, env=auth_env())
         if check and proc.returncode != 0:
             raise AdapterError(f"git {args[0]} failed: {(proc.stderr or proc.stdout or '').strip()[:300]}")
         return (proc.stdout or "").strip()
@@ -107,11 +134,16 @@ def branch_files(workspace: Path, prep: Prepared, git: Git | None = None) -> lis
 
 
 def gh_env() -> dict:
-    """gh shells out to git itself; make sure git's folder is on its PATH."""
-    env = dict(os.environ)
+    """gh shells out to git itself; make sure git's folder is on its PATH. With GITHUB_TOKEN set, gh uses only
+    that token (GH_TOKEN wins over gh's stored login) and git under gh gets the same token-only setup."""
+    env = auth_env() or dict(os.environ)
     git_dir = os.path.dirname(GIT)
     if git_dir and git_dir.lower() not in env.get("PATH", "").lower():
         env["PATH"] = git_dir + os.pathsep + env.get("PATH", "")
+    token = github_token()
+    if token:
+        env["GH_TOKEN"] = token
+        env.pop("GITHUB_TOKEN", None)
     return env
 
 

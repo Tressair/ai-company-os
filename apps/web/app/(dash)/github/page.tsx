@@ -27,7 +27,7 @@ export default function GithubPage() {
         <Stat label="Projects with a repository" value={d ? withRepo.length : "…"} hint={d ? `of ${d.projects.length} projects` : ""} accent="cyan" />
         <Stat label="git and gh on this PC" value={d ? (d.tools.git && d.tools.gh ? "found" : "missing") : "…"}
           tone={d && !(d.tools.git && d.tools.gh) ? "bad" : "good"}
-          hint={d ? `git ${d.tools.git ? "✓" : "✗"} · gh ${d.tools.gh ? "✓" : "✗"}` : ""} />
+          hint={d ? `git ${d.tools.git ? "✓" : "✗"} · gh ${d.tools.gh ? "✓" : "✗"} · ${d.tools.token ? "agent token" : "your own login"}` : ""} />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-5">
