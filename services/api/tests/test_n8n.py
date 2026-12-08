@@ -28,8 +28,8 @@ EXECUTIONS = [
 
 
 class N8n:
-    def __init__(self, status=200, paged=False):
-        self.status, self.paged, self.requests = status, paged, []
+    def __init__(self, status=200, paged=False, endless=False):
+        self.status, self.paged, self.endless, self.requests = status, paged, endless, []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -43,7 +43,10 @@ class N8n:
             return httpx.Response(200, json={"data": WORKFLOWS[2:] if self.paged else WORKFLOWS, "nextCursor": None})
         assert request.url.path == "/api/v1/executions"
         assert request.url.params["includeData"] == "false"
-        return httpx.Response(200, json={"data": EXECUTIONS, "nextCursor": None})
+        wid = request.url.params["workflowId"]
+        if self.endless:
+            return httpx.Response(200, json={"data": [], "nextCursor": "more"})
+        return httpx.Response(200, json={"data": [e for e in EXECUTIONS if e["workflowId"] == wid], "nextCursor": None})
 
     def client(self):
         return httpx.Client(transport=httpx.MockTransport(self))
@@ -98,7 +101,7 @@ def test_refused_key_keeps_last_summary_and_health_says_so(db, connected):
     assert "refused" in value["error"] and len(value["jobs"]) == 2
     assert n8n.check(connected, http=N8n(status=401).client())[0] is False
     assert n8n.check(connected, http=N8n().client()) == (True, "ok, read-only")
-    ok, detail = n8n.failures_check(db, connected)
+    ok, detail = n8n.failures_check(db, connected, now=NOW)
     assert ok is False and "Conductor" in detail
     assert "n8n" in ih.FIX and "n8n_workflows" in ih.FIX
 
@@ -115,3 +118,21 @@ def test_refresh_job(db, connected, monkeypatch):
         system_jobs.n8n_refresh(db, {}, "worker")
     monkeypatch.setattr(settings, "n8n_api_key", SecretStr(""))
     assert system_jobs.n8n_refresh(db, {}, "worker") == {"skipped": "n8n not connected"}
+
+
+def test_cut_off_pages_fail_the_refresh_and_keep_the_last_summary(db, connected):
+    n8n.refresh(db, connected, http=N8n().client(), now=NOW)
+    value = n8n.refresh(db, connected, http=N8n(endless=True).client(), now=NOW)
+    assert "more than" in value["error"] and len(value["jobs"]) == 2
+
+
+def test_failures_check_ignores_old_summaries_and_expired_failures(db, connected):
+    from datetime import timedelta
+    n8n.refresh(db, connected, http=N8n().client(), now=NOW)
+    assert n8n.failures_check(db, connected, now=NOW)[0] is False
+    ok, detail = n8n.failures_check(db, connected, now=NOW + timedelta(hours=3))
+    assert ok is None and "old" in detail
+    snap = n8n.stored(db)
+    snap["generated_at"] = (NOW + timedelta(hours=24)).isoformat()   # fresh summary, but the failure is now 25 h old
+    n8n.keep(db, snap)
+    assert n8n.failures_check(db, connected, now=NOW + timedelta(hours=24))[0] is True

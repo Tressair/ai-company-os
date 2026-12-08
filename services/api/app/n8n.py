@@ -30,6 +30,7 @@ TIMEOUT = 20.0
 MAX_PAGES = 10
 RUN_WINDOW = timedelta(days=7)
 FAIL_WINDOW = timedelta(hours=24)
+STALE_AFTER = timedelta(hours=2)        # the hourly refresh missed at least one run
 FAILED = {"error", "crashed"}
 _CHIEF = re.compile(r"\(([^)]*)\)\s*$")
 
@@ -91,8 +92,10 @@ class Client:
             out += body.get("data") or []
             cursor = body.get("nextCursor")
             if not cursor:
-                break
-        return out
+                return out
+        # Never store a cut-off list as if it were complete (it could hide failures): fail the
+        # refresh instead, so the last good summary stays and the error shows.
+        raise N8nError(f"n8n returned more than {MAX_PAGES} pages for {path}; summary not updated.")
 
 
 def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None) -> dict:
@@ -101,8 +104,11 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
     flows = [w for w in client.pages("/workflows", {"limit": 250, "excludePinnedData": "true"})
              if needle in str(w.get("name", "")).lower() and not w.get("isArchived")]
     ids = {str(w["id"]) for w in flows}
-    runs = [e for e in client.pages("/executions", {"limit": 250, "includeData": "false",
-                                                     "startedAfter": (now - RUN_WINDOW).isoformat(timespec="seconds")})
+    # Ask per workflow, so busy workflows outside TRESSAIR can't push TRESSAIR runs off the pages.
+    since = (now - RUN_WINDOW).isoformat(timespec="seconds")
+    runs = [e for wid in sorted(ids)
+            for e in client.pages("/executions", {"limit": 250, "includeData": "false", "workflowId": wid,
+                                                  "startedAfter": since})
             if str(e.get("workflowId")) in ids]
     last: dict[str, dict] = {}
     for e in runs:
@@ -176,7 +182,7 @@ def panel(db, settings, now: datetime | None = None) -> dict | None:
         return {"status": "unavailable", "source": "n8n", "error": (snap or {}).get("error") or "not fetched yet"}
     age = (now or datetime.now(timezone.utc)) - datetime.fromisoformat(snap["generated_at"])
     return {"status": "available", "source": "n8n", "generated_at": snap["generated_at"],
-            "age_hours": round(max(age.total_seconds(), 0) / 3600, 1), "stale": age > timedelta(hours=2),
+            "age_hours": round(max(age.total_seconds(), 0) / 3600, 1), "stale": age > STALE_AFTER,
             "sample": False, "paused": None, "jobs": snap["jobs"], "counts": snap.get("counts"),
             "failures_24h": snap.get("failures_24h", []), "error": snap.get("error")}
 
@@ -192,14 +198,21 @@ def check(settings, http: httpx.Client | None = None) -> tuple[bool | None, str]
     return True, "ok, read-only"
 
 
-def failures_check(db, settings) -> tuple[bool | None, str]:
-    """Integration health: no TRESSAIR workflow failed in the last 24 hours (from the last summary)."""
+def failures_check(db, settings, now: datetime | None = None) -> tuple[bool | None, str]:
+    """Integration health: no TRESSAIR workflow failed in the last 24 hours (from the last summary).
+    A summary older than STALE_AFTER says nothing about now, so it gives no verdict either way."""
     if not configured(settings):
         return None, "not connected"
     snap = stored(db) or {}
-    fails = snap.get("failures_24h") or []
     if not snap.get("generated_at"):
         return None, "no summary yet"
+    now = now or datetime.now(timezone.utc)
+    age = now - datetime.fromisoformat(snap["generated_at"])
+    if age > STALE_AFTER:
+        return None, (f"summary is {round(age.total_seconds() / 3600)} h old; turn on the n8n-refresh "
+                      "schedule or check the n8n key")
+    fails = [f for f in snap.get("failures_24h") or []
+             if (_iso(f.get("at")) or now) >= now - FAIL_WINDOW]
     if not fails:
         return True, "no failed runs in 24 h"
     names = sorted({str(f.get("workflow")) for f in fails})
