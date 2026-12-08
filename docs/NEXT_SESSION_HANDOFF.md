@@ -229,7 +229,9 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    only after the install approval.
 3. **Plan step C5: done 2026-12-08.** Fine-grained token `ai-company-os agents` for `Tressair/ai-company-demo` only
    (Contents + Pull requests read and write; expires 2027-03-08) in the PC's `.env` as `GITHUB_TOKEN`; the agents'
-   `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08.
+   `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08: the watchdog's
+   integration check warns the founder 14 days ahead (`github_token_expiry`), and `github_token` fails when GitHub
+   refuses it or a project's repository is not on it.
 4. **Milestone 6 (operational readiness) is closed (2026-12-08):** docs/MILESTONE_6_PLAN.md, PRs #63–#65, #67–#69 and the
    6.7 PR. Live rollout for the local PC session: pull `main`, `uv sync --locked` (adds `cryptography`), restart API,
    worker and scheduler tasks one at a time (the watchdog picks up its code on its next run); if `.env` sets
