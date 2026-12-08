@@ -12,13 +12,15 @@ down (that is exactly when it matters), and it needs no migration.
 Also here:
 - `disk()`: free space on the drive that holds the project (database dumps, logs, the vault). Below
   `DISK_LOW_GB` it is a `disk.low` alert, and the watchdog tells the founder once.
-- `rotate_logs()`: the API, worker and scheduler keep their log open for days, so the roll-over at start
-  (run-service.ps1, 10 MB) is not enough. The watchdog copies a log above `LOG_MAX_MB` to `<name>.log.1`
-  and empties the original (the program keeps appending to the same file). Older copies beyond `.3` go.
+- `rotate_logs()`: the API, worker and scheduler keep their log open for days. Since 2026-12-08 each runs
+  under `app/log_writer.py`, which rolls its own log over at `LOG_MAX_MB`; this is the backstop for any other
+  log: the watchdog copies a log above `LOG_MAX_MB` to `<name>.log.1` and empties the original, but only when
+  it can open it for writing first (a locked log is skipped and reported). Older copies beyond `.3` go.
 """
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,6 +28,7 @@ from typing import Any
 
 from .config import PROJECT_ROOT
 
+log = logging.getLogger(__name__)
 LOG_DIR = PROJECT_ROOT / "logs"
 HISTORY = LOG_DIR / "health-history.jsonl"
 KEEP = timedelta(days=30)
@@ -125,26 +128,42 @@ def logs(directory: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def rotate_logs(directory: Path | None = None, max_mb: float = LOG_MAX_MB, copies: int = LOG_COPIES) -> list[str]:
-    """Copy each log above max_mb to .1 (older ones move up to .copies) and empty it. Best effort: a log
-    that cannot be emptied right now (locked) is left for the next run. Returns the logs rotated."""
+def rotate_logs(directory: Path | None = None, max_mb: float = LOG_MAX_MB,
+                copies: int = LOG_COPIES) -> dict[str, list[str]]:
+    """Copy each log above max_mb to .1 (older ones move up to .copies) and empty it.
+
+    Only a log this process can open for writing is touched: it is opened first and nothing is copied or moved
+    when that fails. A log still held by cmd.exe's `>>` redirection (services started before the log writer,
+    app/log_writer.py) cannot be emptied, and copying it anyway pushed the same text from .1 to .2 to .3 on every
+    watchdog run. Such a log is reported under "skipped" and left alone; a restart moves the service onto the
+    log writer, which rolls its own log over. Returns {"rotated": [...], "skipped": [...]} (log names)."""
     directory = directory or LOG_DIR
-    done = []
+    out: dict[str, list[str]] = {"rotated": [], "skipped": []}
     for p in sorted(directory.glob("*.log")) if directory.is_dir() else []:
         try:
             if p.stat().st_size <= max_mb * 2**20:
                 continue
-            for i in range(copies, 1, -1):
-                older = p.with_name(f"{p.name}.{i - 1}")
-                if older.exists():
-                    older.replace(p.with_name(f"{p.name}.{i}"))
-            shutil.copyfile(p, p.with_name(f"{p.name}.1"))
-            with p.open("r+b") as f:  # same file: the program keeps appending to it
-                f.truncate(0)
-            done.append(p.name)
         except OSError:
             continue
-    return done
+        try:
+            f = p.open("r+b")  # can it be emptied? (a locked log fails here, before anything is copied)
+        except OSError:
+            out["skipped"].append(p.name)
+            continue
+        try:
+            with f:
+                for i in range(copies, 1, -1):
+                    older = p.with_name(f"{p.name}.{i - 1}")
+                    if older.exists():
+                        older.replace(p.with_name(f"{p.name}.{i}"))
+                shutil.copyfile(p, p.with_name(f"{p.name}.1"))
+                f.truncate(0)  # same file: the program keeps appending to it
+            out["rotated"].append(p.name)
+        except OSError:
+            out["skipped"].append(p.name)
+    if out["skipped"]:
+        log.warning("logs not rotated (held open by another program): %s", ", ".join(out["skipped"]))
+    return out
 
 
 def alerts(d: dict[str, Any], log_sizes: list[dict[str, Any]]) -> list[dict[str, Any]]:
