@@ -140,17 +140,22 @@ def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
     return out
 
 
-def store(db, results: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
-    """Keep the latest results; note when each failing check started failing. Returns the new value."""
-    from .models import Setting
-    row = db.get(Setting, KEY)
-    before = {r["name"]: r for r in (row.value.get("results", []) if row and isinstance(row.value, dict) else [])}
+def merge(previous: dict[str, Any] | None, results: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """The new stored value: the latest results, each failing check noting since when it fails. Stores nothing."""
+    before = {r["name"]: r for r in ((previous or {}).get("results") or [])}
     for r in results:
         prev = before.get(r["name"]) or {}
         if r["ok"] is False:
             r["failing_since"] = prev.get("failing_since") if prev.get("ok") is False else now.isoformat(
                 timespec="seconds")
-    value = {"checked_at": now.isoformat(timespec="seconds"), "results": results}
+    return {"checked_at": now.isoformat(timespec="seconds"), "results": results}
+
+
+def store(db, results: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """Keep the latest results; note when each failing check started failing. Returns the new value."""
+    from .models import Setting
+    row = db.get(Setting, KEY)
+    value = merge(row.value if row and isinstance(row.value, dict) else None, results, now)
     if row is None:
         db.add(Setting(key=KEY, value=value))
     else:

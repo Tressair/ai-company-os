@@ -3,6 +3,12 @@
 ## 2026-12-08 — Milestone 6 phase 6.7: hosting evaluated; Milestone 6 closed
 - New docs/HOSTING_OPTIONS.md: what could leave the PC and what must stay (Developer agent, Obsidian), and three priced options: keep the PC (free), an always-on mini PC at home (about $220–260 once), a small EU cloud server (Hetzner CX23/CX33, about €5.49–8.49 a month before VAT). Steps for a later move are written down.
 - **Founder decision 2026-12-08: keep the PC.** Nothing bought or rented.
+- Review fixes (Codex on PRs 65 and 69):
+  - With two-step sign-in on, the dashboard cookie is now signed with a key that also needs the two-step secret. Before, someone who knew only the founder token could build a cookie by hand and skip the code. Remote access was off, so this was never exposed.
+  - A used two-step code is now recorded under a row lock, so two sign-ins with the same code at the same moment can no longer both pass.
+  - `watchdog --dry-run` no longer stores integration results, which used to mark new failures as already told.
+  - Integration failures first seen after a PostgreSQL repair are now reported.
+  - Starting Docker Desktop now has one deadline, including slow `docker info` checks, so the watchdog stays inside its 4-minute limit.
 - Milestone 6 (operational readiness) is closed: 6.1 backups checked, repaired and restore-tested; 6.2 encrypted off-site copy (Google Drive); 6.3 integration health and Docker start; 6.4 health history, disk, log rotation; 6.5 security suite and free CI checks; 6.6 remote access prepared (off); 6.7 hosting.
 
 ## 2026-12-08 — Milestone 6 phase 6.6: remote access prepared (switched off)

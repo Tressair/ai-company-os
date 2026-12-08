@@ -8,6 +8,7 @@ from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Requ
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
@@ -26,11 +27,20 @@ VIA_DASHBOARD = "x-aico-via-dashboard"  # set by apps/web/proxy.ts on every /api
 
 
 # ---------- sign-in ----------
-# The dashboard signs in once with the founder token and then holds a cookie: "<expiry>.<signature>",
-# signed with the founder token. The token itself never sits in the browser. Changing FOUNDER_TOKEN
-# signs every browser out.
+# The dashboard signs in once with the founder token and then holds a cookie: "<expiry>.<signature>".
+# The token itself never sits in the browser. Changing FOUNDER_TOKEN (or FOUNDER_TOTP_SECRET) signs every
+# browser out. With two-step sign-in on, the signing key also needs the two-step secret, so someone who
+# knows only the founder token cannot make a valid cookie by hand and skip the code.
+def _session_key() -> bytes:
+    totp_secret = settings.founder_totp_secret.get_secret_value()
+    if not totp_secret:
+        return settings.founder_token.encode()
+    return hmac.new(totp_secret.encode(), b"aico-session-key-v2:" + settings.founder_token.encode(),
+                    hashlib.sha256).digest()
+
+
 def _sign(expiry: int) -> str:
-    return hmac.new(settings.founder_token.encode(), f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
+    return hmac.new(_session_key(), f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
 
 
 def _session_valid(value: str | None) -> bool:
@@ -87,18 +97,28 @@ def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_d
     if totp_secret:
         from . import totp
         from .models import Setting
-        row = db.get(Setting, totp.LAST_KEY)
+        # The used-code counter is read under a row lock (PostgreSQL) and written in the same transaction, so
+        # two sign-ins with the same code at the same moment cannot both pass. The very first row is created
+        # by an insert: a second insert at the same moment fails on the key and is refused like a reused code.
+        row = db.get(Setting, totp.LAST_KEY, with_for_update=True, populate_existing=True)
         last = int(row.value.get("counter", -1)) if row and isinstance(row.value, dict) else None
         counter = totp.verify(totp_secret, body.code or "", last_counter=last)
+        if counter is not None:
+            if row is None:
+                db.add(Setting(key=totp.LAST_KEY, value={"counter": counter}))
+            else:
+                row.value = {"counter": counter}
+            try:
+                db.flush()
+            except IntegrityError:
+                db.rollback()
+                counter = None
         if counter is None:
+            db.rollback()
             record(db, "anonymous", "auth.login_failed", "dashboard", {"reason": "two-step code"})
             db.commit()
             time.sleep(0.5)
             raise HTTPException(401, "two-step code missing, wrong or already used")
-        if row is None:
-            db.add(Setting(key=totp.LAST_KEY, value={"counter": counter}))
-        else:
-            row.value = {"counter": counter}
     expiry = int(time.time()) + settings.session_days * 86400
     response.set_cookie(SESSION_COOKIE, f"{expiry}.{_sign(expiry)}", max_age=settings.session_days * 86400,
                         httponly=True, samesite="strict", secure=settings.cookie_secure, path="/")
