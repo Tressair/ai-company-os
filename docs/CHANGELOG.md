@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.6: remote access prepared (switched off)
+- **Two-step sign-in** (`app/totp.py`, RFC 6238, standard library only): with `FOUNDER_TOTP_SECRET` set, the dashboard sign-in needs the founder token and a 6-digit authenticator code; a code works once (last step kept in the settings row `auth.totp_last`); wrong codes audited without the code and slowed. Public `GET /auth/options` tells the sign-in page whether to ask for the code. `python -m app.totp setup | now`.
+- `COOKIE_SECURE=true`: the session cookie is https-only (sign-in and sign-out).
+- `REMOTE_ACCESS=true`: every sign-in is refused until two-step sign-in is set up.
+- **No raw token through the dashboard**: new `apps/web/proxy.ts` (Next 16 proxy) strips `Authorization` from every `/api` request and marks it `x-aico-via-dashboard`; the API refuses the raw token on that path (cookie only). Checked with a real `next build` / `next start` against an echo server. Direct calls on the PC (127.0.0.1:8010) keep working with the token.
+- Guide: new docs/REMOTE_ACCESS.md (Tailscale Serve, private network only, never Funnel; founder steps and PC-session steps; how to switch off). Note: Tailscale's free Personal plan is for non-commercial use, so the plan choice is the founder's.
+- All off by default; no new dependency; no migration. Tests: `tests/test_remote_access.py` (8).
+
 ## 2026-12-08 — Milestone 6 phase 6.5: security test suite and free security checks on every PR
 - New `tests/test_security.py` (20) checks the rules of docs/SECURITY.md across the whole system:
   - a **route sweep**: every API endpoint (60+) refuses a caller without the founder token or session, except `/health`, `/auth/login` and `/auth/logout`; a new endpoint without the check fails the suite by itself;

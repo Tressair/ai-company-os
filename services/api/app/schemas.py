@@ -219,6 +219,7 @@ class SearchHit(BaseModel):
 
 class LoginIn(BaseModel):
     token: str = Field(min_length=1, max_length=500)
+    code: str | None = Field(default=None, max_length=12)  # two-step code, when FOUNDER_TOTP_SECRET is set
 
 
 class PauseIn(BaseModel):

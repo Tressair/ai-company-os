@@ -237,8 +237,8 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    `cryptography`) is built and off by default; switching it on: docs/MILESTONE_6_PLAN.md, "Switching on the
    off-site copy" (#64 merged; the founder chose Google Drive for desktop and finished the Drive install; the local PC
    session sets `OFFSITE_DIR` / `OFFSITE_KEY`). 6.3 integration health + Docker Desktop start by the watchdog: #65
-   merged. 6.4 health history, disk space, log rotation: #67. 6.5 security suite + free CI checks: next PR. Then 6.6
-   (remote access prepared, off until the founder) and 6.7 (cloud evaluation).
+   merged. 6.4 health history, disk space, log rotation: #67. 6.5 security suite + free CI checks: #68. 6.6 remote access
+   prepared and off (docs/REMOTE_ACCESS.md): next PR. Then 6.7 (cloud evaluation, close M6).
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 
 Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and

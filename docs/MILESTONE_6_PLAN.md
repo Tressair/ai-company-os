@@ -48,8 +48,8 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 | 6.2 | done, merged; founder chose Google Drive for desktop (2026-12-08); on once the founder has installed it and the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` | #64 |
 | 6.3 | done, merged | #65 |
 | 6.4 | done, merged | #67 |
-| 6.5 | done (see CHANGELOG 2026-12-08) | next PR |
-| 6.6 | not started | — |
+| 6.5 | done, merged | #68 |
+| 6.6 | done, switched off (docs/REMOTE_ACCESS.md); switching on is the founder's call | next PR |
 | 6.7 | not started | — |
 
 ## Switching on the off-site copy (phase 6.2)

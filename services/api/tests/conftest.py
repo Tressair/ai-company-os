@@ -35,6 +35,9 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "backup_dir", backup_dir)
     monkeypatch.setattr(settings, "offsite_dir", None)  # the PC's off-site folder and key never reach a test
     monkeypatch.setattr(settings, "offsite_key", SecretStr(""))
+    monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(""))  # remote-access settings off in tests
+    monkeypatch.setattr(settings, "remote_access", False)
+    monkeypatch.setattr(settings, "cookie_secure", False)
     from app import ops_history  # the PC's real logs, history and disk never reach a test
     monkeypatch.setattr(ops_history, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(ops_history, "HISTORY", tmp_path / "logs" / "health-history.jsonl")
