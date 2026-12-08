@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import control, policy
+from . import control, policy, routing
 from .audit import record
 from .config import settings
 from .job_contract import JobState
@@ -73,7 +73,8 @@ def agents(db: Session) -> list[dict[str, Any]]:
     """Every agent with its pause state and allowed actions (phase 5.3), for the Operations page."""
     pauses = control.agent_pauses(db)
     return [{"key": a.key, "name": a.name, "status": a.status, "model_provider": a.model_provider,
-             "actions": policy.allowed_actions(a), "paused": a.key in pauses, "pause": pauses.get(a.key)}
+             "actions": policy.allowed_actions(a), "paused": a.key in pauses, "pause": pauses.get(a.key),
+             "model_id": a.model_id, "routes": routing.routes(db, a.key)}
             for a in db.scalars(select(Agent).order_by(Agent.id))]
 
 
