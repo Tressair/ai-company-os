@@ -26,6 +26,8 @@ DEFAULT_SCHEDULES: tuple[Schedule, ...] = (
              enabled=False, missed_run_policy="run_once"),
     Schedule(key="daily-report", kind="report.daily", cron="30 7 * * *", tz="Europe/Rome",
              enabled=False, missed_run_policy="skip"),
+    Schedule(key="weekly-lessons", kind="lessons.weekly", cron="0 18 * * 5", tz="Europe/Rome",
+             enabled=False, missed_run_policy="run_once"),  # phase 5.6: Friday 18:00, proposals only
 )
 
 

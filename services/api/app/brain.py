@@ -468,10 +468,23 @@ def _free_path(folder: str, stem: str) -> str:
     return rel
 
 
+DEPT_PREFIX = "dept:"
+
+
+def dept_tag(department: str | None) -> str | None:
+    """Department layer (phase 5.6): a note belongs to a department through a `dept:<name>` tag, so no
+    migration is needed and the tag survives in the note's front matter in Obsidian."""
+    name = re.sub(r"[^a-z0-9]+", "-", str(department or "").strip().lower()).strip("-")
+    return f"{DEPT_PREFIX}{name}" if name else None
+
+
 def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "assumption",
                verified_by: str | None = None, project: str | None = None, request_id: int | None = None,
-               tags: list[str] | None = None, actor: str = "system", extra: dict | None = None) -> KnowledgeDoc:
+               tags: list[str] | None = None, actor: str = "system", extra: dict | None = None,
+               department: str | None = None) -> KnowledgeDoc:
     """Write a new note into the vault and the index. The caller commits."""
+    if (dt := dept_tag(department)) and dt not in (tags or []):
+        tags = list(tags or []) + [dt]
     if looks_secret(title) or looks_secret(body):
         raise BrainError("refused: the note looks like it contains a credential")
     status, verified_by = _clean_status(status, verified_by)
@@ -492,7 +505,8 @@ def write_note(db: Session, kind: str, title: str, body: str, *, status: str = "
 
 # ---------- agent proposals (agents propose, the founder approves) ----------
 def propose_note(db: Session, agent_key: str, title: str, body: str, *, kind: str = "note",
-                 project: str | None = None, request_id: int | None = None) -> KnowledgeDoc:
+                 project: str | None = None, request_id: int | None = None,
+                 department: str | None = None, actor: str | None = None) -> KnowledgeDoc:
     """An agent's proposed note: lands in Proposals/ as an assumption. Agents do not see it in their
     memory until the founder approves it (then it moves to its folder and becomes verified)."""
     title, body = str(title).strip()[:300], str(body).strip()[:MAX_PROPOSAL_CHARS]
@@ -500,7 +514,7 @@ def propose_note(db: Session, agent_key: str, title: str, body: str, *, kind: st
         raise BrainError("a proposed note needs a title and a body")
     kind = kind if kind in PROPOSAL_KINDS else "note"
     return write_note(db, "proposal", title, body, status="assumption", project=project, request_id=request_id,
-                      actor=f"agent:{agent_key}", extra={"proposed_kind": kind})
+                      actor=actor or f"agent:{agent_key}", extra={"proposed_kind": kind}, department=department)
 
 
 def _move(doc: KnowledgeDoc, new_rel: str, meta_update: dict) -> str:

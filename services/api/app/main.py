@@ -10,8 +10,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import (analytics, brain, budget, connections, control, conversation, escalations, ops, policy, pricing,
-               runner, schemas, tressair_status, workflow)
+from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
+               policy, pricing, runner, schemas, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -582,12 +582,31 @@ def list_audit(limit: int = Query(100, ge=1, le=1000), action: str | None = None
 
 
 @app.get("/knowledge", response_model=list[schemas.KnowledgeOut])
-def list_knowledge(project_key: str | None = None, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+def list_knowledge(project_key: str | None = None, department: str | None = None, db: Session = Depends(get_db),
+                   _: str = Depends(require_founder)):
     q = select(KnowledgeDoc).order_by(KnowledgeDoc.id)
     if project_key:
         pid = _project(db, project_key).id
         q = q.where((KnowledgeDoc.scope == "global") | (KnowledgeDoc.project_id == pid))
-    return db.scalars(q).all()
+    docs = db.scalars(q).all()
+    if department:  # phase 5.6: the department layer (`dept:<name>` tag)
+        tag = brain.dept_tag(department)
+        docs = [d for d in docs if tag in (d.tags or [])]
+    return docs
+
+
+@app.get("/knowledge/departments")
+def knowledge_departments(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Notes per department (decisions, lessons, proposals tagged `dept:<name>`)."""
+    return knowledge.by_department(db)
+
+
+@app.post("/lessons/weekly")
+def run_weekly_lessons(db: Session = Depends(get_db), actor: str = Depends(require_founder)):
+    """Propose this week's lessons and decisions now (same as the `weekly-lessons` schedule). Proposals
+    only, no model call; running it again in the same week proposes nothing new."""
+    from .lessons import propose_weekly
+    return propose_weekly(db, actor)
 
 
 @app.post("/knowledge", response_model=schemas.KnowledgeOut, status_code=201)

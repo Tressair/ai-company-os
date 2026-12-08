@@ -23,6 +23,7 @@ PLAN_FIELDS = ("agent", "title", "description", "depends_on", "kind", "reviews")
 MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
 ESCALATION_ACTION = "escalation"  # a "read and decide" item for the founder: no action runs on approval itself
 ESCALATION_TTL_DAYS = 30  # an unanswered escalation just expires; the request stays blocked
+WITHDRAWN_NOTE = "request closed by the founder"  # an action approval withdrawn when its request is closed
 RUNNER_ACTION = "runner_tools"  # what a policy.denied record names when the runner itself is not allowed
 MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
@@ -224,7 +225,7 @@ class Orchestrator:
                     Task.root_id == root.id, Approval.status == "pending",
                     Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))):
                 other.status, other.decided_by, other.decided_at = "rejected", actor, utcnow()
-                other.note = "request closed by the founder"
+                other.note = WITHDRAWN_NOTE
                 if other.task.status not in ("done", "failed"):
                     other.task.status = "failed"
             self._msg(root, actor, "instruction", root.result_summary, to_agent="director")
@@ -319,7 +320,8 @@ class Orchestrator:
         self._remember(root, "decision", f"Accepted: {root.title}",
                        f"The founder accepted request #{root.id}.\n\n## Founder note\n{note or '(none)'}\n\n"
                        f"## Request\n{root.description[:3000]}\n\n## Result\n{report[:6000]}",
-                       status="verified", verified_by="founder", actor=actor)
+                       status="verified", verified_by="founder", actor=actor,
+                       department=root.assignee.department if root.assignee else None)
         self.db.commit()
         return root
 
@@ -350,7 +352,8 @@ class Orchestrator:
                            f"## How it was fixed (round {nxt.round}, then QA PASS)\n"
                            f"{(work.result_summary if work else '')[:3000]}\n\n"
                            "## Status\nAssumption until the founder confirms the lesson is general.",
-                           status="assumption", actor="agent:director")
+                           status="assumption", actor="agent:director",
+                           department=work.assignee.department if work and work.assignee else None)
 
     # ---------- the loop ----------
     # ---------- plan editing (founder) ----------
@@ -654,7 +657,8 @@ class Orchestrator:
                 add(by_key[k])
         root = self.db.get(Task, task.root_id)
         query = f"{task.title}\n{task.description}\n{root.description if root else ''}"
-        ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id)
+        ctx += knowledge.select_context(self.db, task.project_id, query, exclude_root=task.root_id,
+                                        department=task.assignee.department if task.assignee else None)
         return ctx
 
     def _latest_report(self, task: Task) -> str:
@@ -701,7 +705,7 @@ class Orchestrator:
             try:
                 doc = brain.propose_note(self.db, agent.key, p.get("title", ""), p.get("body", ""),
                                          kind=str(p.get("kind") or "note"), project=root.project.key,
-                                         request_id=root.id)
+                                         request_id=root.id, department=agent.department)
             except brain.BrainError as e:
                 record(self.db, f"agent:{agent.key}", "brain.proposal_refused", f"task:{task.id}",
                        {"reason": str(e)[:200]})
