@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { api, duration, usd } from "@/lib/api";
+import { api, duration, toDate, usd } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
 import type { Analytics, BudgetSummary, MemoryActivity, MemoryBucket } from "@/lib/types";
 import { Card, Empty, ErrorNote, PageHeader, Stat, cx } from "@/components/ui";
@@ -104,7 +104,7 @@ export default function AnalyticsPage() {
                 <ul className="mt-3 space-y-1 text-xs text-slate-400">
                   {a.routing.recent.slice(0, 6).map((r, i) => (
                     <li key={i} className="truncate" title={r.reason}>
-                      <span className="text-slate-500">{new Date(r.at).toLocaleString()}</span> · {r.agent} → <span className="text-cyan-200">{r.model || r.route}</span> · {r.reason}
+                      <span className="text-slate-500">{toDate(r.at).toLocaleString()}</span> · {r.agent} → <span className="text-cyan-200">{r.model || r.route}</span> · {r.reason}
                     </li>
                   ))}
                 </ul>
@@ -246,7 +246,7 @@ function MemoryCard({ m, error }: { m: MemoryActivity | null; error: string | nu
                 <li key={e.id} className="flex gap-2">
                   <i className={cx("mt-1 inline-block h-2 w-2 shrink-0 rounded-sm", tone(e.bucket))} />
                   <div className="min-w-0">
-                    <div className="text-slate-300">{e.action} <span className="text-slate-500">· {e.actor} · {new Date(e.at).toLocaleString()}</span></div>
+                    <div className="text-slate-300">{e.action} <span className="text-slate-500">· {e.actor} · {toDate(e.at).toLocaleString()}</span></div>
                     {e.summary && <div className="truncate text-slate-500" title={e.summary}>{e.summary}</div>}
                   </div>
                 </li>

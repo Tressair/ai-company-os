@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { api, usd } from "@/lib/api";
+import { api, toDate, usd } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
 import type { Agent, AgentRoutes, BudgetSummary, ModelRoute, Task } from "@/lib/types";
 import { Button, Card, ErrorNote, PageHeader, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
@@ -123,7 +123,8 @@ function Routes({ agentKey }: { agentKey: string }) {
     <div className="mt-3 rounded-lg bg-white/[0.03] p-2 text-xs">
       <div className="flex items-center justify-between">
         <span className="text-slate-500">Model routes</span>
-        {!edit && <button onClick={open} className="text-cyan-300 hover:underline">Edit</button>}
+        {/* editing starts from the saved routes only: PUT replaces them all, so a missing load must not read as "none" */}
+        {!edit && data.data && !data.error && <button onClick={open} className="text-cyan-300 hover:underline">Edit</button>}
       </div>
       <ErrorNote error={data.error} />
       {edit ? (
@@ -162,7 +163,7 @@ function Routes({ agentKey }: { agentKey: string }) {
           </div>
           {last && (
             <div className="mt-1 truncate text-[11px] text-slate-500" title={last.reason}>
-              Last routed {new Date(last.at).toLocaleString()}: {last.route ?? "default"} · {last.reason}
+              Last routed {toDate(last.at).toLocaleString()}: {last.route ?? "default"} · {last.reason}
             </div>
           )}
         </>
