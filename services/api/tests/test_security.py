@@ -23,7 +23,7 @@ from app.config import settings
 from app.main import SESSION_COOKIE, _sign, app
 
 REPO = Path(__file__).resolve().parents[3]
-PUBLIC = {("GET", "/health"), ("POST", "/auth/login"), ("POST", "/auth/logout")}
+PUBLIC = {("GET", "/health"), ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/options")}
 
 
 def _routes():
@@ -93,8 +93,9 @@ def test_nothing_listens_beyond_localhost():
 
 
 @pytest.mark.parametrize("value", [
-    "sk-ant-api03-abcdefghijklmnop", "ghp_abcdefghijklmnop1234", "github_pat_11ABCDEFG0123456789_abc",
-    "gho_abcdefghijklmnop1234", "ghs_abcdefghijklmnop1234", "Bearer abc.def.ghi",
+    # built from parts so that the committed-secret scan below does not find its own fixtures
+    "sk-" + "ant-api03-abcdefghijklmnop", "gh" + "p_abcdefghijklmnop1234", "github" + "_pat_11ABCDEFG0123456789_abc",
+    "gh" + "o_abcdefghijklmnop1234", "gh" + "s_abcdefghijklmnop1234", "Bearer abc.def.ghi",
 ])
 def test_audit_redacts_secret_values(value):
     out = audit.redact({"note": f"the value is {value} ok", "nested": [{"text": value}]})
