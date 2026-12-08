@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
-               policy, pricing, runner, schemas, shopify, tressair_status, workflow)
+               n8n, policy, pricing, runner, schemas, shopify, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -776,9 +776,21 @@ def connections_tools(db: Session = Depends(get_db), _: str = Depends(require_fo
 
 
 @app.get("/connections/tressair")
-def connections_tressair(response: Response, _: str = Depends(require_founder)):
+def connections_tressair(response: Response, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """TRESSAIR n8n jobs: live from the n8n API when connected (Milestone 7.3), else the exported file."""
     response.headers["Cache-Control"] = "no-store"
-    return tressair_status.read_snapshot(settings.tressair_status_file)
+    live = n8n.panel(db, settings)
+    return live if live is not None else tressair_status.read_snapshot(settings.tressair_status_file)
+
+
+@app.post("/connections/tressair/refresh")
+def connections_tressair_refresh(response: Response, db: Session = Depends(get_db),
+                                 _: str = Depends(require_founder)):
+    """Ask n8n now (read-only). Without n8n the file is simply read again."""
+    response.headers["Cache-Control"] = "no-store"
+    if n8n.configured(settings):
+        n8n.refresh(db, settings)
+    return connections_tressair(response, db)
 
 
 @app.get("/connections/shopify")

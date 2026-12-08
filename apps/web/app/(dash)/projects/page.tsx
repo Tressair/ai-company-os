@@ -105,14 +105,18 @@ function TressairStore() {
 }
 
 type TressairSnapshot =
-  | { status: "unconfigured" | "unavailable" }
+  | { status: "unconfigured" }
+  | { status: "unavailable"; source?: undefined }
   | {
       status: "available";
+      source?: "n8n";
       generated_at: string;
       age_hours: number;
       stale: boolean;
       sample: boolean;
-      paused: boolean;
+      paused: boolean | null;
+      error?: string | null;
+      failures_24h?: { workflow: string | null; at: string | null; status: string }[];
       jobs: {
         id: string;
         job: string;
@@ -121,17 +125,28 @@ type TressairSnapshot =
         enabled: boolean;
         last_run: string | null;
         late: boolean;
+        failed?: boolean;
       }[];
-    };
+    }
+  | { status: "unavailable"; source: "n8n"; error: string };
 
 function TressairStatus() {
-  const { data, error, refresh } = useLiveData(() => api<TressairSnapshot>("/connections/tressair"), () => false);
+  const { data, error, refresh } = useLiveData(() => api<TressairSnapshot>("/connections/tressair"), (e) => e.action.startsWith("n8n."));
+  const act = useAction();
+  const live = data && "source" in data && data.source === "n8n";
   return (
-    <Card title="Tressair · n8n jobs" className="mt-4"
-      action={<Button variant="ghost" onClick={() => void refresh()}>Refresh snapshot</Button>}>
-      <ErrorNote error={error} />
+    <Card title="TRESSAIR · n8n jobs" className="mt-4"
+      action={<Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
+        await api("/connections/tressair/refresh", { method: "POST" }); await refresh();
+      })}>{live ? "Refresh from n8n" : "Refresh snapshot"}</Button>}>
+      <ErrorNote error={error ?? act.error} />
+      {data?.status === "unavailable" && data.source === "n8n" && (
+        <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          No n8n summary yet: {data.error}
+        </div>
+      )}
       {!error && !data && <p className="text-sm text-slate-400">Loading snapshot…</p>}
-      {(data?.status === "unconfigured" || data?.status === "unavailable") && (
+      {(data?.status === "unconfigured" || (data?.status === "unavailable" && !data.source)) && (
         <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
           Snapshot freshness cannot be verified.{" "}
           {data.status === "unconfigured" ? "No status snapshot configured." : "The status snapshot could not be read or has a missing or invalid export timestamp."}
@@ -142,12 +157,23 @@ function TressairStatus() {
           {data.stale && (
             <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
               This snapshot is {data.age_hours >= 48 ? `${Math.floor(data.age_hours / 24)} days` : `${Math.round(data.age_hours)} hours`} old.
-              Jobs, pause state and late flags may no longer match n8n. Export a fresh snapshot to update it.
+              Jobs, pause state and late flags may no longer match n8n. {live ? "Refresh from n8n to update it." : "Export a fresh snapshot to update it."}
+            </div>
+          )}
+          {data.error && (
+            <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+              Last refresh failed: {data.error} Showing the last good summary.
+            </div>
+          )}
+          {(data.failures_24h?.length ?? 0) > 0 && (
+            <div role="alert" className="mb-3 rounded-xl border border-rose-400/40 bg-rose-400/10 p-3 text-sm text-rose-100">
+              {data.failures_24h!.length} failed run{data.failures_24h!.length === 1 ? "" : "s"} in the last 24 hours:{" "}
+              {[...new Set(data.failures_24h!.map((f) => f.workflow ?? "?"))].join(", ")}. Open n8n, Executions, to see why.
             </div>
           )}
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">
-            <span>{data.sample ? "Sample snapshot" : "Snapshot"} from {toDate(data.generated_at).toLocaleString()}</span>
-            <StatusBadge status={data.paused ? "blocked" : "active"} label={data.paused ? "Paused" : "Unpaused"} />
+            <span>{live ? "Live from n8n," : data.sample ? "Sample snapshot" : "Snapshot"} {live ? "updated" : "from"} {toDate(data.generated_at).toLocaleString()}</span>
+            {data.paused !== null && <StatusBadge status={data.paused ? "blocked" : "active"} label={data.paused ? "Paused" : "Unpaused"} />}
           </div>
           {data.jobs.length === 0 && <p className="text-sm text-slate-400">No jobs in this snapshot.</p>}
           <ul className="divide-y divide-white/10">
@@ -161,8 +187,9 @@ function TressairStatus() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <StatusBadge status={job.enabled ? "active" : "inactive"} label={job.enabled ? "Enabled" : "Disabled"} />
+                  <StatusBadge status={job.enabled ? "active" : "inactive"} label={job.enabled ? (live ? "On" : "Enabled") : (live ? "Off" : "Disabled")} />
                   {job.enabled && job.late && <StatusBadge status="blocked" label="Late" />}
+                  {job.failed && <StatusBadge status="failed" label="Last run failed" />}
                 </div>
               </li>
             ))}

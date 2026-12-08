@@ -428,7 +428,7 @@ class WindowsActions:
                 before = ih.state(db)
                 if not ih.due(before, now):
                     return []
-                results = ih.run_checks(settings, run=self._run, repos=ih.project_repos(db), now=now)
+                results = ih.run_checks(settings, run=self._run, repos=ih.project_repos(db), now=now, db=db)
                 value = ih.merge(before, results, now) if self.dry_run else ih.store(db, results, now)
             return [dict(f, fix=ih.FIX.get(f["name"], "")) for f in ih.newly_failing(value) if f["name"] != "docker"]
         except Exception:  # noqa: BLE001 - a check must never stop the watchdog

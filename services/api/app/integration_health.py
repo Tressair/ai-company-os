@@ -15,6 +15,8 @@ Each check is free (no model call, no paid request) and has a short timeout:
 | claude_code | `claude --version` | `claude-code` is live |
 | ollama | `GET 127.0.0.1:11434/api/tags` | `ollama` is installed |
 | shopify | the TRESSAIR store key works and carries only read scopes (app/shopify.py) | Shopify keys are set |
+| n8n | the n8n API key works (`GET /api/v1/workflows?limit=1`, app/n8n.py) | n8n keys are set |
+| n8n_workflows | no TRESSAIR workflow failed in the last 24 h (from the last n8n summary) | n8n keys are set |
 
 Who runs it: the watchdog, at most every `INTERVAL` (app/watchdog.py). Results are kept in the settings row
 `integrations.health` and shown on Operations (`GET /ops` -> `integrations`). Docker not running is
@@ -58,6 +60,10 @@ FIX = {
     "ollama": "The local model server (Ollama) does not answer: start Ollama.",
     "shopify": "The TRESSAIR store key was refused or can change the store: make a read-only Shopify app "
                "(docs/MILESTONE_7_PLAN.md, phase 7.1), put its keys in .env and restart the API.",
+    "n8n": "n8n refused the API key or cannot be reached: make a new key in n8n (Settings, n8n API), put it in .env "
+           "as N8N_API_KEY and restart the API.",
+    "n8n_workflows": "A TRESSAIR workflow failed on n8n in the last 24 hours: open n8n, Executions, to see why. "
+                     "This system does not change n8n workflows.",
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -180,7 +186,7 @@ def _http_check(http: Http, url: str, headers: dict[str, str]) -> tuple[bool, st
 def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
                which: Callable[[str], str | None] = shutil.which, fetch: Fetch = http_fetch,
                repos: Iterable[str] = (), now: datetime | None = None,
-               shopify_http: Any = None) -> list[dict[str, Any]]:
+               shopify_http: Any = None, n8n_http: Any = None, db: Any = None) -> list[dict[str, Any]]:
     """Every check, in a fixed order. ok None = not relevant here (skipped), with the reason.
     `repos`: the project repositories the agents' token must reach (project_repos)."""
     out: list[dict[str, Any]] = []
@@ -245,6 +251,12 @@ def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
         add("ollama", None, "not installed")
     from . import shopify
     add("shopify", *shopify.check(settings, http=shopify_http))
+    from . import n8n
+    add("n8n", *n8n.check(settings, http=n8n_http))
+    if db is not None:
+        add("n8n_workflows", *n8n.failures_check(db, settings))
+    else:
+        add("n8n_workflows", None, "no database")
     return out
 
 
