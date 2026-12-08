@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Phone app: the dashboard installs on Android
+- The dashboard is now an installable web app (`apps/web/app/manifest.ts`, icons in `apps/web/public/icons/`). On Android, Chrome offers **Install app** once it is opened over the private https address from docs/REMOTE_ACCESS.md; it then opens full screen from a home screen icon. Free, no app store.
+- A small service worker (`apps/web/public/sw.js`) shows a "can't reach your Command Center" page when the PC or Tailscale is off. It stores no API answers or pages.
+- Phones get a bottom tab bar: Home, Approvals (with the waiting count), Activity, Tasks, More.
+- New free CI check `.github/workflows/dashboard.yml`: type-check, build, and the phone app files are served.
+- Remote access stays off; install steps in docs/PHONE_APP.md.
+
 ## 2026-12-08 — Fixes from the Codex reviews of #64 and #67
 - `infra/backup.ps1` copies the dump as `aico_<stamp>.dump.partial` and renames it to `aico_<stamp>.dump` only after the size check, so the off-site sync, the health check and the restore test never see a half-written backup (Codex P1 on #64). A failed copy removes its `.partial`; leftovers older than an hour are deleted on the next run. Test: `test_half_written_backup_is_never_copied_or_counted`.
 - `test_ops_and_daily_report_show_history` builds its samples from the real clock, because `/ops` and the daily report read it; with the fixed 8 Dec time it would have failed from 9 Dec on (Codex P2 on #67).

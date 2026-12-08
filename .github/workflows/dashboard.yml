@@ -1,0 +1,37 @@
+name: Dashboard build
+
+# The dashboard (and the phone app, which is the same code) must type-check and build. Free, no secrets.
+
+on:
+  pull_request:
+    paths: ['apps/web/**', '.github/workflows/dashboard.yml']
+  push:
+    branches: [main]
+    paths: ['apps/web/**', '.github/workflows/dashboard.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - name: Phone app files are served
+        run: |
+          (npm start > /tmp/next.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/manifest.webmanifest > /tmp/manifest.json && break; sleep 1; done
+          grep -q '"display":"standalone"' /tmp/manifest.json
+          curl -sfI http://127.0.0.1:3000/sw.js | grep -qi 'cache-control: no-cache'
+          curl -sf http://127.0.0.1:3000/offline.html | grep -q "reach your Command Center"
+          for f in icon-192 icon-512 maskable-512; do curl -sf -o /dev/null http://127.0.0.1:3000/icons/$f.png; done
