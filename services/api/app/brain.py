@@ -3,6 +3,8 @@
 Layers of memory (docs/MEMORY_ARCHITECTURE.md):
   1. short-term  - the current request: results of earlier steps (orchestrator._context)
   2. working     - recent results of the same project (knowledge.select_context)
+  -  department  - (phase 5.6) the agent's own department's decisions and lessons (`dept:<name>` tag),
+                   searched first within the same size limit (knowledge.department_memory)
   3. long-term   - vault notes + project docs, found by meaning (search() below)
 
 Rules:
@@ -36,6 +38,7 @@ STATUSES = {"verified", "assumption"}
 CHUNK_CHARS = 1500
 MIN_SCORE = 0.5  # cosine similarity below this is treated as "not related"
 BRAIN_TAG = "brain"
+NARROW_ROWS = 2000  # sections of a narrowed search (`only`, e.g. one department) compared by meaning here
 
 
 class BrainError(ValueError):
@@ -171,22 +174,26 @@ def reindex_all(db: Session) -> int:
 
 
 def search(db: Session, query: str, project_id: int | None = None, k: int = 6,
-           min_score: float | None = None, include_proposals: bool = False) -> list[dict] | None:
-    """Chunks most similar in meaning to `query`. None if the embedding model is unavailable."""
+           min_score: float | None = None, include_proposals: bool = False, only=None) -> list[dict] | None:
+    """Chunks most similar in meaning to `query`. None if the embedding model is unavailable.
+    `only`: an extra SQL condition for a small set of docs (e.g. one department's notes, phase 5.6)."""
     emb = embeddings.get_embedder()
     if emb is None or not query.strip():
         return None
     min_score = MIN_SCORE if min_score is None else min_score
     qv = emb.embed([query])[0]
-    scope = _scope(project_id, include_proposals)
+    scope = _scope(project_id, include_proposals, only)
     base = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id) \
         .where(scope, KnowledgeChunk.embedding.is_not(None))
-    if db.bind.dialect.name == "postgresql":
+    if db.bind.dialect.name == "postgresql" and only is None:
         dist = KnowledgeChunk.embedding.cosine_distance(qv)
         rows = [(c, d, 1.0 - float(s)) for c, d, s in db.execute(
             base.add_columns(dist).order_by(dist).limit(k * 4))]
-    else:  # SQLite: small data sets in tests / dev, compute in Python
-        rows = [(c, d, embeddings.cosine(qv, c.embedding)) for c, d in db.execute(base)]
+    else:  # SQLite (small data sets in tests / dev) or a narrowed search: compute in Python. The vector
+        # index would only filter its own nearest hits, so a small set could come back empty.
+        if only is not None:
+            base = base.order_by(KnowledgeChunk.id.desc()).limit(NARROW_ROWS)  # the newest sections
+        rows = [(c, d, embeddings.cosine(qv, [float(x) for x in c.embedding])) for c, d in db.execute(base)]
         rows.sort(key=lambda r: -r[2])
     out, per_doc = [], {}
     for chunk, doc, score in rows:
@@ -348,20 +355,23 @@ def _ident_re(tok: str) -> re.Pattern:
     return re.compile(r"(?<![\w/-])" + re.escape(tok) + r"(?![\w/-])", re.IGNORECASE)
 
 
-def _scope(project_id: int | None, include_proposals: bool = False):
-    """Global docs + this project's docs. Pending agent proposals are left out (agents must not build on
-    unapproved memory) unless the founder asks to see them."""
+def _scope(project_id: int | None, include_proposals: bool = False, only=None):
+    """Global docs + this project's docs (and `only`, if given). Pending agent proposals are left out
+    (agents must not build on unapproved memory) unless the founder asks to see them."""
     where = or_(KnowledgeDoc.scope == "global", KnowledgeDoc.project_id == project_id)
+    if only is not None:
+        where = and_(where, only)
     return where if include_proposals else and_(where, KnowledgeDoc.kind != "proposal")
 
 
-def _exact(db: Session, idents: list[str], project_id: int | None, include_proposals: bool = False) -> list[tuple]:
+def _exact(db: Session, idents: list[str], project_id: int | None, include_proposals: bool = False,
+           only=None) -> list[tuple]:
     """Sections (or doc titles / paths) that contain an identifier literally. -> [(chunk, doc, [idents])]"""
     found: dict[int, tuple] = {}
     for tok in idents:
         low, rx = tok.lower(), _ident_re(tok)
         q = select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id).where(
-            _scope(project_id, include_proposals), or_(func.lower(KnowledgeChunk.text).contains(low, autoescape=True),
+            _scope(project_id, include_proposals, only), or_(func.lower(KnowledgeChunk.text).contains(low, autoescape=True),
                                     func.lower(KnowledgeDoc.title).contains(low, autoescape=True),
                                     func.lower(KnowledgeDoc.source_path).contains(low, autoescape=True))
         ).order_by(KnowledgeChunk.doc_id, KnowledgeChunk.idx).limit(EXACT_ROWS)
@@ -374,13 +384,15 @@ def _exact(db: Session, idents: list[str], project_id: int | None, include_propo
     return sorted(found.values(), key=lambda e: (-len(e[2]), e[1].source_path is None, e[1].id, e[0].idx))
 
 
-def _keyword(db: Session, query: str, project_id: int | None, include_proposals: bool = False) -> list[tuple]:
+def _keyword(db: Session, query: str, project_id: int | None, include_proposals: bool = False,
+             only=None) -> list[tuple]:
     """Fallback when the local model is unavailable: word overlap. -> [(chunk, doc, score 0..1)]"""
     q = words(query)
     if not q:
         return []
     rows = db.execute(select(KnowledgeChunk, KnowledgeDoc).join(KnowledgeDoc, KnowledgeDoc.id == KnowledgeChunk.doc_id)
-                      .where(_scope(project_id, include_proposals)).order_by(KnowledgeChunk.id).limit(KEYWORD_ROWS))
+                      .where(_scope(project_id, include_proposals, only)).order_by(KnowledgeChunk.id)
+                      .limit(KEYWORD_ROWS))
     scored = []
     for chunk, doc in rows:
         hits = q & words(chunk.text)
@@ -393,12 +405,12 @@ def _keyword(db: Session, query: str, project_id: int | None, include_proposals:
 
 
 def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int = 6,
-                  min_score: float | None = None, include_proposals: bool = False) -> list[dict]:
+                  min_score: float | None = None, include_proposals: bool = False, only=None) -> list[dict]:
     """One bounded search for people and agents: exact identifier hits first, then sections found by
     meaning (or by keywords if the local model is unavailable). At most k results (<= HYBRID_MAX_K),
     at most 2 sections per doc. Each hit: doc, chunk, score, match ("exact" | "semantic" | "keyword"),
     matched (identifiers found literally), anchor (citation: source#heading) and label (VERIFIED |
-    ASSUMPTION)."""
+    ASSUMPTION). `only`: an extra SQL condition that narrows the docs searched (the department layer)."""
     k = max(1, min(k, HYBRID_MAX_K))
     query = query.strip()[:500]
     if not query:
@@ -413,14 +425,15 @@ def hybrid_search(db: Session, query: str, project_id: int | None = None, k: int
         out.append({"doc": doc, "chunk": chunk, "score": score, "match": match, "matched": list(matched),
                     "anchor": anchor(doc, chunk), "label": label(doc), "claims": chunk.claims or []})
 
-    for chunk, doc, matched in _exact(db, identifiers(query), project_id, include_proposals):
+    for chunk, doc, matched in _exact(db, identifiers(query), project_id, include_proposals, only):
         take(chunk, doc, 1.0, "exact", matched)
-    semantic = search(db, query, project_id, k=k, min_score=min_score, include_proposals=include_proposals)
+    semantic = search(db, query, project_id, k=k, min_score=min_score, include_proposals=include_proposals,
+                      only=only)
     if semantic is not None:
         for hit in semantic:
             take(hit["chunk"], hit["doc"], hit["score"], "semantic")
     else:
-        for chunk, doc, score in _keyword(db, query, project_id, include_proposals):
+        for chunk, doc, score in _keyword(db, query, project_id, include_proposals, only):
             take(chunk, doc, score, "keyword")
     return out
 
