@@ -37,7 +37,37 @@ def anon(client):
     return client
 
 
-def test_two_step_sign_in(anon, monkeypatch):
+@pytest.fixture()
+def signing_key(monkeypatch):
+    monkeypatch.setattr(settings, "session_signing_key", SecretStr("test-session-signing-key-" * 2))
+
+
+def test_two_step_rejects_previous_single_factor_session(anon, signing_key, monkeypatch):
+    assert anon.post("/auth/login", json={"token": settings.founder_token}).status_code == 200
+    monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
+    assert anon.get("/auth/me").status_code == 401
+
+
+def test_two_step_requires_an_independent_signing_key(anon, monkeypatch):
+    monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
+    for key in ("", settings.founder_token):
+        monkeypatch.setattr(settings, "session_signing_key", SecretStr(key))
+        response = anon.post("/auth/login", json={"token": settings.founder_token})
+        assert response.status_code == 503
+        assert "SESSION_SIGNING_KEY" in response.json()["detail"]
+
+
+def test_counter_upsert_rejects_stale_claims(db):
+    from app.totp_store import consume_counter
+
+    assert consume_counter(db, 101)
+    db.commit()
+    assert not consume_counter(db, 101)
+    assert not consume_counter(db, 100)
+    assert consume_counter(db, 102)
+
+
+def test_two_step_sign_in(anon, signing_key, monkeypatch):
     assert anon.get("/auth/options").json() == {"two_step": False}
     monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
     assert anon.get("/auth/options").json() == {"two_step": True}
@@ -52,7 +82,7 @@ def test_two_step_sign_in(anon, monkeypatch):
     assert anon.post("/auth/login", json={"token": token, "code": code}).status_code == 401  # a code works once
 
 
-def test_failed_code_is_audited_without_the_code(anon, db, monkeypatch):
+def test_failed_code_is_audited_without_the_code(anon, db, signing_key, monkeypatch):
     from app.models import AuditLog
     monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
     anon.post("/auth/login", json={"token": settings.founder_token, "code": "123456"})
@@ -85,6 +115,7 @@ def test_token_alone_cannot_make_a_session_cookie(anon, monkeypatch):
     import hashlib
     import hmac
     monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
+    monkeypatch.setattr(settings, "session_signing_key", SecretStr("test-session-signing-key-" * 2))
     exp = int(time.time()) + 3600
     sig = hmac.new(settings.founder_token.encode(), f"aico-session-v1:{exp}".encode(), hashlib.sha256).hexdigest()
     anon.cookies.set("aico_session", f"{exp}.{sig}")

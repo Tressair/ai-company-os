@@ -8,7 +8,6 @@ from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Requ
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
@@ -27,23 +26,25 @@ VIA_DASHBOARD = "x-aico-via-dashboard"  # set by apps/web/proxy.ts on every /api
 
 
 # ---------- sign-in ----------
-# The dashboard signs in once with the founder token and then holds a cookie: "<expiry>.<signature>".
-# The token itself never sits in the browser. Changing FOUNDER_TOKEN (or FOUNDER_TOTP_SECRET) signs every
-# browser out. With two-step sign-in on, the signing key also needs the two-step secret, so someone who
-# knows only the founder token cannot make a valid cookie by hand and skip the code.
-def _session_key() -> bytes:
-    totp_secret = settings.founder_totp_secret.get_secret_value()
-    if not totp_secret:
-        return settings.founder_token.encode()
-    return hmac.new(totp_secret.encode(), b"aico-session-key-v2:" + settings.founder_token.encode(),
-                    hashlib.sha256).digest()
+def _two_step_key() -> str:
+    key = settings.session_signing_key.get_secret_value()
+    return key if len(key) >= 32 and key not in (settings.founder_token, settings.founder_totp_secret.get_secret_value()) else ""
 
 
 def _sign(expiry: int) -> str:
-    return hmac.new(_session_key(), f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
+    token = settings.founder_token.encode()
+    totp_secret = settings.founder_totp_secret.get_secret_value()
+    if totp_secret:
+        key = hmac.digest(_two_step_key().encode(), f"aico-session-v2:{totp_secret}".encode(), "sha256")
+        message = f"aico-session-v2:{expiry}:".encode() + token
+        return hmac.new(key, message, hashlib.sha256).hexdigest()
+    return hmac.new(token, f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
 
 
 def _session_valid(value: str | None) -> bool:
+    two_step = bool(settings.founder_totp_secret.get_secret_value())
+    if (settings.remote_access and not two_step) or (two_step and not _two_step_key()):
+        return False
     if not value or "." not in value:
         return False
     exp, sig = value.split(".", 1)
@@ -89,6 +90,8 @@ def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_d
     totp_secret = settings.founder_totp_secret.get_secret_value()
     if settings.remote_access and not totp_secret:
         raise HTTPException(503, "remote access is on but two-step sign-in is not set up (FOUNDER_TOTP_SECRET)")
+    if totp_secret and not _two_step_key():
+        raise HTTPException(503, "two-step sign-in requires an independent SESSION_SIGNING_KEY")
     if not hmac.compare_digest(body.token.encode(), settings.founder_token.encode()):
         record(db, "anonymous", "auth.login_failed", "dashboard", {})
         db.commit()
@@ -96,25 +99,10 @@ def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_d
         raise HTTPException(401, "wrong token")
     if totp_secret:
         from . import totp
-        from .models import Setting
-        # The used-code counter is read under a row lock (PostgreSQL) and written in the same transaction, so
-        # two sign-ins with the same code at the same moment cannot both pass. The very first row is created
-        # by an insert: a second insert at the same moment fails on the key and is refused like a reused code.
-        row = db.get(Setting, totp.LAST_KEY, with_for_update=True, populate_existing=True)
-        last = int(row.value.get("counter", -1)) if row and isinstance(row.value, dict) else None
-        counter = totp.verify(totp_secret, body.code or "", last_counter=last)
-        if counter is not None:
-            if row is None:
-                db.add(Setting(key=totp.LAST_KEY, value={"counter": counter}))
-            else:
-                row.value = {"counter": counter}
-            try:
-                db.flush()
-            except IntegrityError:
-                db.rollback()
-                counter = None
-        if counter is None:
-            db.rollback()
+        from .totp_store import consume_counter
+
+        counter = totp.verify(totp_secret, body.code or "")
+        if counter is None or not consume_counter(db, counter):
             record(db, "anonymous", "auth.login_failed", "dashboard", {"reason": "two-step code"})
             db.commit()
             time.sleep(0.5)
