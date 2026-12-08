@@ -9,6 +9,8 @@ none of them can spend money.
                  is spent until the founder retries it. Never twice per PR. When the event names the merge
                  commit, it first runs the free merge checklist (app/merge_review.py): findings such as a
                  migration or new dependencies become a System alert (`review.flagged`).
+- lessons.weekly (phase 5.6) propose one lesson note per department with repeated problems this week, and
+                 one decision note per action the founder declined repeatedly; proposals only (app/lessons.py)
 
 A handler gets a database session and the job payload and returns a result dict. It raises
 `SystemJobError` for a problem a retry cannot fix (the job fails without retrying); any other
@@ -28,6 +30,7 @@ from ..models import Approval, AuditLog, ModelUsage, Task, utcnow
 BRAIN_SYNC = "brain.sync"
 REPORT_DAILY = "report.daily"
 REVIEW_FOLLOWUP = "review.followup"
+LESSONS_WEEKLY = "lessons.weekly"
 
 
 class SystemJobError(Exception):
@@ -118,8 +121,14 @@ def _merge_checklist(db: Session, payload: dict[str, Any], actor: str) -> dict[s
         return {"error": msg}
 
 
+def lessons_weekly(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from ..lessons import propose_weekly
+    return propose_weekly(db, actor)
+
+
 HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = {
     BRAIN_SYNC: brain_sync,
     REPORT_DAILY: report_daily,
     REVIEW_FOLLOWUP: review_followup,
+    LESSONS_WEEKLY: lessons_weekly,
 }
