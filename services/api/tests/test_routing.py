@@ -85,3 +85,28 @@ def test_requests_log_routing_decisions_and_ops_shows_routes(client):
     assert ops["qa"]["routes"]["cheap"]["model_id"] == "claude-haiku-5-5" and ops["developer"]["routes"] == {}
     audit = client.get("/audit", params={"action": "agent.routes_changed"}).json()
     assert audit
+
+
+def test_private_material_in_what_is_sent_counts(db):
+    routing.set_routes(db, "qa", {"private": {"provider": "openai", "model_id": "gpt-6-luna"},
+                                  "cheap": {"provider": "anthropic", "model_id": "claude-haiku-5-5"}}, "founder")
+    a, d = routing.choose(db, agent(), call="review", kind="review", texts=("check the page",),
+                          private_texts=('{"body": "the customer list is attached [private]"}',))
+    assert d["route"] == "private"
+
+
+def test_missing_private_route_is_recorded(client, db):
+    routing.set_routes(db, "qa", {"private": {"provider": "local", "model_id": "llama"}}, "founder")
+    routing.choose(db, agent(), call="review", kind="review", texts=("[private] salary review",))
+    db.commit()
+    got = client.get("/agents/qa/routes").json()["decisions"]
+    assert got and got[0]["reason"] == "private material, but no usable private route"
+
+
+def test_tool_runner_is_never_rerouted(client, db):
+    r = client.put("/agents/developer/routes", json={"cheap": {"provider": "anthropic", "model_id": "claude-haiku-5-5"}})
+    assert r.status_code == 422 and "tool runner" in r.text
+    routing.set_routes(db, "developer", {"cheap": {"provider": "anthropic", "model_id": "claude-haiku-5-5"}}, "x")
+    dev = {"key": "developer", "model_provider": "claude-code", "model_id": "local"}
+    a, d = routing.choose(db, dev, call="work", kind="work", texts=("fix typo",))
+    assert a == dev and d["reason"] == "runner keeps its own tools"

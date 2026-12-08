@@ -262,8 +262,11 @@ def set_agent_routes(key: str, body: schemas.AgentRoutesIn, db: Session = Depend
     Models need a price (so the caps apply); `local` is accepted for `private` only and is not used until
     a local model is installed. Founder only; audited."""
     from . import routing
-    if db.scalar(select(Agent).where(Agent.key == key)) is None:
+    agent = db.scalar(select(Agent).where(Agent.key == key))
+    if agent is None:
         raise HTTPException(404, f"agent '{key}' not found")
+    if agent.model_provider not in routing.ROUTABLE and body.model_dump(exclude_none=True):
+        raise HTTPException(422, f"'{key}' runs on {agent.model_provider}, a tool runner; it keeps its own model")
     try:
         return {"routes": routing.set_routes(db, key, body.model_dump(exclude_none=True), actor)}
     except routing.RouteError as e:

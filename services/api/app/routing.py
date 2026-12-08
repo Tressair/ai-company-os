@@ -36,6 +36,7 @@ from .models import Setting
 ROUTES_KEY = "model_routes"
 ROUTE_NAMES = ("cheap", "private")
 PROVIDERS = ("anthropic", "openai", "local")
+ROUTABLE = ("anthropic", "openai", "mock")  # agents whose calls are plain model calls (not a tool runner)
 COST_PRESSURE = 0.8
 SHORT_STEP_CHARS = 1500
 PRIVATE_MARK = "[private]"
@@ -114,12 +115,18 @@ def is_simple(kind: str, *texts: str) -> bool:
 
 
 def choose(db: Session, agent: dict[str, Any], *, call: str, kind: str = "work", texts: tuple[str, ...] = (),
-           live: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """-> (agent dict to call with, decision). `live` = providers switched on; None = every provider."""
+           private_texts: tuple[str, ...] = (), live: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """-> (agent dict to call with, decision). `texts` = the step itself (privacy and complexity);
+    `private_texts` = the rest of what is sent (earlier results, memory, reviewed work; privacy only).
+    `live` = providers switched on; None = every provider."""
     extra = routes(db, agent.get("key", ""))
     default = {"route": "default", "provider": agent.get("model_provider"), "model_id": agent.get("model_id")}
     if not extra:
         return agent, {**default, "reason": "no routes set"}
+    if agent.get("model_provider") not in ROUTABLE:
+        # e.g. the Developer's Claude Code runner edits files, runs tests and opens PRs; a chat model
+        # cannot, so a runner is never swapped for another provider
+        return agent, {**default, "reason": "runner keeps its own tools"}
 
     def usable(name: str) -> bool:
         r = extra.get(name)
@@ -134,10 +141,12 @@ def choose(db: Session, agent: dict[str, Any], *, call: str, kind: str = "work",
         record(db, "system", "model.routed", f"agent:{agent.get('key')}", decision)
         return {**agent, "model_provider": r["provider"], "model_id": r["model_id"], "route": name}, decision
 
-    if is_private(*texts):
+    if is_private(*texts, *private_texts):
         if usable("private"):
             return use("private", "private material")
-        return agent, {**default, "reason": "private material, but no usable private route"}
+        decision = {**default, "reason": "private material, but no usable private route", "call": call}
+        record(db, "system", "model.routed", f"agent:{agent.get('key')}", decision)  # visible, not silent
+        return agent, decision
     pressure = _pressure(db)
     if pressure >= COST_PRESSURE and usable("cheap"):
         return use("cheap", f"today's spend at {pressure:.0%} of the daily cap")
