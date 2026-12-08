@@ -1,4 +1,5 @@
 """Plan step C3: the watchdog repairs broken parts and escalates only when repairs do not work."""
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -145,7 +146,8 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
         calls.append(cmd)
         return P()
 
-    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None)
+    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None,
+                                processes=lambda: [])
     w.repair("worker")
     w.repair("postgres")
     assert calls[0][:3] == ["schtasks", "/End", "/TN"] and calls[1][:3] == ["schtasks", "/Run", "/TN"]
@@ -287,3 +289,64 @@ def test_restart_also_ends_a_child_started_while_the_tree_was_ended(tmp_path, mo
     w.repair("worker")
     assert [c[2] for c in calls if c[0] == "taskkill"] == ["100", "300"]
     assert calls[-1][:2] == ["schtasks", "/Run"]
+
+
+def test_restart_also_ends_an_old_copy_whose_runner_died(tmp_path, monkeypatch):
+    """Milestone 7 rollout, 2026-12-08: the runner in worker.pid had died, its program lived on, and the
+    restart left two workers. Every copy of the part that writes its log is ended; nothing else is."""
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    (tmp_path / "worker.pid").write_text("100")  # a dead runner: nothing under it
+    log, other = tmp_path / "worker.log", tmp_path / "api.log"
+    elsewhere = tmp_path.parent / "other" / "logs" / "worker.log"
+    procs = [
+        (501, f'uv.exe run python -m app.log_writer --log "{log}" --cwd x -- uv run python -m app.worker_runtime'),
+        (502, f'cmd.exe /d /s /c "uv run python -m app.worker_runtime >> "{log}" 2>&1"'),  # before #87
+        (503, f'python -m app.log_writer --log "{other}" -- uvicorn app.main:app'),  # another part
+        (504, f'python -m app.log_writer --log "{elsewhere}" -- x'),  # another folder
+        (505, f'notepad.exe "{log}"'),  # someone reading the log
+        (os.getpid(), f'python -m app.log_writer --log "{log}"'),  # never itself
+    ]
+    calls = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return P()
+
+    w = watchdog.WindowsActions(None, run=run, children=lambda p: [], sleep=lambda s: None,
+                                processes=lambda: procs)
+    w.repair("worker")
+    assert [c[2] for c in calls if c[0] == "taskkill"] == ["100", "501", "502"]
+    assert calls[-2][:2] == ["schtasks", "/End"] and calls[-1] == ["schtasks", "/Run", "/TN", "AI Company OS - worker"]
+
+
+def test_dashboard_can_be_restarted_but_is_not_watched(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    calls = []
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    w = watchdog.WindowsActions(None, run=lambda cmd, **kw: calls.append(cmd) or P(), children=lambda p: [],
+                                sleep=lambda s: None, processes=lambda: [])
+    w.repair("dashboard")
+    assert calls[-1] == ["schtasks", "/Run", "/TN", "AI Company OS - dashboard"]
+    assert "dashboard" not in watchdog.TASKS  # observe() does not look at it, so it is never repaired by itself
+
+
+def test_process_list_comes_from_cim_and_is_empty_when_it_cannot_be_read():
+    class P:
+        returncode, stderr = 0, ""
+        stdout = "12\tpython -m app.worker_runtime\n\nnot a row\n34\tcmd /c x >> y.log\n"
+
+    seen = []
+    w = watchdog.WindowsActions(None, run=lambda cmd, **kw: seen.append(cmd) or P(), children=lambda p: [])
+    assert w._list_processes() == [(12, "python -m app.worker_runtime"), (34, "cmd /c x >> y.log")]
+    assert seen[0][0] == "powershell" and "Win32_Process" in seen[0][-1]
+
+    def broken(cmd, **kw):
+        raise OSError("no powershell here")
+
+    assert watchdog.WindowsActions(None, run=broken, children=lambda p: [])._list_processes() == []

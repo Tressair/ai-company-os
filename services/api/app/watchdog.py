@@ -17,6 +17,10 @@ What it checks, and the repair for each:
 | the last passing restore test is older than 30 days, or none yet (phase 6.1) | queue a `backup.restore_test` job for the worker (at most once a day) |
 | off-site copy set up but the newest backup has no copy, or the folder is gone (phase 6.2) | encrypt and copy it now (at most every 3 h) |
 
+A restart ends the runner's whole process tree, plus any older copy of the part still writing its log in this
+checkout (a runner that died leaves its program running). `repair("dashboard")` restarts the dashboard
+when asked (rollouts); it is not watched.
+
 A restore test that failed is not repaired: the founder is told once per failed test.
 Every 30 minutes it also runs the free integration checks (app/integration_health.py: Docker, sandbox image,
 vault, GitHub sign-in or the agents' token and its expiry, reach, model keys, Claude Code, Ollama) and tells the founder once when one starts
@@ -40,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -283,6 +288,9 @@ def _safe(fn, *args) -> None:
 
 TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
          "scheduler": "AI Company OS - scheduler"}
+# What repair() can restart. The dashboard is not watched (TASKS): it is restarted only when asked, for
+# example in a rollout (`WindowsActions(...).repair("dashboard")`); its start rebuilds first (about 70 s).
+RESTARTABLE = {**TASKS, "dashboard": "AI Company OS - dashboard"}
 CONTAINER = "ai-company-postgres"
 DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
 DOCKER_WAIT = 150  # seconds; the watchdog task may run 4 minutes in all
@@ -305,12 +313,13 @@ class WindowsActions:
     dry_run = False  # main() sets it: a dry run stores no integration results (they would count as told)
 
     def __init__(self, session_factory, run=subprocess.run, children=None, sleep=None, uptime=_uptime,
-                 clock=None):
+                 clock=None, processes=None):
         self._sf = session_factory
         self._run = run
         if children is None:
             from .reliability.procs import child_pids as children
         self._children = children
+        self._processes = processes or self._list_processes
         if clock is None and sleep is not None:  # tests: a fake sleep moves a fake clock
             fake = [0.0]
             real_sleep = sleep
@@ -378,6 +387,35 @@ class WindowsActions:
             for c in strays:
                 self._run(["taskkill", "/PID", str(c), "/T", "/F"], capture_output=True, text=True)
             self._sleep(1)
+
+    def _leftovers(self, component: str) -> list[int]:
+        """Processes of this part that the pid file does not lead to. When a runner dies but its program
+        lives on (or its pid file is overwritten), the old copy keeps running, and a restart leaves two copies,
+        old code next to new (Milestone 7 rollout, 2026-12-08). Every copy writes the part's own log, so its
+        command line names it: `app.log_writer --log <repo>\\logs\\<part>.log`, or cmd.exe's
+        `>> "<repo>\\logs\\<part>.log"` from before #87. Copies in other folders (worktrees, tests) have
+        another path and are left alone."""
+        log = str(LOG_DIR / f"{component}.log").lower()
+        me = os.getpid()
+        return [pid for pid, line in self._processes()
+                if pid != me and log in line.lower() and ("app.log_writer" in line or ">>" in line)]
+
+    def _list_processes(self) -> list[tuple[int, str]]:
+        """(process id, command line) of every process, read through CIM: nothing to install. Empty when it
+        cannot be read (not Windows): then only the pid file's tree is ended, as before."""
+        ps = (r"Get-CimInstance Win32_Process | Where-Object CommandLine | ForEach-Object "
+              r"{ [string]$_.ProcessId + [char]9 + ($_.CommandLine -replace '\s+', ' ') }")
+        try:
+            p = self._run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                          capture_output=True, text=True, errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        out = []
+        for row in (p.stdout or "").splitlines():
+            pid, _, line = row.partition("\t")
+            if pid.strip().isdigit():
+                out.append((int(pid), line))
+        return out
 
     def observe(self) -> Observation:
         obs = self._observe()
@@ -482,7 +520,7 @@ class WindowsActions:
             cmd = ["docker", "restart", CONTAINER]
             p = self._run(cmd, capture_output=True, text=True, timeout=180)
         else:
-            name = TASKS[component]
+            name = RESTARTABLE[component]
             # run-service.ps1 records its own process id; ending that whole tree also stops the uv / python
             # child, which `schtasks /End` alone could leave behind (a hung worker holding its job).
             try:
@@ -491,6 +529,8 @@ class WindowsActions:
                 pid = None
             if pid:
                 self._end_tree(pid)
+            for stray in self._leftovers(component):
+                self._end_tree(stray)
             self._run(["schtasks", "/End", "/TN", name], capture_output=True, text=True)
             p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
         if p.returncode != 0:

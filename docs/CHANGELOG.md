@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-08 — Watchdog restarts leave no old copy behind; the dashboard can be restarted
+- `WindowsActions.repair()` (`app/watchdog.py`) ended only the process tree under the runner's pid file. When that
+  runner had died but its program lived on, the old copy kept running and the restart added a second one, so old
+  code ran next to new. This happened in the Milestone 7 rollout. A restart now also ends every process
+  whose command line writes the part's own log in this checkout: `app.log_writer --log <repo>\logs\<part>.log`,
+  or cmd.exe's `>> "<...>.log"` from before the log writer. Copies in other folders (worktrees, tests), and programs
+  that only read the log, are left alone. Processes are read through CIM (PowerShell `Get-CimInstance`, nothing to
+  install); if that fails, only the pid file's tree is ended, as before.
+- `repair("dashboard")` restarts the dashboard task (it raised `KeyError`). The watchdog still does not watch the
+  dashboard, so it never restarts it by itself.
+- Tests: `tests/test_watchdog.py` (+3).
+- On the PC: the watchdog picks it up on its next 5-minute start; nothing else to restart.
+
 ## 2026-12-08 — Log rotation that works while a service runs (Windows)
 - New `app/log_writer.py`: `run-service.ps1` now starts each service through it instead of cmd.exe's `>> log`. It
   starts the program with stdout and stderr on a pipe, owns `logs\<name>.log` and rolls it over itself past 20 MB
