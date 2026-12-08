@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     n8n_base_url: str = ""                  # e.g. https://<name>.app.n8n.cloud (no path)
     n8n_api_key: SecretStr = SecretStr("")
     n8n_workflow_filter: str = "tressair"   # only workflows whose name contains this (case ignored)
+    # Milestone 7.4: sent as X-AICO-Secret to allow-listed webhooks so n8n can check the call came from here
+    n8n_webhook_secret: SecretStr = SecretStr("")
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 phase 7.4: the Automation agent runs approved n8n workflows
+- New `app/n8n_actions.py`: the founder's allow-list of n8n workflows (settings row `n8n.allowlist`, key -> name and
+  webhook path), managed only with the founder's sign-in: `GET /n8n/allowlist`, `PUT /n8n/allowlist/{key}`,
+  `DELETE /n8n/allowlist/{key}`; audit `n8n.allowlist_set` / `n8n.allowlist_removed`.
+- New runner `app/adapters/n8n_runner.py` for the `n8n` provider (used when `n8n` is in `LIVE_PROVIDERS`): it only
+  POSTs to `N8N_BASE_URL/webhook/<path>` of an allow-listed workflow, with `X-AICO-Secret` when
+  `N8N_WEBHOOK_SECRET` is set. Anything else is refused. No model call, no cost.
+- Gates: a `trigger_workflow` step that names no workflow or one not on the allow-list is refused by policy before an
+  approval is asked; an allowed one still needs the founder's approval for each run (as every external action).
+- The Director sees the allowed workflows next to the Automation agent and must name one (new `workflow` field in
+  the plan schema); the approval shows which workflow.
+- The n8n summary records each workflow's webhook trigger (path and method). Projects page: **Allow runs** /
+  **Stop allowing runs** on workflows with a POST webhook.
+- Tools page: the n8n agent shows `live` when n8n is connected and live.
+- No migration, no new dependency. Tests: `tests/test_n8n_actions.py` (6).
+
 ## 2026-12-08 — Milestone 7 phase 7.3: TRESSAIR automations on n8n, read-only
 - New `app/n8n.py`: reads the n8n public API with `N8N_BASE_URL` (https only) and `N8N_API_KEY` (header only). GET only:
   `/api/v1/workflows` (TRESSAIR workflows by name filter `N8N_WORKFLOW_FILTER`, archived ones left out) and

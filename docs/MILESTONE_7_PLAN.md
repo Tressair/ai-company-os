@@ -88,6 +88,18 @@ Local PC session:
 3. Restart the API task. On Operations → Schedules switch on `n8n-refresh` (hourly). The Projects page TRESSAIR
    panel now reads n8n directly; `TRESSAIR_STATUS_FILE` is no longer needed.
 
+## Phase 7.4: letting the Automation agent run a workflow
+
+How it works: on Projects, a TRESSAIR workflow that starts with a POST webhook shows **Allow runs**. Only allowed
+workflows can be planned, and every single run still waits for your Approve on the Approvals page (or the phone app).
+The system never edits, publishes or unpublishes a workflow. A workflow that is switched off in n8n cannot run.
+
+Local PC session (after 7.3 is live):
+1. Add `n8n` to `LIVE_PROVIDERS` in `.env` (for example `LIVE_PROVIDERS=anthropic,claude-code,n8n`), keep
+   `MODEL_MODE=live`. Optional: `N8N_WEBHOOK_SECRET=<random>`; in n8n set the same value as Header Auth
+   (`X-AICO-Secret`) on each allowed webhook, so only this system can start it.
+2. Restart the API and worker tasks.
+
 ## Status
 
 | # | State | PR |
@@ -95,6 +107,6 @@ Local PC session:
 | 7.1 | done, merged; live once the founder has made the read-only app and the PC session has set the keys | this PR |
 | 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
 | 7.3 | built; live once the founder has made the n8n API key and the PC session sets it (steps below) | this PR |
-| 7.4 | after 7.3 | |
+| 7.4 | built; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | this PR |
 | 7.5 | gates confirmed 2026-12-08; built switched off; live only with a separate write app | |
 | 7.6 | last | |

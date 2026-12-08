@@ -129,6 +129,17 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
                        and (_iso(failed_at(e)) or now) >= now - FAIL_WINDOW),
                       key=lambda f: f["at"] or "", reverse=True)
     jobs = []
+
+    def webhook(w: dict) -> dict | None:
+        """The workflow's first POST webhook trigger (path only), so the founder can allow runs (phase 7.4)."""
+        for node in w.get("nodes") or []:
+            if node.get("type") == "n8n-nodes-base.webhook" and not node.get("disabled"):
+                p = node.get("parameters") or {}
+                method = str(p.get("httpMethod") or "GET").upper()
+                if method == "POST" and p.get("path"):
+                    return {"path": str(p["path"]), "method": method}
+        return None
+
     for w in sorted(flows, key=lambda w: str(w.get("name"))):
         wid, name = str(w["id"]), str(w.get("name"))
         m = _CHIEF.search(name)
@@ -136,7 +147,7 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
         jobs.append({"id": wid, "job": name, "chief": m.group(1) if m else None, "workflow_id": wid,
                      "enabled": bool(w.get("active")), "last_run": lr["at"].isoformat(timespec="seconds") if lr else None,
                      "last_status": lr["status"] if lr else None, "late": False,
-                     "failed": bool(lr and lr["status"] in FAILED)})
+                     "failed": bool(lr and lr["status"] in FAILED), "webhook": webhook(w)})
     return {"generated_at": now.isoformat(timespec="seconds"), "source": "n8n", "jobs": jobs,
             "counts": {"workflows": len(jobs), "on": sum(j["enabled"] for j in jobs)},
             "failures_24h": failures[:20]}

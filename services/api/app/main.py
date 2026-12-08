@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
-               n8n, policy, pricing, runner, schemas, shopify, tressair_status, workflow)
+               n8n, n8n_actions, policy, pricing, runner, schemas, shopify, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -808,6 +808,29 @@ def connections_shopify_refresh(response: Response, db: Session = Depends(get_db
         raise HTTPException(409, "Shopify is not connected: the read-only keys are not set on the PC.")
     shopify.refresh(db, settings)
     return shopify.status(db, settings)
+
+
+@app.get("/n8n/allowlist")
+def n8n_allowlist(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """The n8n workflows the Automation agent may run (each run still needs approval). Milestone 7.4."""
+    return n8n_actions.allowlist(db)
+
+
+@app.put("/n8n/allowlist/{key}")
+def n8n_allowlist_put(key: str, body: schemas.N8nAllowIn, db: Session = Depends(get_db),
+                      founder: str = Depends(require_founder)):
+    try:
+        return n8n_actions.put(db, key, body.name, body.webhook_path, actor="founder",
+                               workflow_id=body.workflow_id)
+    except n8n_actions.AllowListError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@app.delete("/n8n/allowlist/{key}")
+def n8n_allowlist_delete(key: str, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    if not n8n_actions.remove(db, key, actor="founder"):
+        raise HTTPException(404, "not on the allow-list")
+    return {"removed": key}
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

@@ -23,9 +23,10 @@ PLAN_SCHEMA = {
                     "kind": {"type": "string", "enum": ["work", "review"]},
                     "reviews": {"type": "string"},
                     "action_type": {"type": "string"},
+                    "workflow": {"type": "string"},
                 },
                 "required": ["key", "agent", "title", "description", "depends_on", "kind", "reviews",
-                             "action_type"],
+                             "action_type", "workflow"],
                 "additionalProperties": False,
             },
         }
@@ -85,6 +86,8 @@ def plan_system(agents: list[dict]) -> str:
     roster = "\n".join(
         f"- {a['key']}: {a.get('role', '')}" + (" [SIMULATED: produces only a placeholder right now]"
                                                  if a.get("simulated") else "")
+        + (" Workflows it may run (workflow key: name): "
+           + "; ".join(f"{k}: {v}" for k, v in a["workflows"].items()) if a.get("workflows") else "")
         for a in agents)
     actions = ", ".join(sorted(policy.ACTION_RISK))
     return (
@@ -103,6 +106,8 @@ def plan_system(agents: list[dict]) -> str:
         f"- action_type is '' unless the step performs an external action; then it is one of: {actions}. "
         "External or irreversible actions will wait for the founder's approval; payments are never "
         "done by agents.\n"
+        "- workflow is '' unless action_type is trigger_workflow; then it is exactly one workflow key listed for "
+        "the automation agent. Never invent a workflow key; if none fits, do not plan a workflow step.\n"
         "- Prefer the cheapest agent that can do the step well."
     )
 
@@ -123,6 +128,8 @@ def to_steps(data: dict) -> list[dict]:
             step["reviews"] = s["reviews"]
         if s.get("action_type"):
             step["action"] = {"type": s["action_type"]}
+            if s["action_type"] == "trigger_workflow" and s.get("workflow"):
+                step["action"]["workflow"] = s["workflow"]
         steps.append(step)
     return steps
 

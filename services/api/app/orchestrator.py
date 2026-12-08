@@ -517,8 +517,11 @@ class Orchestrator:
         return False  # waiting for approvals (or nothing runnable)
 
     def _plan(self, root: Task) -> None:
+        from . import n8n_actions
+        flows = n8n_actions.for_agent(self.db)
         agents = [{"key": a.key, "name": a.name, "role": a.role, "model_provider": a.model_provider,
-                   "model_id": a.model_id}
+                   "model_id": a.model_id,
+                   **({"workflows": {k: v["name"] for k, v in flows.items()}} if a.model_provider == "n8n" else {})}
                   for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
         director = next((a for a in agents if a["key"] == "director"), None)
         if director is not None:  # privacy and cost only: planning is never routed for being "simple"
@@ -577,6 +580,9 @@ class Orchestrator:
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
                       "model_provider": agent.model_provider, "model_id": agent.model_id,
                       "permissions": policy.allowed_actions(agent)}
+        if agent.model_provider == "n8n":  # Milestone 7.4: the runner may call only these webhooks
+            from . import n8n_actions
+            agent_info["workflows"] = n8n_actions.for_agent(self.db)
         self.meter.bind(task.id, root.id)
         try:
             # the material actually sent (earlier results, memory, the reviewed work) counts for privacy
@@ -613,10 +619,25 @@ class Orchestrator:
         if d.outcome == "deny":
             self._deny(task, agent, root, atype, d.reason)
             return False
+        from . import n8n_actions
+        refused = n8n_actions.check_step(self.db, task.action)  # Milestone 7.4: allow-listed workflows only
+        if refused:
+            self._deny(task, agent, root, atype, refused)
+            return False
         if d.outcome == "allow":
             return True
         approvals = list(self.db.scalars(select(Approval).where(  # memory-note approvals never clear an action
             Approval.task_id == task.id, Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))))
+        target = n8n_actions.target(self.db, task.action)
+        if target is not None:  # Milestone 7.4: an approval holds only for the webhook it was asked for
+            stale = [a for a in approvals if (a.details or {}).get("n8n_target") != target]
+            for a in stale:
+                if a.status == "pending":
+                    a.status, a.decided_by, a.decided_at = "expired", "system", utcnow()
+                    a.note = "the n8n allow-list entry changed; a new approval was asked"
+                    record(self.db, "system", "approval.expired", f"approval:{a.id}",
+                           {"task": task.id, "reason": "n8n allow-list changed"})
+            approvals = [a for a in approvals if a not in stale]
         if any(a.status == "approved" for a in approvals):
             return True
         if any(a.status == "pending" for a in approvals):
@@ -625,7 +646,8 @@ class Orchestrator:
         approval = Approval(
             task_id=task.id, requested_by=agent.key, action_type=atype, risk=d.risk,
             details={"task": task.title, "request": root.title, "action": task.action,
-                     "reversible": d.risk != policy.IRREVERSIBLE, "reason": d.reason},
+                     "reversible": d.risk != policy.IRREVERSIBLE, "reason": d.reason}
+            | ({"n8n_target": target} if target is not None else {}),
             expires_at=utcnow() + timedelta(hours=settings.approval_ttl_hours),
         )
         self.db.add(approval)
