@@ -1,4 +1,4 @@
-"""Milestone 7.3: TRESSAIR automations on n8n, read-only (GET only, no execution data)."""
+"""Milestone 7.3: TRESSAIR automations on n8n, status read with GET only, no execution data."""
 import json
 from datetime import datetime, timezone
 
@@ -106,7 +106,7 @@ def test_refused_key_keeps_last_summary_and_health_says_so(db, connected):
     value = n8n.refresh(db, connected, http=N8n(status=401).client(), now=NOW)
     assert "refused" in value["error"] and len(value["jobs"]) == 2
     assert n8n.check(connected, http=N8n(status=401).client())[0] is False
-    assert n8n.check(connected, http=N8n().client()) == (True, "ok, read-only")
+    assert n8n.check(connected, http=N8n().client()) == (True, "ok")
     ok, detail = n8n.failures_check(db, connected, now=NOW)
     assert ok is False and "Conductor" in detail
     assert "n8n" in ih.FIX and "n8n_workflows" in ih.FIX

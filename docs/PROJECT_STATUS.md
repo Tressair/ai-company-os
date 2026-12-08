@@ -13,7 +13,7 @@ and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_S
 | 4 — Command Center | done, merged | PRs #3, #4, #11, #12 |
 | 5 — Autonomous operations | **done, live** | live since 2026-12-06; 24-hour test passed (19/19, counted 2026-12-07); phases 5.3–5.8 merged (#36–#61) and live since 2026-12-08 |
 | 6 — Operational readiness (directive v3) | **done** (2026-12-08) | docs/MILESTONE_6_PLAN.md; PRs #63–#65, #67–#69 and this one; hosting stays on the PC (docs/HOSTING_OPTIONS.md) |
-| 7 — First business unit (Tressé / Shopify) | not started | read-only first; automated changes later behind safety gates |
+| 7 — First business unit (Tressé / Shopify) | not started | built; one Shopify app with read and write, changes through the confirmed gates (2026-12-08) |
 
 ## Consolidation checkpoint (Milestones 3 and 4), verified 2026-12-05
 

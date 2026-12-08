@@ -786,7 +786,7 @@ def connections_tressair(response: Response, db: Session = Depends(get_db), _: s
 @app.post("/connections/tressair/refresh")
 def connections_tressair_refresh(response: Response, db: Session = Depends(get_db),
                                  _: str = Depends(require_founder)):
-    """Ask n8n now (read-only). Without n8n the file is simply read again."""
+    """Ask n8n now. Without n8n the file is simply read again."""
     response.headers["Cache-Control"] = "no-store"
     if n8n.configured(settings):
         n8n.refresh(db, settings)
@@ -795,17 +795,17 @@ def connections_tressair_refresh(response: Response, db: Session = Depends(get_d
 
 @app.get("/connections/shopify")
 def connections_shopify(response: Response, db: Session = Depends(get_db), _: str = Depends(require_founder)):
-    """TRESSAIR store summary (read-only, Milestone 7.1): the last kept snapshot. Never a key, no customer data."""
+    """TRESSAIR store summary (Milestone 7.1): the last kept snapshot. Never a key, no customer data."""
     response.headers["Cache-Control"] = "no-store"
     return shopify.status(db, settings)
 
 
 @app.post("/connections/shopify/refresh")
 def connections_shopify_refresh(response: Response, db: Session = Depends(get_db), _: str = Depends(require_founder)):
-    """Fetch the store summary from Shopify now (read-only queries only)."""
+    """Fetch the store summary from Shopify now (read queries only; changes go through the store gates)."""
     response.headers["Cache-Control"] = "no-store"
     if not shopify.configured(settings):
-        raise HTTPException(409, "Shopify is not connected: the read-only keys are not set on the PC.")
+        raise HTTPException(409, "Shopify is not connected: the app's keys are not set on the PC.")
     shopify.refresh(db, settings)
     return shopify.status(db, settings)
 

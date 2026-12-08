@@ -326,8 +326,8 @@ function History({ h }: { h: OpsHistory }) {
 
 const CHECK_LABEL: Record<string, string> = {
   docker: "Docker", testrunner_image: "Test sandbox image", vault: "Obsidian vault", github_login: "GitHub sign-in",
-  github_token: "GitHub agent token", github_token_expiry: "GitHub token expiry", shopify: "TRESSAIR store (read-only)",
-  n8n: "n8n (TRESSAIR, read-only)", n8n_workflows: "TRESSAIR n8n runs",
+  github_token: "GitHub agent token", github_token_expiry: "GitHub token expiry", shopify: "TRESSAIR store",
+  n8n: "n8n (TRESSAIR)", n8n_workflows: "TRESSAIR n8n runs",
   github_remote: "GitHub reachable", anthropic: "Anthropic key", openai: "OpenAI key", claude_code: "Claude Code", ollama: "Ollama (local model)",
 };
 

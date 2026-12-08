@@ -1,13 +1,17 @@
-"""TRESSAIR automations on n8n Cloud, read-only (Milestone 7, phase 7.3).
+"""TRESSAIR automations on n8n Cloud: the status side (Milestone 7, phase 7.3).
+
+The n8n API key has read AND write scopes (founder rule 2026-12-08: no read-only setups; docs/SHOPIFY_N8N_KEYS.md).
+This module is the part that reads the status; running a workflow is phase 7.4 (app/n8n_actions.py). Switching
+TRESSAIR workflows on or off (publishing) stays the founder's call: this system never does it by itself.
 
 Replaces the hand-exported status file (TRESSAIR_STATUS_FILE) with the n8n public API:
 
 - GET /api/v1/workflows   which TRESSAIR workflows exist and whether each is on (published) or off
 - GET /api/v1/executions  the last runs of the past 7 days: last run and last result per workflow, failures
 
-Only GET requests are made, to one host (N8N_BASE_URL), with the key in the `X-N8N-API-KEY` header. Execution
-data (the items a workflow handled, which can hold customer details) is never requested (`includeData=false`).
-Nothing is created, changed, switched on or off here; running a workflow is phase 7.4 and needs approval.
+The status is read with GET requests to one host (N8N_BASE_URL), with the key in the `X-N8N-API-KEY` header.
+Execution data (the items a workflow handled, which can hold customer details) is never requested
+(`includeData=false`).
 
 The last summary is kept in the settings row `n8n.snapshot`; the Projects page reads it.
 
@@ -210,7 +214,7 @@ def check(settings, http: httpx.Client | None = None) -> tuple[bool | None, str]
         Client(settings, http=http).get("/workflows", {"limit": 1})
     except N8nError as e:
         return False, str(e)
-    return True, "ok, read-only"
+    return True, "ok"
 
 
 def failures_check(db, settings, now: datetime | None = None) -> tuple[bool | None, str]:

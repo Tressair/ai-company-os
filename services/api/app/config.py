@@ -78,7 +78,8 @@ class Settings(BaseSettings):
     # Milestone 6.2: encrypted off-site copy. Both empty = off. The key never leaves .env.
     offsite_dir: Path | None = None
     offsite_key: SecretStr = SecretStr("")
-    # Milestone 7.1: TRESSAIR store on Shopify, READ-ONLY (app/shopify.py). All empty = not connected.
+    # Milestone 7.1: TRESSAIR store on Shopify, ONE app with read AND write scopes (app/shopify.py, founder rule
+    # 2026-12-08: no read-only setups). All empty = not connected.
     # shopify_shop is the store's subdomain (the part before .myshopify.com); it and the keys stay in .env only.
     shopify_shop: str = ""
     shopify_client_id: str = ""             # Dev Dashboard app (client credentials grant, token lasts 24 h)
@@ -86,17 +87,16 @@ class Settings(BaseSettings):
     shopify_access_token: SecretStr = SecretStr("")  # alternative: an older admin-created custom app token
     shopify_api_version: str = "2026-10"
     shopify_low_stock: int = 5              # a tracked variant at or below this many is "low stock"
-    # Milestone 7.3: the TRESSAIR automations on n8n Cloud, READ-ONLY (app/n8n.py). Both empty = not connected.
+    # Milestone 7.3: the TRESSAIR automations on n8n Cloud (app/n8n.py); the key has read and write scopes.
+    # Both empty = not connected.
     n8n_base_url: str = ""                  # e.g. https://<name>.app.n8n.cloud (no path)
     n8n_api_key: SecretStr = SecretStr("")
     n8n_workflow_filter: str = "tressair"   # only workflows whose name contains this (case ignored)
     # Milestone 7.4: sent as X-AICO-Secret to allow-listed webhooks so n8n can check the call came from here
     n8n_webhook_secret: SecretStr = SecretStr("")
-    # Milestone 7.5: changes to the TRESSAIR store through the gates (app/store_changes.py). OFF by default:
-    # proposals are recorded and judged, nothing is sent. On needs a SEPARATE Shopify app with write scopes.
-    store_writes_enabled: bool = False
-    shopify_write_client_id: str = ""
-    shopify_write_client_secret: SecretStr = SecretStr("")
+    # Milestone 7.5: changes to the TRESSAIR store through the founder's confirmed gates (app/store_changes.py).
+    # ON by default (founder, 2026-12-08); sent with the same Shopify app as above. false = recorded and judged only.
+    store_writes_enabled: bool = True
     store_proposal_token: SecretStr = SecretStr("")  # lets other AIs (ChatGPT, Codex, ...) submit proposals only
     store_auto_price_pct: float = 10.0     # a price change up to this % applies by itself (founder, 2026-12-08)
     store_auto_daily_price: int = 5        # at most this many automatic price changes a day

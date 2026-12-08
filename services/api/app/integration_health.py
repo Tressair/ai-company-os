@@ -14,7 +14,7 @@ Each check is free (no model call, no paid request) and has a short timeout:
 | anthropic / openai | list the models with the key (free endpoint): proves the key is valid | that provider is live |
 | claude_code | `claude --version` | `claude-code` is live |
 | ollama | `GET 127.0.0.1:11434/api/tags` | `ollama` is installed |
-| shopify | the TRESSAIR store key works and carries only read scopes (app/shopify.py) | Shopify keys are set |
+| shopify | the TRESSAIR store key works and has read and write scopes (app/shopify.py) | Shopify keys are set |
 | n8n | the n8n API key works (`GET /api/v1/workflows?limit=1`, app/n8n.py) | n8n keys are set |
 | n8n_workflows | no TRESSAIR workflow failed in the last 24 h (from the last n8n summary) | n8n keys are set |
 
@@ -58,8 +58,8 @@ FIX = {
     "openai": "The OpenAI API key was refused: create a new key and put it in .env.",
     "claude_code": "Claude Code does not start on the PC: reinstall or sign in again.",
     "ollama": "The local model server (Ollama) does not answer: start Ollama.",
-    "shopify": "The TRESSAIR store key was refused or can change the store: make a read-only Shopify app "
-               "(docs/MILESTONE_7_PLAN.md, phase 7.1), put its keys in .env and restart the API.",
+    "shopify": "The TRESSAIR store key was refused or lacks a scope: give the Shopify app read AND write scopes on "
+               "products, inventory and orders (docs/SHOPIFY_N8N_KEYS.md), put its keys in .env and restart the API.",
     "n8n": "n8n refused the API key or cannot be reached: make a new key in n8n (Settings, n8n API), put it in .env "
            "as N8N_API_KEY and restart the API.",
     "n8n_workflows": "A TRESSAIR workflow failed on n8n in the last 24 hours: open n8n, Executions, to see why. "

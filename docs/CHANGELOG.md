@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-08 — Shopify and n8n: read and write, store writes on (founder rule: no read-only setups)
+- `app/shopify.py`: a key with write scopes is no longer refused. `NEEDED_SCOPES` = read and write on products,
+  inventory and orders; the `shopify` health check and `python -m app.shopify check` name any that are missing
+  (a `write_` scope counts for its `read_` scope). The reading client still sends no mutation: every change goes
+  through the gates. `GET /connections/shopify` returns `access: "read_write"` and `writes_enabled` instead of
+  `read_only`.
+- `app/store_changes.py`: `WriteClient` uses the same app as the reading side (client credentials or admin token);
+  `SHOPIFY_WRITE_CLIENT_ID` / `_SECRET` are removed (an old line in `.env` is ignored). `rules` returns
+  `store_connected` instead of `write_app_set`.
+- `STORE_WRITES_ENABLED` defaults to **true**. Gates unchanged (confirmed 2026-12-08). Tests still run with it off.
+- n8n: the key gets read and write scopes; `app/n8n.py` reads the status as before; check prints `ok`.
+  Workflows' published state is never changed by the system.
+- Docs: `docs/SHOPIFY_N8N_KEYS.md`, `docs/CODEX_TASK_SHOPIFY_N8N_KEYS.md`, `docs/MILESTONE_7_PLAN.md`,
+  `.env.example`, DECISION_LOG. Dashboard labels drop "read-only".
+
 ## 2026-12-08 — Watchdog restarts never leave an old copy running; dashboard can be restarted
 - `WindowsActions.repair()` for a task part (API, worker, scheduler, dashboard) now ends every older process tree
   of that part before it starts the new one, not only the tree in `logs\<part>.pid`. It reads the process table

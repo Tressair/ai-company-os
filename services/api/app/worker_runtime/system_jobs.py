@@ -11,7 +11,7 @@ none of them can spend money.
                  migration or new dependencies become a System alert (`review.flagged`).
 - lessons.weekly (phase 5.6) propose one lesson note per department with repeated problems this week, and
                  one decision note per action the founder declined repeatedly; proposals only (app/lessons.py)
-- shopify.refresh (phase 7.2) fetch the TRESSAIR store summary (read-only queries, app/shopify.py); skipped while
+- shopify.refresh (phase 7.2) fetch the TRESSAIR store summary (read queries, app/shopify.py); skipped while
                  Shopify is not connected. A failure keeps the last good summary and is not retried
 - n8n.refresh    (phase 7.3) fetch the TRESSAIR workflows and their last runs from n8n (GET only, app/n8n.py)
 - tressair.weekly (phase 7.6) write the week's TRESSAIR note (store, automations, store changes) into the vault

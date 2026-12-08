@@ -14,7 +14,7 @@ export default function ProjectsPage() {
 
   return (
     <>
-      <PageHeader title="Projects" subtitle="Each business or product the company works on. Connected projects are read-only."
+      <PageHeader title="Projects" subtitle="Each business or product the company works on. Connected projects are read and write; store changes go through the gates."
         action={<Button onClick={() => setAdding(!adding)}>{adding ? "Close" : "New project"}</Button>} />
       <ErrorNote error={projects.error} />
       {adding && <NewProject onDone={() => { setAdding(false); projects.refresh(); }} />}
@@ -36,7 +36,8 @@ export default function ProjectsPage() {
 type Money = { orders: number; total: string; partial?: boolean };
 type StoreStatus = {
   status: "not_connected" | "connected" | "error";
-  read_only: boolean;
+  access: "read_write";
+  writes_enabled: boolean;
   snapshot?: {
     error?: string;
     error_at?: string;
@@ -51,14 +52,14 @@ type StoreStatus = {
   } | null;
 };
 
-// Milestone 7.1: the TRESSAIR Shopify store, read-only. Shows the last summary the API kept; "Refresh" asks Shopify now.
+// Milestone 7.1: the TRESSAIR Shopify store (read and write; changes go through the gates). Shows the last summary the API kept; "Refresh" asks Shopify now.
 function TressairStore() {
   const { data, error, refresh } = useLiveData(() => api<StoreStatus>("/connections/shopify"), (e) => e.action.startsWith("shopify."));
   const act = useAction();
   const s = data?.snapshot;
   const cur = s?.shop?.currency ?? "";
   return (
-    <Card title="TRESSAIR · Shopify store (read-only)" className="mt-4"
+    <Card title="TRESSAIR · Shopify store" className="mt-4"
       action={data?.status !== "not_connected" && (
         <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
           await api("/connections/shopify/refresh", { method: "POST" }); await refresh();
@@ -67,8 +68,8 @@ function TressairStore() {
       <ErrorNote error={error ?? act.error} />
       {!error && !data && <p className="text-sm text-slate-400">Loading…</p>}
       {data?.status === "not_connected" && (
-        <p className="text-sm text-slate-400">Not connected yet. The system can only look at the store, never change it.
-          The read-only key is set up on the PC (Milestone 7 plan, phase 7.1).</p>
+        <p className="text-sm text-slate-400">Not connected yet. One Shopify app with read and write scopes is set up on
+          the PC (docs/SHOPIFY_N8N_KEYS.md). Store changes always go through the founder's gates.</p>
       )}
       {s?.error && (
         <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
@@ -335,7 +336,7 @@ function ProjectCard({ p, total, counts, onSaved }: { p: Project; total: number;
           <h3 className="truncate font-medium text-white">{p.name}</h3>
           <div className="font-mono text-xs text-slate-500">{p.key}</div>
         </div>
-        <StatusBadge status={p.kind === "connected" ? "assumption" : "active"} label={p.kind === "connected" ? "connected · read-only" : p.status} />
+        <StatusBadge status={p.kind === "connected" ? "assumption" : "active"} label={p.kind === "connected" ? "connected · read and write" : p.status} />
       </div>
       {p.description && <p className="mt-2 line-clamp-3 text-sm text-slate-400">{p.description}</p>}
       <div className="mt-3 flex flex-wrap gap-1.5 text-xs">

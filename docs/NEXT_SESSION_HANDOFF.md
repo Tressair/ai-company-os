@@ -12,14 +12,16 @@ open PRs, the project threads, `/ops` on the PC): notes go stale within hours.
 1. **Milestone 5 (go-live + 24 h reliability test): done.** Phases 5.3–5.8 merged (#36, #44, #50, #54, #57, #58, #59).
 2. **Milestone 6 (operational readiness): done 2026-12-08.** PRs #63–#65, #67–#69, #72–#75, #77. Hosting stays on the PC.
 3. **Milestone 7 (TRESSAIR on Shopify + real n8n): built 2026-12-08** (plan: docs/MILESTONE_7_PLAN.md), one PR per phase:
-   7.1 read-only Shopify (#79), 7.2 hourly refresh + daily report section (#81), 7.3 read-only n8n status (#82),
-   7.4 n8n actions via allow-list + approval (#83), 7.5 gated store-change door, **built but switched off** (#84),
+   7.1 Shopify (#79), 7.2 hourly refresh + daily report section (#81), 7.3 n8n status (#82),
+   7.4 n8n actions via allow-list + approval (#83), 7.5 gated store-change door (#84; **on by default** since the
+   read-and-write change, see item 4),
    7.6 TRESSAIR research proposals + weekly note (#85, merged; main `506c325`). All code is ready; **nothing is live until the PC rollout
    and the founder's setup steps below are done.**
 4. **Store-change gates: confirmed by the founder 2026-12-08** (decision card): text, tags and images apply by
    themselves; price changes up to 10 % and stock changes apply by themselves within a daily limit; everything else
-   waits for the founder; payments are always refused. Store writes still need a separate write app and the
-   founder's go; `STORE_WRITES_ENABLED` stays `false` until then.
+   waits for the founder; payments are always refused. **Founder rule 2026-12-08 16:43 UTC: no read-only setups.**
+   One Shopify app with read and write scopes (products, inventory, orders), n8n key with read and write scopes,
+   `STORE_WRITES_ENABLED` on by default; no separate write app.
 5. **Phone app (#76): installed** and working over Tailscale (`tailscale serve` only, **never `funnel`**).
 6. **Off-site backup:** on (Google Drive folder "AI Company OS backups"); restore drill passed 15/15 tables.
 7. **Paid OpenAI: off** (`LIVE_PROVIDERS=anthropic,claude-code` on the PC since 2026-12-08 10:43); Strategy answers
@@ -30,20 +32,19 @@ open PRs, the project threads, `/ops` on the PC): notes go stale within hours.
 1. `git pull` on `main`; in `services/api`: `uv sync --locked`, then `uv run alembic upgrade head` (adds migration 0008).
 2. Restart worker, API and scheduler one at a time.
 3. When the founder hands over the values, add to `.env` (never in chat or the repo): `SHOPIFY_SHOP`,
-   `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` (read-only app); `N8N_BASE_URL`, `N8N_API_KEY` (scopes
-   `workflow:list`, `workflow:read`, `execution:list`, `execution:read`); optional `N8N_WEBHOOK_SECRET`.
-   Keep `STORE_WRITES_ENABLED=false`. Restart API and worker, then check `/ops` shows Shopify and n8n as connected.
+   `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` (one app, read and write); `N8N_BASE_URL`, `N8N_API_KEY` (read and
+   write scopes); optional `N8N_WEBHOOK_SECRET`. Remove any `STORE_WRITES_ENABLED=false` line (writes are on by
+   default through the gates) and any old `SHOPIFY_WRITE_CLIENT_ID` / `_SECRET` lines. Restart API and worker, then check `/ops` shows Shopify and n8n as connected.
 4. Run brain-sync (`uv run python -m app.cli brain-sync` in `services/api`).
 
 ### Founder steps (when they want)
 - Step-by-step page for the keys: `docs/SHOPIFY_N8N_KEYS.md`; the Codex brief that guides the founder through it:
   `docs/CODEX_TASK_SHOPIFY_N8N_KEYS.md` (2026-12-08).
-- Make the read-only Shopify Dev Dashboard app (read_products, read_inventory, read_orders), install it on the store,
-  and give the Client ID and secret to the PC session.
-- Make the n8n API key with the four scopes above and give it to the PC session.
+- Make the Shopify Dev Dashboard app with read and write scopes (read_/write_ products, inventory, orders), install it
+  on the store, and put the Client ID and secret into the PC's `.env`.
+- Make the n8n API key with read and write scopes and put it into the PC's `.env`.
 - Switch on the schedules `shopify-refresh`, `n8n-refresh` and `tressair-weekly` (Operations > Schedules).
 - To let the system start allowed n8n workflows (7.4): add `n8n` to `LIVE_PROVIDERS` and allow a workflow on the page; none is allowed yet.
-- Later, only on their go: the separate Shopify write app and switching store writes on.
 
 ### On hold or off until the founder says so
 - Paid OpenAI for the Strategy agent. `weekly-lessons` schedule, `pr.merged` rule, cheap/private model routes, local Ollama.
