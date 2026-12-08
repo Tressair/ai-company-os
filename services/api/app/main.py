@@ -146,6 +146,13 @@ def get_analytics(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_d
     return analytics.summary(db, days)
 
 
+@app.get("/analytics/memory")
+def get_memory_activity(days: int = Query(7, ge=1, le=90), limit: int = Query(30, ge=1, le=200),
+                        db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.8: memory activity (notes written, proposals approved or rejected, syncs, failures)."""
+    return analytics.memory_activity(db, days, limit)
+
+
 def _project(db: Session, key: str) -> Project:
     p = db.scalar(select(Project).where(Project.key == key))
     if p is None:
@@ -241,6 +248,36 @@ def set_agent_permissions(key: str, body: schemas.AgentPermissionsIn, db: Sessio
     record(db, actor, "agent.permissions_changed", f"agent:{key}", {"old": old, "new": actions})
     db.commit()
     return agent
+
+
+@app.get("/agents/{key}/routes")
+def get_agent_routes(key: str, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.7: the agent's extra model routes (cheap, private) and the latest routing decisions."""
+    from . import routing
+    if db.scalar(select(Agent).where(Agent.key == key)) is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    recent = db.scalars(select(AuditLog).where(AuditLog.action == "model.routed", AuditLog.target == f"agent:{key}")
+                        .order_by(AuditLog.id.desc()).limit(20))
+    return {"routes": routing.routes(db, key),
+            "decisions": [{"at": a.ts.isoformat(), **(a.details or {})} for a in recent]}
+
+
+@app.put("/agents/{key}/routes")
+def set_agent_routes(key: str, body: schemas.AgentRoutesIn, db: Session = Depends(get_db),
+                     actor: str = Depends(require_founder)):
+    """Set an agent's extra routes: {"cheap": {"provider", "model_id"} | null, "private": ... | null}.
+    Models need a price (so the caps apply); `local` is accepted for `private` only and is not used until
+    a local model is installed. Founder only; audited."""
+    from . import routing
+    agent = db.scalar(select(Agent).where(Agent.key == key))
+    if agent is None:
+        raise HTTPException(404, f"agent '{key}' not found")
+    if agent.model_provider not in routing.ROUTABLE and body.model_dump(exclude_none=True):
+        raise HTTPException(422, f"'{key}' runs on {agent.model_provider}, a tool runner; it keeps its own model")
+    try:
+        return {"routes": routing.set_routes(db, key, body.model_dump(exclude_none=True), actor)}
+    except routing.RouteError as e:
+        raise HTTPException(422, str(e))
 
 
 @app.get("/system")

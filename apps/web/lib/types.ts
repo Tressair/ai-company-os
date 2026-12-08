@@ -173,6 +173,8 @@ export interface OpsAgent {
   actions: string[];
   paused: boolean;
   pause: { reason: string; since: string; by: string } | null;
+  model_id?: string;
+  routes?: Record<string, { provider: string; model_id: string }>;
 }
 
 export interface Analytics {
@@ -189,6 +191,13 @@ export interface Analytics {
     calls: number;
     by_provider: { provider: string; calls: number; input_tokens: number; output_tokens: number; cost_usd: number }[];
     by_agent?: { agent: string; calls: number; cost_usd: number }[];
+    by_model?: ModelUsageRow[];
+  };
+  routing?: {
+    routed: number;
+    by_route: Record<string, number>;
+    by_reason: Record<string, number>;
+    recent: { at: string; agent: string; route: string; model: string; reason: string; call?: string }[];
   };
   costs: { spent_today_usd: number; spent_month_usd: number; caps: Caps; estimated: boolean };
   knowledge: {
@@ -353,4 +362,35 @@ export interface Plan {
   running_now: boolean;
   steps: PlanStep[];
   changes: { added: string[]; removed: string[]; changed: string[] } | null;
+}
+
+export interface ModelUsageRow {
+  provider: string;
+  model: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
+  agents: string[];
+}
+
+export type MemoryBucket = "written" | "proposed" | "approved" | "rejected" | "changed" | "synced" | "failed";
+
+export interface MemoryActivity {
+  generated_at: string;
+  window_days: number;
+  totals: Record<MemoryBucket, number>;
+  by_action: Record<string, number>;
+  proposals_pending: number;
+  daily: ({ day: string } & Record<MemoryBucket, number>)[];
+  recent: { id: number; at: string; actor: string; action: string; bucket: MemoryBucket; target: string; summary: string }[];
+}
+
+export interface ModelRoute { provider: string; model_id: string }
+
+export interface AgentRoutes {
+  routes: Partial<Record<"cheap" | "private", ModelRoute>>;
+  decisions: { at: string; route?: string; provider?: string; model_id?: string; reason?: string; call?: string }[];
 }

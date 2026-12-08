@@ -10,6 +10,25 @@
 - Not in this change (a later option): founder tools for departments: `GET /brain/search?department=`, and a department on `POST /knowledge` and `POST /brain/notes`.
 - Tests: `tests/test_departments.py` (8 → 15).
 
+## 2026-12-08 — Milestone 5 phase 5.8: token usage per model, model configuration, memory activity
+- **Analytics → Token usage by model**: calls, tokens in and out, cache read and write, which agents used the model, and estimated cost, for the chosen window (`api_usage.by_model` in `GET /analytics`).
+- **Analytics → Model routing**: how often the 5.7 router picked a cheap or private route (or fell back to the default) and why, with the latest decisions (`routing` in `GET /analytics`, counted from `model.routed`).
+- **Analytics → Memory activity**: notes written, lessons proposed, approvals (a proposal approved or a note made verified), rejections or refusals, other status changes (such as a downgrade), vault syncs and failures per day, plus the latest entries with a short summary (new `GET /analytics/memory?days=&limit=`, read from the `brain.*`, `knowledge.*` and `lessons.proposed` audit entries; nothing new is stored).
+- **AI Agents**: each card for an agent that calls a model directly shows its cheap and private routes and its last routing decision, and the founder can edit the routes there (same `PUT /agents/{key}/routes` rules: priced models only; `local` only for private and unused until installed; tool runners keep their own model).
+- Read-only additions, **no migration**, no model calls ($0).
+- Tests: `tests/test_usage_memory.py` (4).
+
+## 2026-12-07 — Milestone 5 phase 5.7: model routing by complexity, cost and privacy
+- New `app/routing.py`: each agent keeps its own model (the default route). The founder may add a **cheap** route and a **private** route per agent with `PUT /agents/{key}/routes`. `GET /agents/{key}/routes` shows them and the latest decisions. They are kept in one settings row, so there is **no migration**.
+- Before each model call the orchestrator picks a route, checking these in order:
+  - **privacy**: a `[private]` mark or personal-data words send the call to the private route, or it stays on the default and the decision says so;
+  - **cost**: when today's spend is at or above 80% of the daily cap, the call goes cheap;
+  - **complexity**: reviews and short steps with no code or build work go cheap. Planning is never routed for being short.
+- With no routes set, nothing changes. A route is used only if its provider is switched on (LIVE_PROVIDERS) and its model has a price, so the caps always apply. A `local` private route can be saved but is not used until a local model is installed with the founder's approval.
+- Every non-default choice is audited as `model.routed` with its reason. Operations shows each agent's model and routes.
+- Review fixes: the privacy check also reads what is actually sent (earlier results, memory, the reviewed work); a private call that has no usable private route is recorded too; tool runners (the Developer's Claude Code) are never rerouted, and routes for them are refused.
+- Tests: `tests/test_routing.py` (10).
+
 ## 2026-12-07 — Milestone 5 phase 5.6: department memory and weekly proposed lessons
 - **Department layer**: decisions, lessons and agent proposals now carry a `dept:<name>` tag (the agent's department; it is kept in the note's front matter, so **no migration**). Each agent's context gets a new memory layer with its own department's 3 latest decisions and lessons (verified or assumption, never unapproved proposals), between working memory and long-term search. `GET /knowledge?department=` filters, and `GET /knowledge/departments` counts. The Knowledge page has a department filter.
 - **Weekly proposals** (`app/lessons.py`, job `lessons.weekly`, new schedule `weekly-lessons` Fridays 18:00 Europe/Rome, **off** by default; or `POST /lessons/weekly` / the button on the Knowledge page). It looks at the last 7 days. A department with at least 2 QA reworks or failed steps gets one proposed lesson note with the evidence. An action the founder declined at least twice gets one proposed decision note. Both go to Proposals/ with a memory approval: approve makes them verified, reject moves them to Proposals/Rejected. There is no model call ($0), nothing is written as verified, and a second run in the same week proposes nothing new.

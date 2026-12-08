@@ -5,12 +5,13 @@ Everything goes through the database (tasks, messages, approvals, audit_log), so
 person can see the full history. Phase 1 runs synchronously; Phase 2 moves this into a
 LangGraph graph with checkpoints behind the same public methods.
 """
+import json
 from datetime import timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from . import brain, control, knowledge, policy
+from . import brain, control, knowledge, policy, routing
 from .adapters import ModelAdapter, NonRetryableError, get_adapter
 from .audit import record
 from .budget import Meter
@@ -87,6 +88,11 @@ def dependency_order(steps: list[dict]) -> list[dict]:
         else:
             raise ValueError("the steps depend on each other in a circle")
     return done
+
+
+def _live_providers() -> set[str] | None:
+    """Providers a route may use: the live ones in live mode; any in mock mode (the mock ignores them)."""
+    return settings.live_provider_set() if settings.model_mode == "live" else None
 
 
 class Orchestrator:
@@ -514,6 +520,11 @@ class Orchestrator:
         agents = [{"key": a.key, "name": a.name, "role": a.role, "model_provider": a.model_provider,
                    "model_id": a.model_id}
                   for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
+        director = next((a for a in agents if a["key"] == "director"), None)
+        if director is not None:  # privacy and cost only: planning is never routed for being "simple"
+            routed, _ = routing.choose(self.db, director, call="plan", kind="plan", texts=(root.description,),
+                                       live=_live_providers())
+            agents = [routed if a is director else a for a in agents]
         self.meter.bind(root.id, root.id)
         try:
             steps = self.adapter.plan(root.description, agents)
@@ -568,14 +579,19 @@ class Orchestrator:
                       "permissions": policy.allowed_actions(agent)}
         self.meter.bind(task.id, root.id)
         try:
+            # the material actually sent (earlier results, memory, the reviewed work) counts for privacy
+            material = self._work_of(by_key[task.reviews_key]) if task.kind == "review" else self._context(task, by_key)
+            agent_info, _ = routing.choose(self.db, agent_info, call=task.kind, kind=task.kind,
+                                           texts=(task.title, task.description, root.description),
+                                           private_texts=(json.dumps(material, default=str),),
+                                           live=_live_providers())
             if task.kind == "review":
-                target = by_key[task.reviews_key]
-                result = self.adapter.review(agent_info, info, self._work_of(target))
+                result = self.adapter.review(agent_info, info, material)
                 verdict = str(result.get("verdict", "")).upper()
                 if verdict not in ("PASS", "FAIL"):
                     raise ValueError(f"invalid review verdict {result.get('verdict')!r}")
             else:
-                result = self.adapter.execute(agent_info, info, self._context(task, by_key))
+                result = self.adapter.execute(agent_info, info, material)
         except NonRetryableError as e:  # budget, refusal, missing key: retrying would not help
             task.status = "todo"  # left runnable: POST /tasks/{root}/resume continues after the fix
             self._msg(task, "system", "error", f"{type(e).__name__}: {str(e)[:500]}", to_agent="founder")

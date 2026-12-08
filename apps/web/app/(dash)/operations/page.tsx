@@ -132,7 +132,12 @@ function Agents({ agents, onDone }: { agents: OpsAgent[]; onDone: () => void }) 
           <tbody>
             {agents.map((a) => (
               <tr key={a.key} className="border-t border-white/5 align-top">
-                <td className="py-2"><div className="text-white">{a.name}</div><div className="text-xs text-slate-500">{a.key} · {a.model_provider}</div></td>
+                <td className="py-2"><div className="text-white">{a.name}</div><div className="text-xs text-slate-500">{a.key} · {a.model_provider}{a.model_id ? ` ${a.model_id}` : ""}</div>
+                  {a.routes && Object.keys(a.routes).length > 0 && (
+                    <div className="text-[11px] text-cyan-200/80" title="Phase 5.7 routes: cheap for reviews, short steps or a tight daily budget; private for private material">
+                      {Object.entries(a.routes).map(([n, r]) => `${n}: ${r.provider} ${r.model_id}`).join(" · ")}
+                    </div>
+                  )}</td>
                 <td className="py-2">
                   {a.paused ? (
                     <span className="text-xs text-amber-200">Paused{a.pause?.reason ? `: ${a.pause.reason}` : ""}{a.pause?.since ? ` · ${timeAgo(a.pause.since)}` : ""}</span>
