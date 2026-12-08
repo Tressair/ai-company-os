@@ -12,7 +12,11 @@
 - Projects page: card "TRESSAIR · Shopify store (read-only)" with sales for 24 h / 7 days / 30 days, products on sale,
   low stock. Operations: integration check `shopify` (key works and is read-only), every 30 minutes, free.
 - CLI: `uv run python -m app.shopify check` and `... snapshot`.
-- No migration, no new dependency (`httpx` was already there). Tests: `tests/test_shopify.py` (8).
+- Codex review fixes: the write lock refuses the words "mutation" / "subscription" anywhere in a document (a quote in
+  a comment could hide one from the old comment/string stripping); orders and low-stock variants are read page by
+  page (up to 1,000 each), low stock is filtered to products on sale by Shopify before paging, and every sales window
+  that may miss orders is marked partial.
+- No migration, no new dependency (`httpx` was already there). Tests: `tests/test_shopify.py` (9).
 
 ## 2026-12-08 — Milestone 6 close-out: off-site drill stays due, slow Docker is not down, hosting cutover steps
 - **The off-site restore test stays due until it really runs (Codex on #64, P2):** the restore result now records `source` (`offsite` or `local`) and a separate `last_offsite_pass_at`. With the off-site copy set up, a test that fell back to the local file (off-site folder missing or still empty) no longer counts for the month: the watchdog keeps queuing it (at most daily) until a test passes on the decrypted off-site copy.

@@ -44,7 +44,7 @@ type StoreStatus = {
       total: number | null; active: number | null; draft: number | null;
       recent: { title: string; status: string; stock: number | null; price_min: string; price_max: string }[];
     };
-    low_stock?: { threshold: number; items: { product: string; variant: string | null; sku: string | null; quantity: number | null }[] };
+    low_stock?: { threshold: number; partial?: boolean; items: { product: string; variant: string | null; sku: string | null; quantity: number | null }[] };
     sales?: { last_24h: Money; last_7d: Money; last_30d: Money };
   } | null;
 };
@@ -81,7 +81,7 @@ function TressairStore() {
               <div key={label} className="rounded-xl bg-white/5 p-3">
                 <div className="text-xs text-slate-400">{label}</div>
                 <div className="text-lg text-white">{m.total} {cur}</div>
-                <div className="text-xs text-slate-400">{m.orders} order{m.orders === 1 ? "" : "s"}{m.partial ? " (first 100)" : ""}</div>
+                <div className="text-xs text-slate-400">{m.orders} order{m.orders === 1 ? "" : "s"}{m.partial ? " (more orders than shown: incomplete)" : ""}</div>
               </div>
             ))}
           </div>
@@ -90,7 +90,7 @@ function TressairStore() {
           </div>
           {s.low_stock && s.low_stock.items.length > 0 && (
             <div className="mt-3">
-              <div className="text-sm text-amber-200">Low stock (at or below {s.low_stock.threshold})</div>
+              <div className="text-sm text-amber-200">Low stock (at or below {s.low_stock.threshold}){s.low_stock.partial ? ", first 1,000 only" : ""}</div>
               <ul className="mt-1 text-sm text-slate-300">
                 {s.low_stock.items.map((i, n) => (
                   <li key={n}>{i.product}{i.variant && i.variant !== "Default Title" ? ` · ${i.variant}` : ""}: {i.quantity ?? 0}</li>

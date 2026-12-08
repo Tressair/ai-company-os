@@ -21,27 +21,35 @@ DATA = {
         {"title": "Brush", "status": "ACTIVE", "totalInventory": 2, "tracksInventory": True,
          "updatedAt": "2026-12-07T10:00:00Z",
          "priceRangeV2": {"minVariantPrice": {"amount": "12.9"}, "maxVariantPrice": {"amount": "12.9"}}}]},
-    "lowStock": {"nodes": [
-        {"sku": "B-1", "title": "Default Title", "inventoryQuantity": 2,
-         "product": {"title": "Brush", "status": "ACTIVE", "tracksInventory": True}},
-        {"sku": "A-1", "title": "Default Title", "inventoryQuantity": 0,  # archived: not a stock problem
-         "product": {"title": "Old", "status": "ARCHIVED", "tracksInventory": True}}]},
-    "orders30": {"nodes": [
-        {"createdAt": "2026-12-08T09:00:00Z", "cancelledAt": None, "displayFinancialStatus": "PAID",
-         "currentTotalPriceSet": {"shopMoney": {"amount": "27.90"}}},
-        {"createdAt": "2026-12-04T09:00:00Z", "cancelledAt": None, "displayFinancialStatus": "PAID",
-         "currentTotalPriceSet": {"shopMoney": {"amount": "10.00"}}},
-        {"createdAt": "2026-12-08T08:00:00Z", "cancelledAt": "2026-12-08T08:30:00Z", "displayFinancialStatus": "VOIDED",
-         "currentTotalPriceSet": {"shopMoney": {"amount": "99.00"}}}],
-        "pageInfo": {"hasNextPage": False}},
 }
+VARIANTS = [
+    {"sku": "B-1", "title": "Default Title", "inventoryQuantity": 2,
+     "product": {"title": "Brush", "status": "ACTIVE", "tracksInventory": True}},
+]
+ORDERS = [
+    {"createdAt": "2026-12-08T09:00:00Z", "cancelledAt": None, "currentTotalPriceSet": {"shopMoney": {"amount": "27.90"}}},
+    {"createdAt": "2026-12-08T08:00:00Z", "cancelledAt": "2026-12-08T08:30:00Z",
+     "currentTotalPriceSet": {"shopMoney": {"amount": "99.00"}}},
+    {"createdAt": "2026-12-04T09:00:00Z", "cancelledAt": None, "currentTotalPriceSet": {"shopMoney": {"amount": "10.00"}}},
+]
+
+
+def page(nodes, after, size):
+    start = int(after or 0)
+    chunk = nodes[start:start + size]
+    more = start + size < len(nodes)
+    return {"nodes": chunk, "pageInfo": {"hasNextPage": more, "endCursor": str(start + size) if more else None}}
 
 
 class Store:
     """A fake Shopify: answers the token request and GraphQL, records every request."""
 
-    def __init__(self, scope="read_products,read_inventory,read_orders", data=None, token_status=200):
-        self.scope, self.data, self.token_status, self.requests = scope, data or DATA, token_status, []
+    def __init__(self, scope="read_products,read_inventory,read_orders", token_status=200, orders=None,
+                 variants=None, page_size=100):
+        self.scope, self.token_status, self.requests = scope, token_status, []
+        self.orders = ORDERS if orders is None else orders
+        self.variants = VARIANTS if variants is None else variants
+        self.page_size = page_size
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -52,11 +60,18 @@ class Store:
             return httpx.Response(200, json={"access_token": TOKEN, "scope": self.scope, "expires_in": 86399})
         assert request.url.path == "/admin/api/2026-10/graphql.json"
         assert request.headers["X-Shopify-Access-Token"] == TOKEN
-        q = json.loads(request.content)["query"]
+        body = json.loads(request.content)
+        q, v = body["query"], body.get("variables") or {}
         if "currentAppInstallation" in q:
             return httpx.Response(200, json={"data": {"currentAppInstallation": {"accessScopes": [
                 {"handle": s} for s in self.scope.split(",")]}}})
-        return httpx.Response(200, json={"data": self.data})
+        if "query Orders" in q:
+            return httpx.Response(200, json={"data": {"orders": page(self.orders, v.get("after"), self.page_size)}})
+        if "query LowStock" in q:
+            assert "product_status:active" in v["q"]
+            return httpx.Response(200, json={"data": {"productVariants": page(self.variants, v.get("after"),
+                                                                                 self.page_size)}})
+        return httpx.Response(200, json={"data": DATA if "query Snapshot" in q else {"shop": DATA["shop"]}})
 
     def client(self):
         return httpx.Client(transport=httpx.MockTransport(self))
@@ -77,9 +92,14 @@ def test_mutations_and_subscriptions_are_refused_before_any_request(connected):
                 "MUTATION x { a }", "subscription { a }", "query { a } mutation b { c }"):
         with pytest.raises(shopify.WriteRefused):
             c.query(doc)
+    # the word hidden behind a comment that holds a quote (Codex on #79), or anywhere else, is refused too
+    with pytest.raises(shopify.WriteRefused):
+        c.query('# "\nmutation { productDelete(input: {id: "1"}) { deletedProductId } }')
+    with pytest.raises(shopify.WriteRefused):
+        c.query('query { products(query: "title:mutation") { nodes { id } } }')
     assert store.requests == []
-    # the word inside a string or a comment is not an operation
-    assert shopify.is_read_only('query { products(query: "title:mutation") { nodes { id } } } # mutation')
+    for doc in (shopify.SNAPSHOT_QUERY, shopify.ORDERS_QUERY, shopify.LOW_STOCK_QUERY):
+        assert shopify.is_read_only(doc)
 
 
 def test_key_with_any_write_scope_is_refused(connected):
@@ -117,7 +137,22 @@ def test_summary_has_sales_and_low_stock_but_no_customer_data(connected):
     assert snap["sales"]["last_7d"] == {"orders": 2, "total": "37.90"}
     assert [i["sku"] for i in snap["low_stock"]["items"]] == ["B-1"]
     assert snap["products"]["active"] == 2
-    assert "customer" not in shopify.SNAPSHOT_QUERY and "email" not in shopify.SNAPSHOT_QUERY
+    for doc in (shopify.SNAPSHOT_QUERY, shopify.ORDERS_QUERY, shopify.LOW_STOCK_QUERY):
+        assert "customer" not in doc and "email" not in doc
+
+
+def test_all_pages_are_read_and_truncated_windows_say_partial(connected, monkeypatch):
+    orders = [{"createdAt": f"2026-12-08T{11 - i // 60:02d}:{59 - i % 60:02d}:00Z", "cancelledAt": None,
+               "currentTotalPriceSet": {"shopMoney": {"amount": "1.00"}}} for i in range(5)]
+    snap = shopify.fetch_snapshot(shopify.Client(connected, http=Store(orders=orders, page_size=2).client()), NOW)
+    assert snap["sales"]["last_24h"] == {"orders": 5, "total": "5.00"}  # three pages, nothing lost
+    monkeypatch.setattr(shopify, "MAX_PAGES", 2)
+    variants = VARIANTS * 5
+    snap = shopify.fetch_snapshot(shopify.Client(connected, http=Store(orders=orders, variants=variants,
+                                                                       page_size=2).client()), NOW)
+    assert snap["sales"]["last_24h"] == {"orders": 4, "total": "4.00", "partial": True}
+    assert snap["sales"]["last_30d"]["partial"] is True
+    assert snap["low_stock"]["partial"] is True and len(snap["low_stock"]["items"]) == 4
 
 
 def test_api_shows_not_connected_then_snapshot(client, db, connected, monkeypatch):

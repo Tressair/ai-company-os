@@ -33,10 +33,10 @@ KEY = "shopify.snapshot"
 TIMEOUT = 20.0
 # A scope that only reads. Anything else (write_*, unauthenticated_write_*, ...) makes the key unusable here.
 READ_SCOPE = re.compile(r"^(read_[a-z0-9_.]+|unauthenticated_read_[a-z0-9_.]+)$")
-# A mutation or subscription anywhere in the document (comments and strings removed first).
-_WRITE_OP = re.compile(r"\b(mutation|subscription)\b", re.IGNORECASE)
-_STRINGS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
-_COMMENTS = re.compile(r"#[^\n]*")
+# The words "mutation" or "subscription" anywhere in the document, even inside a comment or a string. Strict on
+# purpose: stripping comments and strings without a full GraphQL lexer can hide a real operation (Codex on #79).
+# Our own queries never contain either word.
+_WRITE_OP = re.compile(r"(mutation|subscription)", re.IGNORECASE)
 _SHOP = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
 
 
@@ -71,8 +71,7 @@ def shop_host(settings) -> str:
 
 
 def is_read_only(document: str) -> bool:
-    cleaned = _COMMENTS.sub(" ", _STRINGS.sub('""', document))
-    return _WRITE_OP.search(cleaned) is None
+    return _WRITE_OP.search(document) is None
 
 
 def write_scopes(scopes: list[str]) -> list[str]:
@@ -153,7 +152,7 @@ class Client:
 
 
 SNAPSHOT_QUERY = """
-query Snapshot($since: String!, $low: String!) {
+query Snapshot {
   shop { name currencyCode ianaTimezone }
   productsCount { count }
   active: productsCount(query: "status:active") { count }
@@ -162,15 +161,40 @@ query Snapshot($since: String!, $low: String!) {
     nodes { title status totalInventory tracksInventory updatedAt
             priceRangeV2 { minVariantPrice { amount } maxVariantPrice { amount } } }
   }
-  lowStock: productVariants(first: 50, query: $low) {
+}
+"""
+# Only variants of products on sale, filtered by Shopify before the page limit (Codex on #79).
+LOW_STOCK_QUERY = """
+query LowStock($q: String!, $after: String) {
+  productVariants(first: 100, query: $q, after: $after) {
     nodes { sku title inventoryQuantity product { title status tracksInventory } }
-  }
-  orders30: orders(first: 100, query: $since, sortKey: CREATED_AT, reverse: true) {
-    nodes { createdAt cancelledAt displayFinancialStatus currentTotalPriceSet { shopMoney { amount } } }
-    pageInfo { hasNextPage }
+    pageInfo { hasNextPage endCursor }
   }
 }
 """
+ORDERS_QUERY = """
+query Orders($q: String!, $after: String) {
+  orders(first: 100, query: $q, after: $after, sortKey: CREATED_AT, reverse: true) {
+    nodes { createdAt cancelledAt currentTotalPriceSet { shopMoney { amount } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+MAX_PAGES = 10  # at most 1,000 orders and 1,000 low-stock variants per refresh; beyond that totals say "partial"
+
+
+def _all(client: "Client", document: str, field: str, q: str) -> tuple[list[dict], bool]:
+    """Every page of one connection (up to MAX_PAGES). Returns (nodes, more_left)."""
+    nodes: list[dict] = []
+    after = None
+    for _ in range(MAX_PAGES):
+        conn = client.query(document, {"q": q, "after": after})[field]
+        nodes += conn.get("nodes") or []
+        info = conn.get("pageInfo") or {}
+        if not info.get("hasNextPage"):
+            return nodes, False
+        after = info.get("endCursor")
+    return nodes, True
 
 
 def _money(v: Any) -> Decimal:
@@ -180,23 +204,31 @@ def _money(v: Any) -> Decimal:
         return Decimal(0)
 
 
-def summarize(data: dict, now: datetime, low_stock: int) -> dict:
-    """The store summary the dashboard shows. Only products, stock and order totals: no customer data."""
+def _at(o: dict) -> datetime:
+    return datetime.fromisoformat(o["createdAt"].replace("Z", "+00:00"))
+
+
+def summarize(data: dict, now: datetime, low_stock: int, orders: list[dict] | None = None,
+              orders_more: bool = False, variants: list[dict] | None = None, variants_more: bool = False) -> dict:
+    """The store summary the dashboard shows. Only products, stock and order totals: no customer data.
+    `orders_more` = more orders existed than were fetched: every window that reaches past the oldest fetched
+    order is marked partial."""
     shop = data.get("shop") or {}
-    orders = [o for o in (data.get("orders30") or {}).get("nodes", []) if not o.get("cancelledAt")]
-    day_ago, week_ago = now - timedelta(days=1), now - timedelta(days=7)
+    fetched = orders or []
+    oldest = min((_at(o) for o in fetched), default=now)
+    kept = [o for o in fetched if not o.get("cancelledAt")]
 
-    def total(since: datetime) -> tuple[int, str]:
-        rows = [o for o in orders if datetime.fromisoformat(o["createdAt"].replace("Z", "+00:00")) >= since]
+    def total(since: datetime) -> dict:
+        rows = [o for o in kept if _at(o) >= since]
         amount = sum((_money(o["currentTotalPriceSet"]["shopMoney"]["amount"]) for o in rows), Decimal(0))
-        return len(rows), f"{amount:.2f}"
+        out: dict = {"orders": len(rows), "total": f"{amount:.2f}"}
+        if orders_more and oldest > since:
+            out["partial"] = True
+        return out
 
-    n1, s1 = total(day_ago)
-    n7, s7 = total(week_ago)
-    n30, s30 = total(now - timedelta(days=30))
     low = [{"product": v["product"]["title"], "variant": v.get("title"), "sku": v.get("sku"),
             "quantity": v.get("inventoryQuantity")}
-           for v in (data.get("lowStock") or {}).get("nodes", [])
+           for v in (variants or [])
            if v.get("product", {}).get("status") == "ACTIVE" and v["product"].get("tracksInventory")
            and (v.get("inventoryQuantity") or 0) <= low_stock]
     return {
@@ -211,20 +243,22 @@ def summarize(data: dict, now: datetime, low_stock: int) -> dict:
                         "price_max": p["priceRangeV2"]["maxVariantPrice"]["amount"]}
                        for p in (data.get("products") or {}).get("nodes", [])][:20],
         },
-        "low_stock": {"threshold": low_stock, "items": low},
-        "sales": {"last_24h": {"orders": n1, "total": s1}, "last_7d": {"orders": n7, "total": s7},
-                  "last_30d": {"orders": n30, "total": s30,
-                               "partial": bool((data.get("orders30") or {}).get("pageInfo", {}).get("hasNextPage"))}},
+        "low_stock": {"threshold": low_stock, "items": low, **({"partial": True} if variants_more else {})},
+        "sales": {"last_24h": total(now - timedelta(days=1)), "last_7d": total(now - timedelta(days=7)),
+                  "last_30d": total(now - timedelta(days=30))},
         "fetched_at": now.isoformat(timespec="seconds"),
     }
 
 
 def fetch_snapshot(client: Client, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
-    since = f"created_at:>='{(now - timedelta(days=30)).date().isoformat()}'"
-    low = f"inventory_quantity:<={int(client.s.shopify_low_stock)}"
-    data = client.query(SNAPSHOT_QUERY, {"since": since, "low": low})
-    return summarize(data, now, int(client.s.shopify_low_stock))
+    limit = int(client.s.shopify_low_stock)
+    data = client.query(SNAPSHOT_QUERY)
+    orders, orders_more = _all(client, ORDERS_QUERY, "orders",
+                               f"created_at:>='{(now - timedelta(days=30)).date().isoformat()}'")
+    variants, variants_more = _all(client, LOW_STOCK_QUERY, "productVariants",
+                                   f"inventory_quantity:<={limit} AND product_status:active")
+    return summarize(data, now, limit, orders, orders_more, variants, variants_more)
 
 
 # ---------- kept in the database ----------
