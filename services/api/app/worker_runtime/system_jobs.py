@@ -13,6 +13,7 @@ none of them can spend money.
                  one decision note per action the founder declined repeatedly; proposals only (app/lessons.py)
 - shopify.refresh (phase 7.2) fetch the TRESSAIR store summary (read-only queries, app/shopify.py); skipped while
                  Shopify is not connected. A failure keeps the last good summary and is not retried
+- n8n.refresh    (phase 7.3) fetch the TRESSAIR workflows and their last runs from n8n (GET only, app/n8n.py)
 - backup.restore_test (phase 6.1) restore the newest nightly backup into a throwaway PostgreSQL container and
                  check it (app/backups.py); queued by the watchdog once a month. Never touches the live database
 
@@ -37,6 +38,7 @@ REVIEW_FOLLOWUP = "review.followup"
 LESSONS_WEEKLY = "lessons.weekly"
 BACKUP_RESTORE_TEST = "backup.restore_test"
 SHOPIFY_REFRESH = "shopify.refresh"
+N8N_REFRESH = "n8n.refresh"
 
 
 class SystemJobError(Exception):
@@ -158,6 +160,18 @@ def shopify_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[st
             "orders_24h": value["sales"]["last_24h"]["orders"]}
 
 
+def n8n_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from .. import n8n
+    from ..config import settings
+    if not n8n.configured(settings):
+        return {"skipped": "n8n not connected"}
+    value = n8n.refresh(db, settings)
+    if value.get("error"):
+        # The error is already stored with the snapshot; fail the job so Operations shows it.
+        raise SystemJobError(f"n8n refresh failed: {value['error']}")
+    return {**value["counts"], "failures_24h": len(value["failures_24h"])}
+
+
 def backup_restore_test(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
     from ..backups import restore_test_job
     return restore_test_job(db, payload, actor)
@@ -170,4 +184,5 @@ HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = 
     LESSONS_WEEKLY: lessons_weekly,
     BACKUP_RESTORE_TEST: backup_restore_test,
     SHOPIFY_REFRESH: shopify_refresh,
+    N8N_REFRESH: n8n_refresh,
 }

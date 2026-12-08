@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 phase 7.3: TRESSAIR automations on n8n, read-only
+- New `app/n8n.py`: reads the n8n public API with `N8N_BASE_URL` (https only) and `N8N_API_KEY` (header only). GET only:
+  `/api/v1/workflows` (TRESSAIR workflows by name filter `N8N_WORKFLOW_FILTER`, archived ones left out) and
+  `/api/v1/executions` of the last 7 days with `includeData=false` (execution data can hold customer details and is
+  never requested). Summary: on/off per workflow, last run and result, failed runs in the last 24 hours.
+- `GET /connections/tressair` now answers from the live n8n summary when n8n is connected (same shape as the exported
+  file, plus `source: n8n`, `failures_24h`; pause state is `null` because the public API cannot read it). Without n8n
+  the exported file still works. New `POST /connections/tressair/refresh`.
+- Schedule `n8n-refresh` (job `n8n.refresh`, minute 10 of every hour, **ships off**). Two integration checks: `n8n`
+  (the key works) and `n8n_workflows` (no TRESSAIR run failed in 24 h); each tells the founder once.
+- Projects page: the panel says "Live from n8n", On/Off per workflow, a "Last run failed" badge and a failure banner.
+- No migration, no new dependency. Tests: `tests/test_n8n.py` (7).
+
 ## 2026-12-08 — Milestone 7 phase 7.2: TRESSAIR in the daily routine
 - New schedule `shopify-refresh` (job `shopify.refresh`, minute 5 of every hour, Europe/Rome, **ships off**): fetches the
   read-only store summary. Skipped while Shopify is not connected; a failure keeps the last good summary.

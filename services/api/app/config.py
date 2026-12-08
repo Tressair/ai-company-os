@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     shopify_access_token: SecretStr = SecretStr("")  # alternative: an older admin-created custom app token
     shopify_api_version: str = "2026-10"
     shopify_low_stock: int = 5              # a tracked variant at or below this many is "low stock"
+    # Milestone 7.3: the TRESSAIR automations on n8n Cloud, READ-ONLY (app/n8n.py). Both empty = not connected.
+    n8n_base_url: str = ""                  # e.g. https://<name>.app.n8n.cloud (no path)
+    n8n_api_key: SecretStr = SecretStr("")
+    n8n_workflow_filter: str = "tressair"   # only workflows whose name contains this (case ignored)
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}

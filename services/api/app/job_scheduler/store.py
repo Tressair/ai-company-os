@@ -30,6 +30,8 @@ DEFAULT_SCHEDULES: tuple[Schedule, ...] = (
              enabled=False, missed_run_policy="run_once"),  # phase 5.6: Friday 18:00, proposals only
     Schedule(key="shopify-refresh", kind="shopify.refresh", cron="5 * * * *", tz="Europe/Rome",
              enabled=False, missed_run_policy="skip"),  # phase 7.2: TRESSAIR store summary, hourly, read-only
+    Schedule(key="n8n-refresh", kind="n8n.refresh", cron="10 * * * *", tz="Europe/Rome",
+             enabled=False, missed_run_policy="skip"),  # phase 7.3: TRESSAIR n8n workflows and runs, hourly, read-only
 )
 
 

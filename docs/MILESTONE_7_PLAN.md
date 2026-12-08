@@ -77,13 +77,24 @@ Local PC session (not the founder):
 3. Restart the API task. The dashboard (the founder's `next dev`) picks up the new card by itself; a `npm run serve`
    dashboard needs a restart. The card appears on Projects, and Operations shows the check "TRESSAIR store (read-only)".
 
+## Phase 7.3: the n8n API key
+
+Founder: in n8n open **Settings → n8n API → Create an API key**, label `AI Company OS (read-only)`. If your n8n plan
+lets you choose scopes, tick only `workflow:list`, `workflow:read`, `execution:list` and `execution:read` (all read-only; the lists need the `:list` scopes). Give the key to the PC session, not the chat.
+
+Local PC session:
+1. Add to `.env`: `N8N_BASE_URL=https://<name>.app.n8n.cloud` and `N8N_API_KEY=...`. Never commit `.env`.
+2. `cd services\api` → `uv run python -m app.n8n check`, then `uv run python -m app.n8n snapshot`.
+3. Restart the API task. On Operations → Schedules switch on `n8n-refresh` (hourly). The Projects page TRESSAIR
+   panel now reads n8n directly; `TRESSAIR_STATUS_FILE` is no longer needed.
+
 ## Status
 
 | # | State | PR |
 |---|---|---|
 | 7.1 | done, merged; live once the founder has made the read-only app and the PC session has set the keys | this PR |
 | 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
-| 7.3 | waits for the n8n API key (code can be built before) | |
+| 7.3 | built; live once the founder has made the n8n API key and the PC session sets it (steps below) | this PR |
 | 7.4 | after 7.3 | |
 | 7.5 | gates confirmed 2026-12-08; built switched off; live only with a separate write app | |
 | 7.6 | last | |
