@@ -9,7 +9,8 @@
   marked as data, not instructions). No customer data is in it.
 - The worker runs `shopify.refresh` by default (`WORKER_KINDS` default extended).
 - Founder confirmed the store-change gates for phase 7.5 (docs/MILESTONE_7_PLAN.md).
-- No migration, no new dependency. Tests: `tests/test_shopify.py` (+5).
+- `SHOPIFY_*`, `N8N_*` and `OFFSITE_*` variables are removed from the Developer agent's (Claude Code) environment.
+- No migration, no new dependency. Tests: `tests/test_shopify.py` (+6).
 
 ## 2026-12-08 — Milestone 7 plan; phase 7.1: TRESSAIR store on Shopify, read-only
 - New docs/MILESTONE_7_PLAN.md: TRESSAIR on Shopify and real n8n automation in six phases (read-only store, daily
