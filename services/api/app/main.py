@@ -22,6 +22,7 @@ from .orchestrator import ConflictError, Orchestrator, OrchestratorError
 app = FastAPI(title="AI Company OS — Core API", version="0.1.0")
 _bearer = HTTPBearer(auto_error=False)
 SESSION_COOKIE = "aico_session"
+VIA_DASHBOARD = "x-aico-via-dashboard"  # set by apps/web/proxy.ts on every /api request it passes on
 
 
 # ---------- sign-in ----------
@@ -40,10 +41,15 @@ def _session_valid(value: str | None) -> bool:
 
 
 def require_founder(cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
-                    session: str | None = Cookie(default=None, alias=SESSION_COOKIE)) -> str:
+                    session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+                    via_dashboard: str | None = Header(default=None, alias=VIA_DASHBOARD)) -> str:
     if not settings.founder_token:
         raise HTTPException(503, "FOUNDER_TOKEN is not configured")
-    if cred is not None and hmac.compare_digest(cred.credentials.encode(), settings.founder_token.encode()):
+    # The raw token works only for direct calls on this PC (scripts, tests). Through the dashboard (which
+    # may be reachable from other devices, phase 6.6) only the session cookie counts, so the two-step
+    # sign-in cannot be skipped by sending the token as a header. The dashboard's proxy also strips it.
+    if cred is not None and not via_dashboard and hmac.compare_digest(cred.credentials.encode(),
+                                                                       settings.founder_token.encode()):
         return "founder"
     if _session_valid(session):
         return "founder"
@@ -70,28 +76,52 @@ def _orchestrator(db: Session) -> Orchestrator:
 def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_db)):
     if not settings.founder_token:
         raise HTTPException(503, "FOUNDER_TOKEN is not configured")
+    totp_secret = settings.founder_totp_secret.get_secret_value()
+    if settings.remote_access and not totp_secret:
+        raise HTTPException(503, "remote access is on but two-step sign-in is not set up (FOUNDER_TOTP_SECRET)")
     if not hmac.compare_digest(body.token.encode(), settings.founder_token.encode()):
         record(db, "anonymous", "auth.login_failed", "dashboard", {})
         db.commit()
         time.sleep(0.5)  # slows down guessing
         raise HTTPException(401, "wrong token")
+    if totp_secret:
+        from . import totp
+        from .models import Setting
+        row = db.get(Setting, totp.LAST_KEY)
+        last = int(row.value.get("counter", -1)) if row and isinstance(row.value, dict) else None
+        counter = totp.verify(totp_secret, body.code or "", last_counter=last)
+        if counter is None:
+            record(db, "anonymous", "auth.login_failed", "dashboard", {"reason": "two-step code"})
+            db.commit()
+            time.sleep(0.5)
+            raise HTTPException(401, "two-step code missing, wrong or already used")
+        if row is None:
+            db.add(Setting(key=totp.LAST_KEY, value={"counter": counter}))
+        else:
+            row.value = {"counter": counter}
     expiry = int(time.time()) + settings.session_days * 86400
     response.set_cookie(SESSION_COOKIE, f"{expiry}.{_sign(expiry)}", max_age=settings.session_days * 86400,
-                        httponly=True, samesite="strict", secure=False, path="/")  # localhost only: no https
-    record(db, "founder", "auth.login", "dashboard", {})
+                        httponly=True, samesite="strict", secure=settings.cookie_secure, path="/")
+    record(db, "founder", "auth.login", "dashboard", {"two_step": bool(totp_secret)})
     db.commit()
     return {"signed_in": True, "expires_at": expiry}
 
 
 @app.post("/auth/logout")
 def logout(response: Response):
-    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict", secure=settings.cookie_secure)
     return {"signed_in": False}
 
 
 @app.get("/auth/me")
 def me(actor: str = Depends(require_founder)):
     return {"signed_in": True, "actor": actor}
+
+
+@app.get("/auth/options")
+def auth_options():
+    """Public: tells the sign-in page whether to ask for a two-step code. Reveals nothing secret."""
+    return {"two_step": bool(settings.founder_totp_secret.get_secret_value())}
 
 
 # ---------- live events ----------

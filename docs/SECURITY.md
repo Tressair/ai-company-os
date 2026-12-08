@@ -21,7 +21,8 @@ An approval shows: who asks, the exact action, target, cost estimate, and whethe
 ## 3. Authentication and roles
 - Phase 1 (local only): API bound to `127.0.0.1`; single founder token from `.env`.
 - Dashboard (since 2026-12-05, `127.0.0.1:3000`): the founder signs in once with the token; the API answers with a cookie `<expiry>.<HMAC-SHA256 signature>` signed with the token itself. The cookie is httpOnly (scripts cannot read it), SameSite=Strict (other sites cannot send it), and lasts 7 days. The token is never stored in the browser. Changing `FOUNDER_TOKEN` signs every browser out. Failed sign-ins are audited without the guess and slowed down. The dashboard passes `/api/*` to the API, so the API needs no cross-origin opening. The cookie is not `Secure` because there is no https on localhost; that changes with remote access in step 5.
-- Phase 3–4: login for the founder (password + TOTP 2FA, or passkey); roles `founder`, `viewer`, `agent` (service accounts). RBAC enforced in the API, not only in the UI.
+- Since Milestone 6 phase 6.6 (off until set up): two-step sign-in (`FOUNDER_TOTP_SECRET`), https-only cookie (`COOKIE_SECURE`), and `REMOTE_ACCESS` refuses sign-in without two-step codes. Through the dashboard only the session cookie counts; the raw token is stripped and refused there. docs/REMOTE_ACCESS.md.
+- Later: roles `founder`, `viewer`, `agent` (service accounts), enforced in the API, not only in the UI.
 
 ## 4. Secrets
 - Local: `.env` file (git-ignored); `.env.example` contains names only.
@@ -31,7 +32,7 @@ An approval shows: who asks, the exact action, target, cost estimate, and whethe
 
 ## 5. Network
 - Local Runner connects **outbound** to the API; the PC opens no inbound ports.
-- Phase 4: dashboard and API reachable only inside the Tailscale network (or behind Cloudflare Access). Postgres never exposed.
+- Remote access (prepared in Milestone 6 phase 6.6, off): only the dashboard, only inside the founder's Tailscale network (`tailscale serve`, never `funnel`). The API and Postgres are never served. docs/REMOTE_ACCESS.md.
 
 ## 6. Audit
 - `audit_log` is insert-only at the database level (app role has no UPDATE/DELETE).
