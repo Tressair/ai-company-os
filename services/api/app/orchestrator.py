@@ -23,6 +23,7 @@ PLAN_FIELDS = ("agent", "title", "description", "depends_on", "kind", "reviews")
 MEMORY_ACTION = "memory_note"  # approval type for an agent's proposed note (never clears an action)
 ESCALATION_ACTION = "escalation"  # a "read and decide" item for the founder: no action runs on approval itself
 ESCALATION_TTL_DAYS = 30  # an unanswered escalation just expires; the request stays blocked
+WITHDRAWN_NOTE = "request closed by the founder"  # an action approval withdrawn when its request is closed
 RUNNER_ACTION = "runner_tools"  # what a policy.denied record names when the runner itself is not allowed
 MAX_PROPOSALS = 2  # proposed notes per step
 CONTEXT_ITEM_CHARS = 12000  # full result of one earlier step passed to the next agent
@@ -224,7 +225,7 @@ class Orchestrator:
                     Task.root_id == root.id, Approval.status == "pending",
                     Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))):
                 other.status, other.decided_by, other.decided_at = "rejected", actor, utcnow()
-                other.note = "request closed by the founder"
+                other.note = WITHDRAWN_NOTE
                 if other.task.status not in ("done", "failed"):
                     other.task.status = "failed"
             self._msg(root, actor, "instruction", root.result_summary, to_agent="director")

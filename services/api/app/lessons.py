@@ -43,10 +43,19 @@ def _dept(task: Task | None) -> str:
 
 
 def collect(db: Session, since: datetime) -> dict[str, list[dict[str, Any]]]:
-    """Evidence per department since `since`: [{kind, task, request, text}]."""
+    """Evidence per department since `since`: [{kind, task, request, text}].
+
+    Closing a stuck request withdraws its other pending action approvals (rejected, note WITHDRAWN_NOTE)
+    and fails their steps. The founder decided nothing about those actions, so neither the approvals nor
+    their failed steps count as evidence."""
+    from .orchestrator import WITHDRAWN_NOTE
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    withdrawn = set(db.scalars(select(Approval.task_id).where(Approval.status == "rejected",
+                                                              Approval.note == WITHDRAWN_NOTE)))
     tasks = db.scalars(select(Task).where(Task.kind != "root", Task.updated_at >= since).order_by(Task.id))
     for t in tasks:
+        if t.id in withdrawn:
+            continue
         if t.kind == "review" and t.result_summary.startswith("FAIL"):
             work = db.scalar(select(Task).where(Task.root_id == t.root_id, Task.step_key == (t.reviews_key or ""))
                              .limit(1))
@@ -56,7 +65,8 @@ def collect(db: Session, since: datetime) -> dict[str, list[dict[str, Any]]]:
             out[_dept(t)].append({"kind": "failed step", "task": t.id, "request": t.root_id,
                                   "text": f"{t.title[:150]}: {t.result_summary[:400]}"})
     for a in db.scalars(select(Approval).where(Approval.status == "rejected", Approval.decided_at >= since,
-                                               Approval.action_type.not_in(SKIP_ACTIONS))):
+                                               Approval.action_type.not_in(SKIP_ACTIONS),
+                                               Approval.note != WITHDRAWN_NOTE)):
         out[_dept(a.task)].append({"kind": "founder rejected", "task": a.task_id, "request": a.task.root_id,
                                    "action": a.action_type,
                                    "text": f"{a.action_type} on '{a.task.title[:150]}'" + (f": {a.note[:300]}" if a.note else "")})

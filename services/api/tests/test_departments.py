@@ -107,3 +107,27 @@ def test_rejected_weekly_proposal_is_not_proposed_again_that_week(client, db):
     client.post(f"/approvals/{pending[0]['id']}/decision", json={"decision": "reject"})
     again = propose_weekly(db, "founder")
     assert again["proposed"] == [] and len(again["skipped"]) == 1
+
+
+def test_closing_stuck_requests_is_not_the_founder_declining_their_actions(client, db):
+    """Closing a stuck request withdraws its pending action approvals ("request closed by the founder") and
+    fails their steps. The founder decided nothing about those actions: no decision, no lesson from them."""
+    from app.models import Task
+    from app.orchestrator import WITHDRAWN_NOTE, Orchestrator
+    roots = [submit(client, "Deploy the site")["id"] for _ in range(2)]
+    assert len([a for a in client.get("/approvals").json() if a["action_type"] == "deploy"]) == 2
+    orch = Orchestrator(db)
+    for rid in roots:  # each request gets stuck for another reason, and the founder closes it
+        orch._block_root(db.get(Task, rid), "something else went wrong")
+    db.commit()
+    for a in client.get("/approvals").json():
+        if a["action_type"] == "escalation":
+            client.post(f"/approvals/{a['id']}/decision", json={"decision": "reject", "note": "drop it"})
+    db.expire_all()
+    withdrawn = list(db.scalars(select(Approval).where(Approval.action_type == "deploy")))
+    assert len(withdrawn) == 2 and all(a.status == "rejected" and a.note == WITHDRAWN_NOTE for a in withdrawn)
+    assert all(db.get(Task, a.task_id).status == "failed" for a in withdrawn)
+
+    out = propose_weekly(db, "founder")
+    assert out["proposed"] == [] and out["departments"] == {}
+    assert docs(db, "proposal") == []
