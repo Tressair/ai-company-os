@@ -36,6 +36,8 @@ open PRs, the project threads, `/ops` on the PC): notes go stale within hours.
 4. Run brain-sync (`uv run python -m app.cli brain-sync` in `services/api`).
 
 ### Founder steps (when they want)
+- Step-by-step page for the keys: `docs/SHOPIFY_N8N_KEYS.md`; the Codex brief that guides the founder through it:
+  `docs/CODEX_TASK_SHOPIFY_N8N_KEYS.md` (2026-12-08).
 - Make the read-only Shopify Dev Dashboard app (read_products, read_inventory, read_orders), install it on the store,
   and give the Client ID and secret to the PC session.
 - Make the n8n API key with the four scopes above and give it to the PC session.
