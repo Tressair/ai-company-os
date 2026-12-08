@@ -167,7 +167,7 @@ query Snapshot {
 LOW_STOCK_QUERY = """
 query LowStock($q: String!, $after: String) {
   productVariants(first: 100, query: $q, after: $after) {
-    nodes { sku title inventoryQuantity product { title status tracksInventory } }
+    nodes { sku title inventoryQuantity inventoryItem { tracked } product { title status } }
     pageInfo { hasNextPage endCursor }
   }
 }
@@ -229,7 +229,7 @@ def summarize(data: dict, now: datetime, low_stock: int, orders: list[dict] | No
     low = [{"product": v["product"]["title"], "variant": v.get("title"), "sku": v.get("sku"),
             "quantity": v.get("inventoryQuantity")}
            for v in (variants or [])
-           if v.get("product", {}).get("status") == "ACTIVE" and v["product"].get("tracksInventory")
+           if v.get("product", {}).get("status") == "ACTIVE" and (v.get("inventoryItem") or {}).get("tracked")
            and (v.get("inventoryQuantity") or 0) <= low_stock]
     return {
         "shop": {"name": shop.get("name"), "currency": shop.get("currencyCode"), "timezone": shop.get("ianaTimezone")},

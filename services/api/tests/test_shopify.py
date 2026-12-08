@@ -23,8 +23,11 @@ DATA = {
          "priceRangeV2": {"minVariantPrice": {"amount": "12.9"}, "maxVariantPrice": {"amount": "12.9"}}}]},
 }
 VARIANTS = [
-    {"sku": "B-1", "title": "Default Title", "inventoryQuantity": 2,
-     "product": {"title": "Brush", "status": "ACTIVE", "tracksInventory": True}},
+    {"sku": "B-1", "title": "Default Title", "inventoryQuantity": 2, "inventoryItem": {"tracked": True},
+     "product": {"title": "Brush", "status": "ACTIVE"}},
+    # an untracked variant of the same product is not a stock problem (Codex on #79)
+    {"sku": "B-2", "title": "Gift wrap", "inventoryQuantity": 0, "inventoryItem": {"tracked": False},
+     "product": {"title": "Brush", "status": "ACTIVE"}},
 ]
 ORDERS = [
     {"createdAt": "2026-12-08T09:00:00Z", "cancelledAt": None, "currentTotalPriceSet": {"shopMoney": {"amount": "27.90"}}},
@@ -147,7 +150,7 @@ def test_all_pages_are_read_and_truncated_windows_say_partial(connected, monkeyp
     snap = shopify.fetch_snapshot(shopify.Client(connected, http=Store(orders=orders, page_size=2).client()), NOW)
     assert snap["sales"]["last_24h"] == {"orders": 5, "total": "5.00"}  # three pages, nothing lost
     monkeypatch.setattr(shopify, "MAX_PAGES", 2)
-    variants = VARIANTS * 5
+    variants = VARIANTS[:1] * 5
     snap = shopify.fetch_snapshot(shopify.Client(connected, http=Store(orders=orders, variants=variants,
                                                                        page_size=2).client()), NOW)
     assert snap["sales"]["last_24h"] == {"orders": 4, "total": "4.00", "partial": True}
