@@ -106,3 +106,33 @@ def test_the_runner_starts_services_through_the_log_writer():
     runner = (Path(__file__).resolve().parents[3] / "infra/milestone5/run-service.ps1").read_text(encoding="utf-8")
     assert "'app.log_writer'" in runner and "'--log', $log" in runner
     assert "cmd.exe" not in runner.split("$psi = New-Object", 1)[1] and "/d /s /c" not in runner  # no cmd.exe redirection holding the log
+
+
+def test_a_rotation_waiting_on_a_held_copy_is_never_overwritten(tmp_path, monkeypatch):
+    """An old copy (.1) held open: the rolled-over log waits in .rotating and the next roll-over finishes it first,
+    instead of moving the live log over it (Codex on #87)."""
+    d = tmp_path / "logs"
+    d.mkdir()
+    path = d / "api.log"
+    (d / "api.log.1").write_bytes(b"oldest\n")
+    real_replace = os.replace
+    held = {"on": True}
+
+    def replace(src, dst):
+        if held["on"] and Path(src).name == "api.log.1":
+            raise PermissionError(32, "being used by another process")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(lw.os, "replace", replace)
+    log = lw.RotatingLog(path, max_bytes=100)
+    log.write(b"a" * 120)  # rolls over: waits in .rotating
+    assert (d / "api.log.rotating").read_bytes() == b"a" * 120 and path.stat().st_size == 0
+    log.write(b"b" * 120)  # would roll over again: must not replace the waiting one
+    assert (d / "api.log.rotating").read_bytes() == b"a" * 120 and path.read_bytes() == b"b" * 120
+    held["on"] = False
+    log.write(b"c" * 20)  # the retry: the waiting one goes to .1 first, then the live log
+    log.close()
+    assert (d / "api.log.3").read_bytes() == b"oldest\n"
+    assert (d / "api.log.2").read_bytes() == b"a" * 120
+    assert (d / "api.log.1").read_bytes() == b"b" * 120 + b"c" * 20
+    assert not (d / "api.log.rotating").exists() and path.stat().st_size == 0

@@ -90,27 +90,37 @@ class RotatingLog:
 
     def rotate(self) -> bool:
         """Move the log to .1 (older copies up one, the oldest goes) and start a new one. If the log cannot be
-        moved now (another program holds it open), keep writing to it and try again a little later."""
+        moved now (another program holds it open), keep writing to it and try again a little later.
+
+        The log goes to `<name>.log.rotating` first. If an old copy is held open, so the copies cannot move up,
+        it stays there; the next rotation finishes that one first and never moves the live log over it."""
         self._close()
         moving = self.path.with_name(self.path.name + ".rotating")
         try:
+            if moving.exists() and not self._finish(moving):
+                raise OSError("an earlier rotation is still waiting for its copies to move")
             os.replace(self.path, moving)
         except OSError:
             self._open()
             self.limit = self.size + max(self.max_bytes // 10, 1)  # retry after a tenth more, not every line
             return False
+        self._finish(moving)  # if this fails the text waits in .rotating (finished on the next rotation)
+        self.rotations += 1
+        self.limit = self.max_bytes
+        self._open()
+        return True
+
+    def _finish(self, moving: Path) -> bool:
+        """Move the copies up one (the oldest goes) and `moving` to .1. False when a copy is held open."""
         try:
             for i in range(self.copies, 1, -1):
                 older = self.path.with_name(f"{self.path.name}.{i - 1}")
                 if older.exists():
                     os.replace(older, self.path.with_name(f"{self.path.name}.{i}"))
             os.replace(moving, self.path.with_name(f"{self.path.name}.1"))
+            return True
         except OSError:
-            pass  # a copy is held open somewhere: the text stays in .rotating rather than being lost
-        self.rotations += 1
-        self.limit = self.max_bytes
-        self._open()
-        return True
+            return False
 
     def close(self) -> None:
         self._close()

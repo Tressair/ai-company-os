@@ -9,7 +9,7 @@
 - `ops_history.rotate_logs()` opens a log for writing before touching it. A log it cannot empty (held by cmd.exe's
   redirection, the services started before this change) is skipped and reported (`{"rotated", "skipped"}` and a
   warning), instead of being copied to `.1` on every watchdog run and pushing the same text to `.2` and `.3`.
-- Tests: `tests/test_log_writer.py` (9), `tests/test_ops_history.py` (+2, one with a real Windows share-mode lock).
+- Tests: `tests/test_log_writer.py` (10), `tests/test_ops_history.py` (+2, one with a real Windows share-mode lock).
 - On the PC: takes effect when API, worker and scheduler are restarted (one at a time).
 
 ## 2026-12-08 — Milestone 7 phase 7.6: TRESSAIR research workflows, weekly note; Milestone 7 closed in code
