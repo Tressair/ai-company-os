@@ -3,7 +3,7 @@
 ## 2026-12-08 — Milestone 5 phase 5.8: token usage per model, model configuration, memory activity
 - **Analytics → Token usage by model**: calls, tokens in and out, cache read and write, which agents used the model, and estimated cost, for the chosen window (`api_usage.by_model` in `GET /analytics`).
 - **Analytics → Model routing**: how often the 5.7 router picked a cheap or private route (or fell back to the default) and why, with the latest decisions (`routing` in `GET /analytics`, counted from `model.routed`).
-- **Analytics → Memory activity**: notes written, lessons proposed, proposals approved, rejected or refused, vault syncs and failures per day, plus the latest entries with a short summary (new `GET /analytics/memory?days=&limit=`, read from the `brain.*`, `knowledge.*` and `lessons.proposed` audit entries; nothing new is stored).
+- **Analytics → Memory activity**: notes written, lessons proposed, approvals (a proposal approved or a note made verified), rejections or refusals, other status changes (such as a downgrade), vault syncs and failures per day, plus the latest entries with a short summary (new `GET /analytics/memory?days=&limit=`, read from the `brain.*`, `knowledge.*` and `lessons.proposed` audit entries; nothing new is stored).
 - **AI Agents**: each card for an agent that calls a model directly shows its cheap and private routes and its last routing decision, and the founder can edit the routes there (same `PUT /agents/{key}/routes` rules: priced models only; `local` only for private and unused until installed; tool runners keep their own model).
 - Read-only additions, **no migration**, no model calls ($0).
 - Tests: `tests/test_usage_memory.py` (4).

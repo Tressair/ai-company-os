@@ -36,16 +36,19 @@ def test_routing_decisions_are_counted_with_reasons(db):
 def test_memory_activity_counts_buckets_and_lists_recent(db):
     record(db, "agent:dev", "brain.note_written", "knowledge:1", {"path": "Notes/a.md", "kind": "note"})
     record(db, "founder", "brain.proposal_approved", "knowledge:1", {"from": "Proposals/a.md", "to": "Notes/a.md"})
+    record(db, "founder", "knowledge.status_changed", "knowledge:2", {"old": "assumption", "new": "verified"})
+    record(db, "founder", "knowledge.status_changed", "knowledge:3", {"old": "verified", "new": "assumption"})
     record(db, "system", "brain.synced", "brain", {"added": 2, "updated": 1})
     record(db, "system", "brain.sync_failed", "brain", {"error": "vault missing"})
     record(db, "system", "task.completed", "task:1", {})  # not memory
     db.commit()
     m = analytics.memory_activity(db, 7)
-    assert m["totals"]["written"] == 1 and m["totals"]["approved"] == 1
+    assert m["totals"]["written"] == 1 and m["totals"]["approved"] == 2  # proposal + upgrade to verified
+    assert m["totals"]["changed"] == 1  # a downgrade is not an approval
     assert m["totals"]["synced"] == 1 and m["totals"]["failed"] == 1
     assert sum(d["written"] for d in m["daily"]) == 1 and len(m["daily"]) == 7
     assert [e["action"] for e in m["recent"]][:2] == ["brain.sync_failed", "brain.synced"]
-    assert "added: 2" in m["recent"][1]["summary"] and "path: Notes/a.md" in m["recent"][3]["summary"]
+    assert "added: 2" in m["recent"][1]["summary"] and "path: Notes/a.md" in m["recent"][5]["summary"]
     assert all(e["action"] != "task.completed" for e in m["recent"])
 
 

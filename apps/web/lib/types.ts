@@ -376,7 +376,7 @@ export interface ModelUsageRow {
   agents: string[];
 }
 
-export type MemoryBucket = "written" | "proposed" | "approved" | "rejected" | "synced" | "failed";
+export type MemoryBucket = "written" | "proposed" | "approved" | "rejected" | "changed" | "synced" | "failed";
 
 export interface MemoryActivity {
   generated_at: string;

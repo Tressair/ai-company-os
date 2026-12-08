@@ -207,6 +207,7 @@ const MEMORY_BUCKETS: { key: MemoryBucket; label: string; cls: string }[] = [
   { key: "proposed", label: "lessons proposed", cls: "bg-violet-400/80" },
   { key: "approved", label: "approved", cls: "bg-emerald-400/80" },
   { key: "rejected", label: "rejected or refused", cls: "bg-amber-400/80" },
+  { key: "changed", label: "other status changes", cls: "bg-slate-400/80" },
   { key: "synced", label: "vault syncs", cls: "bg-blue-500/80" },
   { key: "failed", label: "failures", cls: "bg-rose-400/80" },
 ];

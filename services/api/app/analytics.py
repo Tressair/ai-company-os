@@ -158,13 +158,22 @@ def routing_summary(db: Session, since: datetime) -> dict:
 MEMORY_ACTIONS = {
     # action -> daily-series bucket
     "brain.note_written": "written", "knowledge.created": "written",
-    "brain.proposal_approved": "approved", "knowledge.status_changed": "approved",
+    "brain.proposal_approved": "approved", "knowledge.status_changed": "changed",  # see _bucket
     "brain.proposal_rejected": "rejected", "brain.proposal_refused": "rejected",
     "brain.synced": "synced", "knowledge.docs_loaded": "synced",
     "brain.sync_failed": "failed", "brain.write_failed": "failed",
     "lessons.proposed": "proposed",
 }
-BUCKETS = ("written", "proposed", "approved", "rejected", "synced", "failed")
+BUCKETS = ("written", "proposed", "approved", "rejected", "changed", "synced", "failed")
+
+
+def _bucket(action: str, details: dict | None) -> str:
+    """A status change counts as an approval only when it makes a note verified; a downgrade or a
+    no-op request is a plain status change."""
+    if action == "knowledge.status_changed":
+        d = details or {}
+        return "approved" if d.get("new") == "verified" and d.get("old") != "verified" else "changed"
+    return MEMORY_ACTIONS[action]
 DETAIL_KEYS = ("path", "kind", "status", "from", "to", "old", "new", "title", "reason", "error", "request",
                "department", "scope")
 
@@ -190,20 +199,20 @@ def memory_activity(db: Session, days: int = 7, limit: int = 30) -> dict:
         AuditLog.action.in_(actions), AuditLog.ts >= since).group_by(AuditLog.action)).all())
     day_keys = [(since + timedelta(days=i)).date().isoformat() for i in range(days)]
     series = {d: {"day": d, **{b: 0 for b in BUCKETS}} for d in day_keys}
-    for action, ts in db.execute(select(AuditLog.action, AuditLog.ts).where(
+    totals = {b: 0 for b in BUCKETS}
+    for action, ts, details in db.execute(select(AuditLog.action, AuditLog.ts, AuditLog.details).where(
             AuditLog.action.in_(actions), AuditLog.ts >= since)):
+        b = _bucket(action, details)
+        totals[b] += 1
         k = _utc(ts).date().isoformat()
         if k in series:
-            series[k][MEMORY_ACTIONS[action]] += 1
+            series[k][b] += 1
     recent = db.scalars(select(AuditLog).where(AuditLog.action.in_(actions), AuditLog.ts >= since)
                         .order_by(AuditLog.id.desc()).limit(limit)).all()
     pending = db.scalar(select(func.count()).select_from(Approval).where(
         Approval.status == "pending", Approval.action_type == "memory_note")) or 0
-    totals = {b: 0 for b in BUCKETS}
-    for action, n in counts.items():
-        totals[MEMORY_ACTIONS[action]] += n
     return {"generated_at": now.isoformat(), "window_days": days, "totals": totals, "by_action": counts,
             "proposals_pending": pending, "daily": list(series.values()),
             "recent": [{"id": a.id, "at": _utc(a.ts).isoformat(timespec="seconds"), "actor": a.actor,
-                        "action": a.action, "bucket": MEMORY_ACTIONS[a.action], "target": a.target,
+                        "action": a.action, "bucket": _bucket(a.action, a.details), "target": a.target,
                         "summary": _summary_of(a.details)} for a in recent]}
