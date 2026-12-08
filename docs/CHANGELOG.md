@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Integration health checks the agents' GitHub token and warns before it expires
+- Two new checks in `app/integration_health.py` (run by the watchdog every 30 minutes, free): **`github_token`**: GitHub accepts `GITHUB_TOKEN` (`GET /rate_limit`, which does not count against the rate limit) and it reaches every project's repository (`GET /repos/<owner/name>`, from the projects table); **`github_token_expiry`**: the expiry date GitHub sends with every answer (`github-authentication-token-expiration`), failing 14 days before it (`TOKEN_WARN_DAYS`). Each tells the founder once, with the fix (a new token with the same settings in `.env`, then a worker restart). Two separate checks, so the founder hears once two weeks ahead and again if the token is actually refused.
+- While `GITHUB_TOKEN` is set, `github_login` (the founder's own `gh` sign-in) is skipped: the agents no longer use it, so its expiry would be a false alarm. Without the token nothing changes.
+- The token only goes to `api.github.com`, in a header; results keep the status and the date, never the token.
+- Operations → Integrations shows them as "GitHub agent token" and "GitHub token expiry".
+- No migration, no new dependency, no model call. Tests: `tests/test_integration_health.py` (9 → 15).
+
 ## 2026-12-08 — Milestone 6 phase 6.6: remote access prepared (switched off)
 - **Two-step sign-in** (`app/totp.py`, RFC 6238, standard library only): with `FOUNDER_TOTP_SECRET` set, the dashboard sign-in needs the founder token and a 6-digit authenticator code; a code works once (last step kept in the settings row `auth.totp_last`); wrong codes audited without the code and slowed. Public `GET /auth/options` tells the sign-in page whether to ask for the code. `python -m app.totp setup | now`.
 - `COOKIE_SECURE=true`: the session cookie is https-only (sign-in and sign-out).

@@ -229,7 +229,9 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    only after the install approval.
 3. **Plan step C5: done 2026-12-08.** Fine-grained token `ai-company-os agents` for `Tressair/ai-company-demo` only
    (Contents + Pull requests read and write; expires 2027-03-08) in the PC's `.env` as `GITHUB_TOKEN`; the agents'
-   `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08.
+   `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08: the watchdog's
+   integration check warns the founder 14 days ahead (`github_token_expiry`), and `github_token` fails when GitHub
+   refuses it or a project's repository is not on it.
 4. Milestone 6 (operational readiness, directive v3) started 2026-12-08 on the founder's go: plan and status in
    docs/MILESTONE_6_PLAN.md, phases 6.1–6.7, one PR each. 6.1 (backup health, watchdog redoes a missed backup,
    automatic monthly restore test; no migration) is in #63; after merge the local PC session pulls `main` and restarts

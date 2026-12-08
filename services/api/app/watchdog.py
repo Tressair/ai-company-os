@@ -19,7 +19,7 @@ What it checks, and the repair for each:
 
 A restore test that failed is not repaired: the founder is told once per failed test.
 Every 30 minutes it also runs the free integration checks (app/integration_health.py: Docker, sandbox image,
-vault, GitHub sign-in and reach, model keys, Claude Code, Ollama) and tells the founder once when one starts
+vault, GitHub sign-in or the agents' token and its expiry, reach, model keys, Claude Code, Ollama) and tells the founder once when one starts
 failing, with the fix.
 
 A part that started (or was restarted) less than `STARTUP_GRACE` ago is left alone while it is running:
@@ -406,7 +406,8 @@ class WindowsActions:
             with self._sf() as db:
                 if not ih.due(ih.state(db), now):
                     return []
-                value = ih.store(db, ih.run_checks(settings, run=self._run), now)
+                value = ih.store(db, ih.run_checks(settings, run=self._run, repos=ih.project_repos(db), now=now),
+                                 now)
             return [dict(f, fix=ih.FIX.get(f["name"], "")) for f in ih.newly_failing(value) if f["name"] != "docker"]
         except Exception:  # noqa: BLE001 - a check must never stop the watchdog
             return []

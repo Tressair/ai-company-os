@@ -7,7 +7,9 @@ Each check is free (no model call, no paid request) and has a short timeout:
 | docker | `docker info` | always (PostgreSQL, the test sandbox and the restore test need it) |
 | testrunner_image | `docker image inspect <TESTRUNNER_IMAGE>` | the test runner is on |
 | vault | the Company-Brain folder exists and holds notes | always |
-| github_login | `gh auth status` (the Developer agent's pushes and draft PRs) | always (skipped if `gh` is not installed) |
+| github_login | `gh auth status` (the founder's own sign-in, used for the agents' pushes and draft PRs without a token) | no `GITHUB_TOKEN` (skipped if `gh` is not installed) |
+| github_token | GitHub accepts the agents' fine-grained token (`GET /rate_limit`) and it reaches every project's repository (`GET /repos/<owner/name>`) | `GITHUB_TOKEN` is set |
+| github_token_expiry | the expiry date GitHub gives for that token: fails `TOKEN_WARN_DAYS` (14) days before it | `GITHUB_TOKEN` is set and GitHub gives a date |
 | github_remote | `git ls-remote origin` in the project checkout (merge watch, review follow-ups) | always |
 | anthropic / openai | list the models with the key (free endpoint): proves the key is valid | that provider is live |
 | claude_code | `claude --version` | `claude-code` is live |
@@ -27,12 +29,15 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 KEY = "integrations.health"
 INTERVAL = timedelta(minutes=30)
+TOKEN_WARN_DAYS = 14  # the agents' GitHub token: warn this many days before it expires
+GITHUB_API = "https://api.github.com"
 
 # What the founder (or the PC session) does when a check fails. Plain words: this text reaches the pop-up.
 FIX = {
@@ -40,6 +45,11 @@ FIX = {
     "testrunner_image": "The sandbox image for agent tests is missing: rebuild it (infra/testrunner, see README).",
     "vault": "The Obsidian vault folder is missing or empty: check Company-Brain on the PC.",
     "github_login": "The GitHub sign-in on the PC expired: run `gh auth login` (or set up the fine-grained token).",
+    "github_token": "GitHub refused the agents' token, or it cannot reach a project's repository: make a new "
+                    "fine-grained token with the same settings and every project repository (docs/SECURITY.md), put it "
+                    "in .env as GITHUB_TOKEN and restart the worker.",
+    "github_token_expiry": "The agents' GitHub token expires soon: make a new fine-grained token with the same settings "
+                           "(docs/SECURITY.md), put it in .env as GITHUB_TOKEN and restart the worker.",
     "github_remote": "GitHub cannot be reached from the PC (internet down?). Merge watch waits until it is back.",
     "anthropic": "The Anthropic API key was refused: create a new key and put it in .env.",
     "openai": "The OpenAI API key was refused: create a new key and put it in .env.",
@@ -49,6 +59,7 @@ FIX = {
 
 Runner = Callable[..., subprocess.CompletedProcess]
 Http = Callable[[str, dict[str, str]], int]  # url, headers -> HTTP status (0 = no answer)
+Fetch = Callable[[str, dict[str, str]], tuple[int, dict[str, str]]]  # url, headers -> (status, lower-case headers)
 
 
 def http_status(url: str, headers: dict[str, str]) -> int:
@@ -60,6 +71,69 @@ def http_status(url: str, headers: dict[str, str]) -> int:
         return e.code
     except Exception:  # noqa: BLE001 - no answer at all
         return 0
+
+
+def http_fetch(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+    """Like http_status, plus the response headers (lower-case names). Never the body."""
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - fixed https URL below
+            return r.status, {k.lower(): v for k, v in r.headers.items()}
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in (e.headers.items() if e.headers else [])}
+    except Exception:  # noqa: BLE001 - no answer at all
+        return 0, {}
+
+
+def token_expiry(value: str | None) -> datetime | None:
+    """GitHub's `github-authentication-token-expiration` header, e.g. "2027-03-08 03:10:29 UTC"."""
+    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z"):
+        try:
+            d = datetime.strptime((value or "").strip(), fmt)
+        except ValueError:
+            continue
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    return None
+
+
+def project_repos(db) -> list[str]:
+    """The GitHub repositories ("owner/name") the Developer works in: every project that has one."""
+    from sqlalchemy import select
+
+    from .models import Project
+    return sorted({r.strip() for r in db.scalars(select(Project.repo)).all() if r and r.strip()})
+
+
+def _github_token_checks(token: str, repos: Iterable[str], fetch: Fetch,
+                         now: datetime) -> list[tuple[str, bool | None, str]]:
+    """The agents' token: accepted, reaches every project repository, and not about to expire.
+    The token only goes to api.github.com, in a header; it never appears in a result."""
+    h = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ai-company-os-health"}
+    code, headers = fetch(f"{GITHUB_API}/rate_limit", h)  # free, does not count against the rate limit
+    if code != 200:
+        why = ("token refused (HTTP %d): expired or revoked" % code if code in (401, 403)
+               else "no answer (internet down?)" if code == 0 else f"HTTP {code}")
+        return [("github_token", False, why), ("github_token_expiry", None, "token not accepted")]
+    repos = list(repos)
+    missing = []
+    for repo in repos:
+        c, _ = fetch(f"{GITHUB_API}/repos/{urllib.parse.quote(repo, safe='/')}", h)
+        if c != 200:
+            missing.append(f"{repo} (HTTP {c})" if c else f"{repo} (no answer)")
+    if missing:
+        out = [("github_token", False, "cannot reach " + ", ".join(missing))]
+    else:
+        n = len(repos)
+        out = [("github_token", True, f"ok, reaches {n} project repositor{'y' if n == 1 else 'ies'}" if n else "ok")]
+    expires = token_expiry(headers.get("github-authentication-token-expiration"))
+    if expires is None:
+        out.append(("github_token_expiry", None, "GitHub gives no expiry date"))
+    else:
+        left = expires - now
+        when = f"expires {expires:%Y-%m-%d} (in {max(left.days, 0)} days)"
+        out.append(("github_token_expiry", left >= timedelta(days=TOKEN_WARN_DAYS), when))
+    return out
 
 
 def _cmd(run: Runner, args: list[str], timeout: int = 20, cwd: str | None = None) -> tuple[bool, str]:
@@ -85,8 +159,10 @@ def _http_check(http: Http, url: str, headers: dict[str, str]) -> tuple[bool, st
 
 
 def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
-               which: Callable[[str], str | None] = shutil.which) -> list[dict[str, Any]]:
-    """Every check, in a fixed order. ok None = not relevant here (skipped), with the reason."""
+               which: Callable[[str], str | None] = shutil.which, fetch: Fetch = http_fetch,
+               repos: Iterable[str] = (), now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every check, in a fixed order. ok None = not relevant here (skipped), with the reason.
+    `repos`: the project repositories the agents' token must reach (project_repos)."""
     out: list[dict[str, Any]] = []
 
     def add(name: str, ok: bool | None, detail: str) -> None:
@@ -103,10 +179,20 @@ def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
     vault = settings.brain_dir
     has_notes = vault.is_dir() and next(vault.rglob("*.md"), None) is not None
     add("vault", has_notes, "ok" if has_notes else f"{vault} missing or has no notes")
-    if which("gh"):
+    secret = getattr(settings, "github_token", None)
+    token = secret.get_secret_value().strip() if secret is not None else ""
+    if token:  # the agents' git and gh use only the token (app/gitflow.py): the founder's login is not used
+        add("github_login", None, "not used: the agents use GITHUB_TOKEN")
+    elif which("gh"):
         add("github_login", *_cmd(run, ["gh", "auth", "status", "--hostname", "github.com"], timeout=30))
     else:
         add("github_login", None, "gh not installed")
+    if token:
+        for name, ok, detail in _github_token_checks(token, repos, fetch, now or datetime.now(timezone.utc)):
+            add(name, ok, detail)
+    else:
+        add("github_token", None, "not set: the agents use the founder's own gh login")
+        add("github_token_expiry", None, "no token")
     if which("git") and (settings.events_repo_dir / ".git").exists():
         add("github_remote", *_cmd(run, ["git", "ls-remote", "--heads", "origin", settings.events_repo_branch],
                                    timeout=30, cwd=str(settings.events_repo_dir)))
@@ -185,7 +271,14 @@ def alerts(value: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 def main(argv: list[str] | None = None) -> int:
     from .config import settings
-    results = run_checks(settings)
+    repos: list[str] = []
+    try:
+        from .db import SessionLocal
+        with SessionLocal() as db:
+            repos = project_repos(db)
+    except Exception:  # noqa: BLE001 - without the database the token is still checked, just not per repository
+        pass
+    results = run_checks(settings, repos=repos)
     print(json.dumps(results, indent=2))
     return 0 if all(r["ok"] is not False for r in results) else 1
 

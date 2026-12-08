@@ -23,7 +23,7 @@ def cfg(tmp_path, **kw):
     (repo / ".git").mkdir(parents=True, exist_ok=True)
     base = dict(testrunner_enabled=True, testrunner_image="aico-testrunner:1", brain_dir=vault, events_repo_dir=repo,
                 events_repo_branch="main", model_mode="live", anthropic_api_key=SecretStr(SECRET),
-                openai_api_key=SecretStr(""), claude_code_exe="claude")
+                openai_api_key=SecretStr(""), claude_code_exe="claude", github_token=SecretStr(""))
     base.update(kw)
     ns = SimpleNamespace(**base)
     ns.live_provider_set = lambda: set(kw.get("live", {"anthropic", "claude-code"}))
@@ -159,3 +159,104 @@ def test_docker_that_never_comes_up_is_escalated(tmp_path, monkeypatch):
     monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", tmp_path / "missing.exe")
     with pytest.raises(RuntimeError, match="not found"):
         w.repair("postgres")
+
+
+# ---------- the agents' fine-grained GitHub token (plan step C5 follow-up) ----------
+AGENT_TOKEN = "github_pat_" + "t" * 40
+DEMO = "Tressair/ai-company-demo"
+RATE = "https://api.github.com/rate_limit"
+
+
+class Fetch:
+    """GitHub API double: 200 unless told otherwise, with the token's expiry header like the real API."""
+    def __init__(self, codes=None, expiry="2027-03-08 03:10:29 UTC"):
+        self.codes, self.expiry, self.calls = codes or {}, expiry, []
+
+    def __call__(self, url, headers):
+        self.calls.append((url, headers))
+        code = self.codes.get(url, 200)
+        return code, ({"github-authentication-token-expiration": self.expiry} if self.expiry and code == 200 else {})
+
+
+def token_cfg(tmp_path):
+    return cfg(tmp_path, github_token=SecretStr(AGENT_TOKEN))
+
+
+def test_without_token_the_founders_login_is_checked(tmp_path):
+    f, run = Fetch(), Run()
+    r = by_name(ih.run_checks(cfg(tmp_path), run=run, http=lambda u, h: 200, which=which, fetch=f, repos=[DEMO]))
+    assert r["github_login"]["ok"] is True and any(c[:2] == ["gh", "auth"] for c in run.calls)
+    assert r["github_token"]["ok"] is None and r["github_token_expiry"]["ok"] is None
+    assert f.calls == []  # nothing sent to GitHub's API without a token
+
+
+def test_agent_token_is_accepted_and_reaches_every_project_repository(tmp_path):
+    f, run = Fetch(), Run()
+    results = ih.run_checks(token_cfg(tmp_path), run=run, http=lambda u, h: 200, which=which, fetch=f,
+                            repos=[DEMO], now=NOW)
+    r = by_name(results)
+    assert r["github_login"] == {"name": "github_login", "ok": None, "detail": "not used: the agents use GITHUB_TOKEN"}
+    assert not any(c[:2] == ["gh", "auth"] for c in run.calls)  # the founder's login is not checked
+    assert r["github_token"] == {"name": "github_token", "ok": True, "detail": "ok, reaches 1 project repository"}
+    assert r["github_token_expiry"]["ok"] is True and r["github_token_expiry"]["detail"] == "expires 2027-03-08 (in 89 days)"
+    assert [u for u, _ in f.calls] == [RATE, f"https://api.github.com/repos/{DEMO}"]
+    assert all(h["Authorization"] == f"Bearer {AGENT_TOKEN}" for _, h in f.calls)  # only to api.github.com, in a header
+    assert AGENT_TOKEN not in str(results)
+
+
+def test_refused_token_fails_and_skips_the_expiry(tmp_path):
+    f = Fetch(codes={RATE: 401})
+    r = by_name(ih.run_checks(token_cfg(tmp_path), run=Run(), http=lambda u, h: 200, which=which, fetch=f,
+                              repos=[DEMO], now=NOW))
+    assert r["github_token"]["ok"] is False and r["github_token"]["detail"] == "token refused (HTTP 401): expired or revoked"
+    assert r["github_token_expiry"]["ok"] is None and len(f.calls) == 1  # no repository asked once refused
+    off = by_name(ih.run_checks(token_cfg(tmp_path), run=Run(), http=lambda u, h: 200, which=which,
+                                fetch=Fetch(codes={RATE: 0}), now=NOW))
+    assert off["github_token"]["detail"] == "no answer (internet down?)"
+
+
+def test_a_project_repository_the_token_does_not_cover_fails(tmp_path):
+    other = "Tressair/new-shop"
+    f = Fetch(codes={f"https://api.github.com/repos/{other}": 404})
+    r = by_name(ih.run_checks(token_cfg(tmp_path), run=Run(), http=lambda u, h: 200, which=which, fetch=f,
+                              repos=[DEMO, other], now=NOW))
+    assert r["github_token"] == {"name": "github_token", "ok": False, "detail": f"cannot reach {other} (HTTP 404)"}
+    assert r["github_token_expiry"]["ok"] is True  # the token itself is fine
+    assert ih.alerts({"results": [r["github_token"]]})[0]["fix"].startswith("GitHub refused the agents' token")
+
+
+def test_expiry_warns_two_weeks_ahead(tmp_path):
+    def expiry(header):
+        return by_name(ih.run_checks(token_cfg(tmp_path), run=Run(), http=lambda u, h: 200, which=which,
+                                     fetch=Fetch(expiry=header), now=NOW))["github_token_expiry"]
+    soon = expiry("2026-12-20 03:10:29 UTC")
+    assert soon == {"name": "github_token_expiry", "ok": False, "detail": "expires 2026-12-20 (in 11 days)"}
+    assert expiry("2026-12-22 12:00:00 UTC")["ok"] is True  # exactly 14 days left: not yet
+    assert expiry("2026-12-22 11:59:59 +0000")["ok"] is False
+    assert expiry(None) == {"name": "github_token_expiry", "ok": None, "detail": "GitHub gives no expiry date"}
+    assert ih.token_expiry("2027-03-08 03:10:29 UTC") == datetime(2027, 3, 8, 3, 10, 29, tzinfo=timezone.utc)
+    assert ih.token_expiry("not a date") is None
+    assert ih.alerts({"results": [soon]})[0]["fix"].startswith("The agents' GitHub token expires soon")
+
+
+def test_project_repos_and_the_watchdog_passes_them(db, monkeypatch):
+    from sqlalchemy import select
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import Project
+    projects = db.scalars(select(Project).order_by(Project.id)).all()
+    for p in projects:
+        p.repo = None
+    projects[0].repo, projects[1].repo = DEMO, "  "
+    db.commit()
+    assert ih.project_repos(db) == [DEMO]
+    seen = {}
+
+    def fake_checks(settings_, **kw):
+        seen.update(kw)
+        return [{"name": "github_token_expiry", "ok": False, "detail": "expires 2026-12-20 (in 11 days)"}]
+    monkeypatch.setattr(ih, "run_checks", fake_checks)
+    actions = watchdog.WindowsActions(sessionmaker(bind=db.get_bind(), expire_on_commit=False), run=Run())
+    told = actions._integrations()
+    assert seen["repos"] == [DEMO]
+    assert told[0]["name"] == "github_token_expiry" and "expires soon" in told[0]["fix"]
