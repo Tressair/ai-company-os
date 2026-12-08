@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.7: hosting evaluated; Milestone 6 closed
+- New docs/HOSTING_OPTIONS.md: what could leave the PC and what must stay (Developer agent, Obsidian), and three priced options: keep the PC (free), an always-on mini PC at home (about $220–260 once), a small EU cloud server (Hetzner CX23/CX33, about €5.49–8.49 a month before VAT). Steps for a later move are written down.
+- **Founder decision 2026-12-08: keep the PC.** Nothing bought or rented.
+- Milestone 6 (operational readiness) is closed: 6.1 backups checked, repaired and restore-tested; 6.2 encrypted off-site copy (Google Drive); 6.3 integration health and Docker start; 6.4 health history, disk, log rotation; 6.5 security suite and free CI checks; 6.6 remote access prepared (off); 6.7 hosting.
+
 ## 2026-12-08 — Milestone 6 phase 6.6: remote access prepared (switched off)
 - **Two-step sign-in** (`app/totp.py`, RFC 6238, standard library only): with `FOUNDER_TOTP_SECRET` set, the dashboard sign-in needs the founder token and a 6-digit authenticator code; a code works once (last step kept in the settings row `auth.totp_last`); wrong codes audited without the code and slowed. Public `GET /auth/options` tells the sign-in page whether to ask for the code. `python -m app.totp setup | now`.
 - `COOKIE_SECURE=true`: the session cookie is https-only (sign-in and sign-out).

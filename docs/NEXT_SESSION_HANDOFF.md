@@ -230,15 +230,13 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
 3. **Plan step C5: done 2026-12-08.** Fine-grained token `ai-company-os agents` for `Tressair/ai-company-demo` only
    (Contents + Pull requests read and write; expires 2027-03-08) in the PC's `.env` as `GITHUB_TOKEN`; the agents'
    `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08.
-4. Milestone 6 (operational readiness, directive v3) started 2026-12-08 on the founder's go: plan and status in
-   docs/MILESTONE_6_PLAN.md, phases 6.1–6.7, one PR each. 6.1 (backup health, watchdog redoes a missed backup,
-   automatic monthly restore test; no migration) is in #63; after merge the local PC session pulls `main` and restarts
-   the worker, API and scheduler tasks (#63 merged 2026-12-08). 6.2 (encrypted off-site copy, new dependency
-   `cryptography`) is built and off by default; switching it on: docs/MILESTONE_6_PLAN.md, "Switching on the
-   off-site copy" (#64 merged; the founder chose Google Drive for desktop and finished the Drive install; the local PC
-   session sets `OFFSITE_DIR` / `OFFSITE_KEY`). 6.3 integration health + Docker Desktop start by the watchdog: #65
-   merged. 6.4 health history, disk space, log rotation: #67. 6.5 security suite + free CI checks: #68. 6.6 remote access
-   prepared and off (docs/REMOTE_ACCESS.md): next PR. Then 6.7 (cloud evaluation, close M6).
+4. **Milestone 6 (operational readiness) is closed (2026-12-08):** docs/MILESTONE_6_PLAN.md, PRs #63–#65, #67–#69 and the
+   6.7 PR. Live rollout for the local PC session: pull `main`, `uv sync --locked` (adds `cryptography`), restart API,
+   worker and scheduler tasks one at a time (the watchdog picks up its code on its next run); if `.env` sets
+   `WORKER_KINDS`, add `backup.restore_test`. Off-site copy: the founder chose Google Drive for desktop and installed it;
+   the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` (docs/MILESTONE_6_PLAN.md, "Switching on the off-site copy").
+   Remote access stays off (docs/REMOTE_ACCESS.md). Hosting: the founder chose to keep the PC (docs/HOSTING_OPTIONS.md).
+   Next: Milestone 7 (Tressé / Shopify, read-only first) when the founder says go.
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 
 Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
