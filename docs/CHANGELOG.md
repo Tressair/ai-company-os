@@ -1,9 +1,17 @@
 # Changelog
 
-## 2026-12-07 — Phase 5.5 follow-up: merge watch and free merge checklist
+## 2026-12-08 — Phase 5.5 follow-up: merge watch and free merge checklist
 - **Merge watch** (`app/merge_review.py`, run by the scheduler every tick): while the `pr.merged` rule is on, `git fetch origin main` in `EVENTS_REPO_DIR` (default: the project folder) at most every `EVENTS_GIT_INTERVAL_S` (300 s), then one `pr.merged` event per new first-parent merge commit whose message names a pull request (at most 20 per look). Before, `pr.merged` only arrived by hand. Fetch only: never pulls, checks out or changes files; no token needed for the public repository. Switching the rule on only takes a baseline (no replay); switching it off forgets it; paused: it does not look, so nothing is missed. A git or network problem is logged and never stops the schedules or the vault watcher. State: one settings row `events.merge_watch`, **no migration**.
 - **Merge checklist** (no model, $0): when the event carries the merge commit, `review.followup` first diffs the merge against its first parent and checks it for a migration, dependency changes, the job contract, safety code (policy, budget, pricing, pause), `.env.example`, a secret-looking file and code changed without tests. Always audited as `review.merged`; with findings also `review.flagged`, shown under **System alerts** on Approvals until acknowledged. A checklist problem is audited (`review.checklist_failed`) and never stops the follow-up, which is filed and parked as before.
 - Tests: `tests/test_merge_watch.py` (17, including a real git origin with a merge commit).
+
+## 2026-12-08 — Milestone 5 phase 5.8: token usage per model, model configuration, memory activity
+- **Analytics → Token usage by model**: calls, tokens in and out, cache read and write, which agents used the model, and estimated cost, for the chosen window (`api_usage.by_model` in `GET /analytics`).
+- **Analytics → Model routing**: how often the 5.7 router picked a cheap or private route (or fell back to the default) and why, with the latest decisions (`routing` in `GET /analytics`, counted from `model.routed`).
+- **Analytics → Memory activity**: notes written, lessons proposed, approvals (a proposal approved or a note made verified), rejections or refusals, other status changes (such as a downgrade), vault syncs and failures per day, plus the latest entries with a short summary (new `GET /analytics/memory?days=&limit=`, read from the `brain.*`, `knowledge.*` and `lessons.proposed` audit entries; nothing new is stored).
+- **AI Agents**: each card for an agent that calls a model directly shows its cheap and private routes and its last routing decision, and the founder can edit the routes there (same `PUT /agents/{key}/routes` rules: priced models only; `local` only for private and unused until installed; tool runners keep their own model).
+- Read-only additions, **no migration**, no model calls ($0).
+- Tests: `tests/test_usage_memory.py` (4).
 
 ## 2026-12-07 — Milestone 5 phase 5.7: model routing by complexity, cost and privacy
 - New `app/routing.py`: each agent keeps its own model (the default route). The founder may add a **cheap** route and a **private** route per agent with `PUT /agents/{key}/routes`. `GET /agents/{key}/routes` shows them and the latest decisions. They are kept in one settings row, so there is **no migration**.

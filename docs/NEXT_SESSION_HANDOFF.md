@@ -216,10 +216,10 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Phase 5.8 (usage pages: token usage per model, model configuration, memory activity), its own PR.
-   Done so far: 5.4 (#44), 5.5 (#50) and its follow-up #55 (merge watch + free merge checklist; merged once GitHub's
-   tests are green), 5.6 department memory and weekly proposed lessons (#54), 5.7 model routing (#57);
-   talk time (#41, #43, #45).
+1. Milestone 5 phases 5.3–5.8 are all merged: 5.4 (#44), 5.5 (#50) and its follow-up #55 (merge watch + free
+   merge checklist; merged once GitHub's tests are green), 5.6 department memory and weekly proposed lessons (#54),
+   5.7 model routing (#57, review fixes #58), 5.8 usage pages (#59); talk time (#41, #43, #45). What comes next
+   (Milestone 6, operational readiness under directive v3) is the founder's call.
    After #55 merges, the scheduler and worker need a restart to run it; the `pr.merged` rule stays off until the
    founder switches it on in Operations → Event rules.
 2. Live talk time needs the founder's caps; the live stack already runs its code.

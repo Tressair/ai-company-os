@@ -146,6 +146,13 @@ def get_analytics(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_d
     return analytics.summary(db, days)
 
 
+@app.get("/analytics/memory")
+def get_memory_activity(days: int = Query(7, ge=1, le=90), limit: int = Query(30, ge=1, le=200),
+                        db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Phase 5.8: memory activity (notes written, proposals approved or rejected, syncs, failures)."""
+    return analytics.memory_activity(db, days, limit)
+
+
 def _project(db: Session, key: str) -> Project:
     p = db.scalar(select(Project).where(Project.key == key))
     if p is None:
