@@ -10,8 +10,8 @@ from app.watchdog import Observation, run_once
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 
 
-def line(minutes_ago, **down):
-    ln = {"t": (NOW - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds"), "postgres": True, "api": True,
+def line(minutes_ago, at=None, **down):
+    ln = {"t": ((at or NOW) - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds"), "postgres": True, "api": True,
           "worker": True, "scheduler": True, "disk_free_gb": 100.0}
     ln.update({k: False for k in down})
     return ln
@@ -97,8 +97,10 @@ def test_watchdog_keeps_history_from_the_first_look(tmp_path, monkeypatch):
 
 
 def test_ops_and_daily_report_show_history(client, db):
-    oh.record(line(5, api=1))
-    oh.record(line(0))
+    # /ops and the daily report read the real clock, so the samples must be recent on any date.
+    now = datetime.now(timezone.utc)
+    oh.record(line(5, at=now, api=1))
+    oh.record(line(0, at=now))
     h = client.get("/ops").json()["history"]
     assert h["samples_24h"] == 2 and h["uptime_24h"]["api"] == 50.0 and "disk" in h and h["alerts"] == []
     from app.worker_runtime.system_jobs import report_daily

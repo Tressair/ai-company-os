@@ -21,16 +21,30 @@ $backupDir = Join-Path $root 'backups'
 New-Item -ItemType Directory -Force $backupDir | Out-Null
 $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
 $target = Join-Path $backupDir "aico_$stamp.dump"
+# Copied under a temporary name first and renamed only when complete: the watchdog's off-site sync,
+# the health check and the restore test all look for aico_*.dump and must never see a half-written file.
+$partial = "$target.partial"
+
+# Leftovers of a run that died half-way are never valid backups.
+Get-ChildItem $backupDir -Filter 'aico_*.dump.partial' |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } |
+    Remove-Item -Force
 
 # Custom format (-Fc) is compressed and restorable with pg_restore.
 docker exec ai-company-postgres pg_dump -U $user -d $dbName -Fc -f /tmp/backup.dump
 if ($LASTEXITCODE -ne 0) { throw "pg_dump failed (exit $LASTEXITCODE)" }
-docker cp ai-company-postgres:/tmp/backup.dump $target
-if ($LASTEXITCODE -ne 0) { throw "docker cp failed (exit $LASTEXITCODE)" }
-docker exec ai-company-postgres rm -f /tmp/backup.dump | Out-Null
-
-$size = (Get-Item $target).Length
-if ($size -lt 1024) { throw "backup looks too small ($size bytes): $target" }
+try {
+    docker cp ai-company-postgres:/tmp/backup.dump $partial
+    if ($LASTEXITCODE -ne 0) { throw "docker cp failed (exit $LASTEXITCODE)" }
+    $size = (Get-Item $partial).Length
+    if ($size -lt 1024) { throw "backup looks too small ($size bytes): $partial" }
+    Move-Item -LiteralPath $partial -Destination $target
+} catch {
+    Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+    throw
+} finally {
+    docker exec ai-company-postgres rm -f /tmp/backup.dump | Out-Null
+}
 
 Get-ChildItem $backupDir -Filter 'aico_*.dump' |
     Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
