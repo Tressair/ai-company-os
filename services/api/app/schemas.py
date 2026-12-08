@@ -308,3 +308,9 @@ class ConversationIn(BaseModel):
     first: Literal["claude", "chatgpt"] = "claude"
     claude_model: str = Field(default="", max_length=100)  # empty = claude-sonnet-5-5
     chatgpt_model: str = Field(default="", max_length=100)  # empty = OPENAI_DEFAULT_MODEL
+
+
+class N8nAllowIn(BaseModel):
+    """Milestone 7.4: put one n8n workflow on the Automation agent's allow-list."""
+    name: str = Field(min_length=1, max_length=120)
+    webhook_path: str = Field(min_length=1, max_length=140)

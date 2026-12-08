@@ -517,8 +517,11 @@ class Orchestrator:
         return False  # waiting for approvals (or nothing runnable)
 
     def _plan(self, root: Task) -> None:
+        from . import n8n_actions
+        flows = n8n_actions.for_agent(self.db)
         agents = [{"key": a.key, "name": a.name, "role": a.role, "model_provider": a.model_provider,
-                   "model_id": a.model_id}
+                   "model_id": a.model_id,
+                   **({"workflows": {k: v["name"] for k, v in flows.items()}} if a.model_provider == "n8n" else {})}
                   for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
         director = next((a for a in agents if a["key"] == "director"), None)
         if director is not None:  # privacy and cost only: planning is never routed for being "simple"
@@ -577,6 +580,9 @@ class Orchestrator:
         agent_info = {"key": agent.key, "name": agent.name, "role": agent.role,
                       "model_provider": agent.model_provider, "model_id": agent.model_id,
                       "permissions": policy.allowed_actions(agent)}
+        if agent.model_provider == "n8n":  # Milestone 7.4: the runner may call only these webhooks
+            from . import n8n_actions
+            agent_info["workflows"] = n8n_actions.for_agent(self.db)
         self.meter.bind(task.id, root.id)
         try:
             # the material actually sent (earlier results, memory, the reviewed work) counts for privacy
@@ -612,6 +618,11 @@ class Orchestrator:
         d = policy.evaluate(agent, atype)
         if d.outcome == "deny":
             self._deny(task, agent, root, atype, d.reason)
+            return False
+        from . import n8n_actions
+        refused = n8n_actions.check_step(self.db, task.action)  # Milestone 7.4: allow-listed workflows only
+        if refused:
+            self._deny(task, agent, root, atype, refused)
             return False
         if d.outcome == "allow":
             return True

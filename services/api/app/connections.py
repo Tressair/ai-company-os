@@ -136,7 +136,7 @@ TOOLS = {
     "openai": "OpenAI models through the OpenAI API",
     "claude-code": "Claude Code on this PC with your subscription: file tools only (Read, Edit, Write, Glob, Grep), "
                    "no shell, no web, no MCP servers, only inside workspaces/<project>",
-    "n8n": "n8n workflows (planned, read-only)",
+    "n8n": "n8n: runs only workflows on the founder's allow-list, each run approved first (Milestone 7.4)",
     "mock": "simulated agent (free, for tests and previews)",
 }
 
@@ -163,6 +163,9 @@ def _provider_state(provider: str) -> str:
         return "live" if settings.openai_api_key.get_secret_value() else "missing key"
     if provider == "claude-code":
         return "live" if shutil.which(settings.claude_code_exe) else "not installed"
+    if provider == "n8n":
+        from . import n8n
+        return "live" if n8n.configured(settings) else "missing key"
     return "not connected"
 
 

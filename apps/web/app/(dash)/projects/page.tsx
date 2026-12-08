@@ -126,6 +126,7 @@ type TressairSnapshot =
         last_run: string | null;
         late: boolean;
         failed?: boolean;
+        webhook?: { path: string; method: string } | null;
       }[];
     }
   | { status: "unavailable"; source: "n8n"; error: string };
@@ -134,6 +135,10 @@ function TressairStatus() {
   const { data, error, refresh } = useLiveData(() => api<TressairSnapshot>("/connections/tressair"), (e) => e.action.startsWith("n8n."));
   const act = useAction();
   const live = data && "source" in data && data.source === "n8n";
+  const allowed = useLiveData(() => api<Record<string, { name: string; webhook_path: string }>>("/n8n/allowlist"),
+    (e) => e.action.startsWith("n8n.allowlist"));
+  const allowedPaths = new Set(Object.values(allowed.data ?? {}).map((a) => a.webhook_path));
+  const keyFor = (name: string) => name.toLowerCase().replace(/^tressair\s*-\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 41) || "workflow";
   return (
     <Card title="TRESSAIR · n8n jobs" className="mt-4"
       action={<Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
@@ -190,6 +195,20 @@ function TressairStatus() {
                   <StatusBadge status={job.enabled ? "active" : "inactive"} label={job.enabled ? (live ? "On" : "Enabled") : (live ? "Off" : "Disabled")} />
                   {job.enabled && job.late && <StatusBadge status="blocked" label="Late" />}
                   {job.failed && <StatusBadge status="failed" label="Last run failed" />}
+                  {live && job.webhook?.method === "POST" && job.webhook.path && (
+                    allowedPaths.has(job.webhook.path.replace(/^\/+|\/+$/g, "")) ? (
+                      <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
+                        const key = Object.entries(allowed.data ?? {}).find(([, a]) => a.webhook_path === job.webhook!.path.replace(/^\/+|\/+$/g, ""))?.[0];
+                        if (key) await api(`/n8n/allowlist/${key}`, { method: "DELETE" });
+                        await allowed.refresh();
+                      })}>Stop allowing runs</Button>
+                    ) : (
+                      <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
+                        await api(`/n8n/allowlist/${keyFor(job.job)}`, { method: "PUT", json: { name: job.job, webhook_path: job.webhook!.path } });
+                        await allowed.refresh();
+                      })}>Allow runs (each one asks you first)</Button>
+                    )
+                  )}
                 </div>
               </li>
             ))}

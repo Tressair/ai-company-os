@@ -3,6 +3,7 @@ from .base import AdapterError, BudgetExceeded, ModelAdapter, ModelRefusal, NonR
 from .claude_code import ClaudeCodeRunner
 from .live import AnthropicAdapter, OpenAIAdapter
 from .mock import MockAdapter
+from .n8n_runner import N8nRunner
 
 
 class RoutedAdapter:
@@ -20,6 +21,7 @@ class RoutedAdapter:
             "anthropic": AnthropicAdapter(meter),
             "openai": OpenAIAdapter(meter),
             "claude-code": ClaudeCodeRunner(meter),
+            "n8n": N8nRunner(),  # Milestone 7.4: allow-listed, approved workflows only; no model, no cost
         }
 
     def _for(self, agent: dict):
@@ -53,5 +55,5 @@ def get_adapter(meter=None) -> ModelAdapter:
 
 __all__ = [
     "AdapterError", "AnthropicAdapter", "BudgetExceeded", "ClaudeCodeRunner", "MockAdapter", "ModelAdapter",
-    "ModelRefusal", "NonRetryableError", "NotConfigured", "OpenAIAdapter", "RoutedAdapter", "get_adapter",
+    "ModelRefusal", "N8nRunner", "NonRetryableError", "NotConfigured", "OpenAIAdapter", "RoutedAdapter", "get_adapter",
 ]
