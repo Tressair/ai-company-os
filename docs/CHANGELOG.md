@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.5: security test suite and free security checks on every PR
+- New `tests/test_security.py` (20) checks the rules of docs/SECURITY.md across the whole system:
+  - a **route sweep**: every API endpoint (60+) refuses a caller without the founder token or session, except `/health`, `/auth/login` and `/auth/logout`; a new endpoint without the check fails the suite by itself;
+  - wrong tokens refused; session cookie httpOnly + SameSite=Strict; forged, expired and old-token cookies refused; a wrong sign-in is audited without the guess;
+  - every port in the compose files, the API task and the restore-test container is bound to 127.0.0.1;
+  - audit redaction of keys and secret-looking values;
+  - **committed-secret scan**: every tracked file is checked for API keys, GitHub tokens, AWS keys, Slack tokens and private keys, and no `.env` is tracked;
+  - payments refused for every agent even when granted; unknown actions need approval; vault paths stay inside Company-Brain; drill tooling never names the live database.
+- **Fixed**: audit redaction now also masks GitHub CLI / OAuth tokens (`gho_`, `ghu_`, `ghs_`, `ghr_`), not only `ghp_` personal tokens.
+- New workflow `.github/workflows/security.yml` (free, no token): the security suite, `pip-audit` of the API's locked dependencies and `npm audit` (runtime, high and critical) of the dashboard, on every pull request, on `main` and weekly (Monday 05:17 UTC) so new advisories are caught without a change. First run: no known vulnerabilities in either.
+
 ## 2026-12-08 — Agents use a fine-grained GitHub token (plan step C5)
 - New setting `GITHUB_TOKEN` (`.env` only, never logged). When set, every `git` call of the Developer flow (`app/gitflow.py`: clone, fetch, push of `agent/*` branches) sends the token to github.com through `GIT_CONFIG_*` environment entries and switches git's credential helpers off; `gh` (draft pull requests) gets `GH_TOKEN`. So the agents can only do what the token allows, and a refused or expired token fails at once instead of falling back to the founder's own login. Without it nothing changes.
 - The token is never in a command line, URL or workspace config, and `GITHUB_TOKEN` / `GH_TOKEN` are stripped from Claude Code's environment.

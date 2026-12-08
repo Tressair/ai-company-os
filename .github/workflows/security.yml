@@ -1,0 +1,47 @@
+name: Security checks
+
+# Milestone 6 phase 6.5. Free checks only (no paid service, no token):
+# - known vulnerabilities in the API's Python dependencies (pip-audit, PyPI advisory data)
+# - known high/critical vulnerabilities in the dashboard's runtime npm dependencies (npm audit)
+# - the security suite (tests/test_security.py: route sweep, sessions, localhost binding, redaction,
+#   committed-secret scan, payments refused, vault paths)
+# Runs on every pull request, on main, and weekly (new advisories appear without any change here).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MODEL_MODE: mock
+      ANTHROPIC_API_KEY: ''
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+          working-directory: services/api
+      - name: Security test suite
+        working-directory: services/api
+        run: uv run --locked pytest -q tests/test_security.py
+      - name: Python dependency audit (pip-audit)
+        working-directory: services/api
+        run: |
+          uv export --locked --no-dev --no-hashes --format requirements-txt -q > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
+      - name: Dashboard dependency audit (npm audit, runtime, high and critical)
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
