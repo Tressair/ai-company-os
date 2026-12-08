@@ -38,15 +38,21 @@ while it is off (the worker can be told to take only the other job kinds with `W
 3. Choose **C** only if the house's power or internet is unreliable, after agreeing that the database may live at an EU
    provider. Cheapest entry: Hetzner CX23 (about €5.49/month + VAT).
 
-## If B or C is chosen: the steps (a later milestone, about one session)
+## If B or C is chosen: the steps (a later milestone, about two sessions)
 1. Linux + Docker on the new machine; copy the repository and `.env` (never through GitHub).
 2. Restore the newest backup into it (`infra/restore.ps1` / `pg_restore`; the monthly restore test proves the dump works).
 3. `docker compose -f docker-compose.yml -f infra/milestone5/compose.yml up -d --build`; a systemd timer for the
    watchdog's checks (the Windows-only repairs, scheduled tasks and Docker Desktop start, become `restart: unless-stopped`).
-4. The PC keeps a worker with `WORKER_KINDS=request.run` for Developer jobs only, pointed at the new database over
-   Tailscale; Obsidian sync of `Company-Brain` (git or a synced folder).
+4. **Developer jobs stay on the PC. This needs new work first.** Today every agent request is the same job kind
+   (`request.run`), and the queue picks jobs by kind only, so `WORKER_KINDS` cannot keep Developer requests on the PC. A
+   server worker would take them and fail, because it has no Claude Code or test runner. First add agent-aware
+   routing: a separate job kind, or a capability filter on claims, for requests that need the Developer agent. Then the
+   PC worker takes only those, over Tailscale. Obsidian: sync `Company-Brain` with git or a synced folder.
 5. Backups and the off-site copy run on the new machine; the restore test runs there monthly.
-6. Remote access: Tailscale on the new machine (docs/REMOTE_ACCESS.md), two-step sign-in on.
+6. **The dashboard needs a Linux service too.** Today it runs as a Windows scheduled task, and
+   `infra/milestone5/compose.yml` starts only the API, worker and scheduler. Add a dashboard build and start service
+   on port 3000, pointed at the API, before step 7.
+7. Remote access: Tailscale on the new machine (docs/REMOTE_ACCESS.md), two-step sign-in on.
 
 ## Founder decision (2026-12-08)
 **A: keep the PC (free).** Nothing is bought or rented. Revisit B (mini PC) when the system must stay up while the PC is
