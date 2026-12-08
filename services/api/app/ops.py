@@ -86,6 +86,7 @@ def status(db: Session) -> dict[str, Any]:
     from . import events
     out["event_rules"] = events.rules(db)
     out["backups"] = _backups(db, now)  # phase 6.1/6.2: independent of the job queue
+    out["integrations"] = _integrations(db)  # phase 6.3: last checks by the watchdog
     if not out["queue_installed"]:
         out["note"] = queue_problem(db) or _NOT_INSTALLED
         return out
@@ -98,8 +99,9 @@ def status(db: Session) -> dict[str, Any]:
     report = evaluate(stats, beats, now, out["pause"].get("paused", False))
     out["queue"] = stats
     out["health"] = report.as_dict()
-    if out["backups"]["alerts"]:  # phase 6.1: a missed backup or a failed restore test is a health alert too
-        out["health"]["alerts"] = out["health"]["alerts"] + out["backups"]["alerts"]
+    extra = out["backups"]["alerts"] + out["integrations"]["alerts"]
+    if extra:  # phase 6.1-6.3: a missed backup, a failed restore test or a broken integration is a health alert
+        out["health"]["alerts"] = out["health"]["alerts"] + extra
         out["health"]["ok"] = False
     out["workers"] = [{"id": w, "last_seen": _iso(at), "seconds_ago": report.workers.get(w)}
                       for w, at in sorted(beats.items())]
@@ -124,6 +126,17 @@ def _backups(db: Session, now: datetime) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 - the backup folder must never break the Operations page
         db.rollback()
         return {"error": f"{type(e).__name__}: {str(e)[:200]}", "alerts": []}
+
+
+def _integrations(db: Session) -> dict[str, Any]:
+    from . import integration_health as ih
+    try:
+        value = ih.state(db)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}", "alerts": [], "results": []}
+    return {"checked_at": (value or {}).get("checked_at"), "results": (value or {}).get("results", []),
+            "alerts": ih.alerts(value), "fixes": ih.FIX}
 
 
 def _require(db: Session) -> None:

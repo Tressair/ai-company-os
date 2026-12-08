@@ -156,6 +156,16 @@ export interface OpsStatus {
   agents?: OpsAgent[];
   event_rules?: EventRule[];
   backups?: OpsBackups;
+  integrations?: OpsIntegrations;
+}
+
+// Milestone 6 phase 6.3: free integration checks run by the watchdog every 30 minutes
+export interface OpsIntegrations {
+  error?: string;
+  checked_at: string | null;
+  results: { name: string; ok: boolean | null; detail: string; failing_since?: string }[];
+  alerts: Record<string, unknown>[];
+  fixes?: Record<string, string>;
 }
 
 // Milestone 6 phase 6.1: nightly backups and the monthly restore test (GET /ops "backups")
