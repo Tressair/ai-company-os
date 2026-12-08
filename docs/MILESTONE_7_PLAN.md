@@ -141,9 +141,9 @@ vault's `Projects/` folder from the read-only summaries.
 
 | # | State | PR |
 |---|---|---|
-| 7.1 | done, merged; live once the founder has made the read-only app and the PC session has set the keys | this PR |
-| 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
-| 7.3 | built; live once the founder has made the n8n API key and the PC session sets it (steps below) | this PR |
-| 7.4 | built; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | this PR |
-| 7.5 | built, switched off (migration 0008); live only when the founder says so and makes the write app | this PR |
-| 7.6 | built: research templates on Projects, weekly vault note (`tressair-weekly`, ships off); Milestone 7 closed in code | this PR |
+| 7.1 | merged; live once the founder has made the read-only app and the PC session has set the keys | #79 |
+| 7.2 | merged; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | #81 |
+| 7.3 | merged; live once the founder has made the n8n API key (scopes `workflow:list`, `workflow:read`, `execution:list`, `execution:read`) and the PC session sets it | #82 |
+| 7.4 | merged; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | #83 |
+| 7.5 | merged, switched off (migration 0008); live only when the founder says so and makes the write app | #84 |
+| 7.6 | research templates on Projects, weekly vault note (`tressair-weekly`, ships off); Milestone 7 closed in code | this PR |
