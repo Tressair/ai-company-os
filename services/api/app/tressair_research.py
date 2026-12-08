@@ -82,10 +82,13 @@ def weekly_note(db, settings, now: datetime | None = None) -> dict:
         lines += ["## Store", "",
                   f"- Sales last 7 days: {s7['orders']} orders, {s7['total']} {cur}"
                   + (" (incomplete)" if s7.get("partial") else "") + f". {src}",
-                  f"- Sales last 30 days: {s30['orders']} orders, {s30['total']} {cur}. {src}",
+                  f"- Sales last 30 days: {s30['orders']} orders, {s30['total']} {cur}"
+                  + (" (incomplete)" if s30.get("partial") else "") + f". {src}",
                   f"- Products: {p.get('active')} on sale, {p.get('draft')} draft, {p.get('total')} in total. {src}",
                   f"- Low stock: {len(store['low_stock']['items'])} variant(s) at or below "
-                  f"{store['low_stock']['threshold']}. {src}", ""]
+                  f"{store['low_stock']['threshold']}"
+                  + (" (first 1,000 only; there may be more)" if store["low_stock"].get("partial") else "")
+                  + f". {src}", ""]
         for i in store["low_stock"]["items"][:10]:
             lines.append(f"  - {i['product']}: {i['quantity']}")
     if flows.get("generated_at"):
@@ -93,11 +96,13 @@ def weekly_note(db, settings, now: datetime | None = None) -> dict:
         lines += ["", "## Automations (n8n)", "",
                   f"- {c.get('on', 0)} of {c.get('workflows', 0)} TRESSAIR workflows switched on. {src}",
                   f"- Failed runs in the last 24 hours: {len(flows.get('failures_24h') or [])}. {src}"]
-    from .models import StoreChange
     from sqlalchemy import func, select
+
+    from . import store_changes
+    from .models import StoreChange
     pending = int(db.scalar(select(func.count()).select_from(StoreChange).where(
-        StoreChange.status == "pending")) or 0)
-    lines += ["", "## Store changes", "", f"- Waiting for the founder: {pending}. {src}"]
+        StoreChange.status.in_(store_changes.WAITING))) or 0)
+    lines += ["", "## Store changes", "", f"- Waiting for the founder (or being sent): {pending}. {src}"]
     doc = brain.write_note(db, "project", f"TRESSAIR week {day}", "\n".join(lines), project="tressair",
                            tags=["tressair", "weekly"], actor="system")
     db.commit()
