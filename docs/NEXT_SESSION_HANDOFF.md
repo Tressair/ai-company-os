@@ -218,8 +218,12 @@ token when that step comes up; merge #34 after the confirmation run.
 ## Exact next step
 All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee1a`): 5.3 #36, 5.4 #44, 5.5 #50,
 5.6 #54, 5.7 #57 + #58, 5.8 #59. None needs a migration (live stays at 0007). Follow-up #55 (merge watch + free merge checklist for `pr.merged`, no migration) goes live with the same restart once merged.
-1. **PC restart onto `main`** (done by the PC's own session, one operator at a time): API, worker and scheduler, so
-   5.6–5.8 go live. If the PC's `.env` sets `WORKER_KINDS`, add `review.followup` and `lessons.weekly`.
+1. **PC restart onto `main`: done 2026-12-08 03:41–03:43 local** onto `d9e0188` (5.3–5.8, #55 and #61): API, worker
+   and scheduler, one at a time through their tasks; one copy each; `/ops` health ok, queue empty. The PC's `.env`
+   does not set `WORKER_KINDS`, so the worker took the defaults (now with `review.followup` and `lessons.weekly`).
+   The scheduler created `weekly-lessons` disabled. Checked: `/events/rules` (both off), `/agents/{key}/routes`
+   (none set, so routing changes nothing), `/analytics`. Overnight before it: no watchdog repairs or escalations,
+   03:00 backup and 03:15 brain sync ran.
 2. **Founder switches (all off by default):** event rules on Operations (`vault.changed`, `pr.merged`); the
    `weekly-lessons` schedule; cheap / private model routes per agent on AI Agents. Local private model (Ollama)
    only after the install approval.
@@ -227,8 +231,8 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
 4. Then close Milestone 5 and start Milestone 6 (operational readiness, directive v3).
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 
-Already on (checked 2026-12-07 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
-`brain-sync-nightly` (03:15 Europe/Rome).
+Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
+`brain-sync-nightly` (03:15 Europe/Rome; ran 2026-12-08 03:15).
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
