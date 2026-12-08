@@ -26,14 +26,25 @@ VIA_DASHBOARD = "x-aico-via-dashboard"  # set by apps/web/proxy.ts on every /api
 
 
 # ---------- sign-in ----------
-# The dashboard signs in once with the founder token and then holds a cookie: "<expiry>.<signature>",
-# signed with the founder token. The token itself never sits in the browser. Changing FOUNDER_TOKEN
-# signs every browser out.
+def _two_step_key() -> str:
+    key = settings.session_signing_key.get_secret_value()
+    return key if len(key) >= 32 and key not in (settings.founder_token, settings.founder_totp_secret.get_secret_value()) else ""
+
+
 def _sign(expiry: int) -> str:
-    return hmac.new(settings.founder_token.encode(), f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
+    token = settings.founder_token.encode()
+    totp_secret = settings.founder_totp_secret.get_secret_value()
+    if totp_secret:
+        key = hmac.digest(_two_step_key().encode(), f"aico-session-v2:{totp_secret}".encode(), "sha256")
+        message = f"aico-session-v2:{expiry}:".encode() + token
+        return hmac.new(key, message, hashlib.sha256).hexdigest()
+    return hmac.new(token, f"aico-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
 
 
 def _session_valid(value: str | None) -> bool:
+    two_step = bool(settings.founder_totp_secret.get_secret_value())
+    if (settings.remote_access and not two_step) or (two_step and not _two_step_key()):
+        return False
     if not value or "." not in value:
         return False
     exp, sig = value.split(".", 1)
@@ -79,6 +90,8 @@ def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_d
     totp_secret = settings.founder_totp_secret.get_secret_value()
     if settings.remote_access and not totp_secret:
         raise HTTPException(503, "remote access is on but two-step sign-in is not set up (FOUNDER_TOTP_SECRET)")
+    if totp_secret and not _two_step_key():
+        raise HTTPException(503, "two-step sign-in requires an independent SESSION_SIGNING_KEY")
     if not hmac.compare_digest(body.token.encode(), settings.founder_token.encode()):
         record(db, "anonymous", "auth.login_failed", "dashboard", {})
         db.commit()
@@ -86,19 +99,14 @@ def login(body: schemas.LoginIn, response: Response, db: Session = Depends(get_d
         raise HTTPException(401, "wrong token")
     if totp_secret:
         from . import totp
-        from .models import Setting
-        row = db.get(Setting, totp.LAST_KEY)
-        last = int(row.value.get("counter", -1)) if row and isinstance(row.value, dict) else None
-        counter = totp.verify(totp_secret, body.code or "", last_counter=last)
-        if counter is None:
+        from .totp_store import consume_counter
+
+        counter = totp.verify(totp_secret, body.code or "")
+        if counter is None or not consume_counter(db, counter):
             record(db, "anonymous", "auth.login_failed", "dashboard", {"reason": "two-step code"})
             db.commit()
             time.sleep(0.5)
             raise HTTPException(401, "two-step code missing, wrong or already used")
-        if row is None:
-            db.add(Setting(key=totp.LAST_KEY, value={"counter": counter}))
-        else:
-            row.value = {"counter": counter}
     expiry = int(time.time()) + settings.session_days * 86400
     response.set_cookie(SESSION_COOKIE, f"{expiry}.{_sign(expiry)}", max_age=settings.session_days * 86400,
                         httponly=True, samesite="strict", secure=settings.cookie_secure, path="/")
