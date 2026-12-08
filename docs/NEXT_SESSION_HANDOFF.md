@@ -2,8 +2,30 @@
 
 _Read this first in a new session, then resume from "Exact next step". Update it at every checkpoint._
 
+## Standing rule: who touches the live PC (founder, 2026-12-08: "Yes, add the rule")
+- Only the live-stack session (the Claude Code session on this PC that runs the rollouts) pulls into the live checkout,
+  restarts services or changes settings on the live PC.
+- Other agents, Codex / ChatGPT included, do not restart services, change `.env` or switches, or pull into the live
+  checkout unless the founder asks them directly.
+- Codex opens pull requests only when the founder asks. The coordinating Claude session merges them once CI is green.
+
 ## Last verified checkpoint
-- **Date:** 2026-12-07
+- **Date:** 2026-12-08
+- **Live on the PC (2026-12-08 07:05 local): `main` `6ed7390`** (#77; Milestone 6 closed). Rollouts today by the PC session,
+  each onto the newest `main`, restarting through the tasks one at a time (one copy each, `/ops` health ok, queue empty
+  first):
+  - 04:40–04:42: API, worker and scheduler onto `20207c0` (#66 agents' GitHub token, M6 6.1–6.4). `uv` installed
+    `cryptography` on start.
+  - 06:08–06:09: API, worker and scheduler onto `fa4011b` (#72, #73 token health checks, #74).
+  - 07:05: worker and API onto `6ed7390` (#77).
+  - No restart needed: #75 (`backup.ps1`, pulled 06:18) and #76 (phone app, pulled 06:24). The dashboard is the
+    founder's own `next dev` on 127.0.0.1:3000 and recompiled #76 itself (pages, `/manifest.webmanifest`, `/sw.js` and
+    `/offline.html` answer 200).
+  - Outside these sessions: Codex (ChatGPT) pulled `main` and restarted the API and worker at 04:53–05:03. It also
+    switched on the off-site copy and the `vault.changed` rule (docs/CHATGPT_CODEX_REVIEW.md, section B).
+  - An API task start at 06:43 was not the PC session or the watchdog. It was probably Codex (same code; Windows task
+    history is off).
+  - Only the PC session restarts live services (agreed with the coordinating session 2026-12-08).
 - **`main`:** `d9a93c7` = #48 (task runner writes the logs; no repair loop on a replaced worker) on top of `7d96ffb` = #47 and
   `bea920e` = #46 (watchdog start-up grace, priority 4), `0b208b0` = #45 and `b9ee926` = #43 (talk time), `81c8fea` = #44 (phase 5.4
   escalations), `9fa4e98` = #42; live on the PC since 2026-12-07 19:39–19:50 (checkpoint item 15); API, worker and scheduler restarted onto `9bd6809`
@@ -226,26 +248,36 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    does not set `WORKER_KINDS`, so the worker took the defaults (now with `review.followup` and `lessons.weekly`).
    The scheduler created `weekly-lessons` disabled. Checked: `/events/rules` (both off), `/agents/{key}/routes`
    (none set, so routing changes nothing), `/analytics`. Overnight before it: no watchdog repairs or escalations,
-   03:00 backup and 03:15 brain sync ran.
-2. **Founder switches (all off by default):** event rules on Operations (`vault.changed`, `pr.merged`); the
-   `weekly-lessons` schedule; cheap / private model routes per agent on AI Agents. Local private model (Ollama)
-   only after the install approval.
+   03:00 backup and 03:15 brain sync ran. Since then: live on `6ed7390` (see "Last verified checkpoint").
+2. **Founder switches:** `vault.changed` is **on**: Codex switched it on 2026-12-08, and the founder decided "Keep it
+   on". Still off: `pr.merged`, the `weekly-lessons` schedule, and cheap / private model routes per agent (none set).
+   Local private model (Ollama) only after the install approval.
 3. **Plan step C5: done 2026-12-08.** Fine-grained token `ai-company-os agents` for `Tressair/ai-company-demo` only
    (Contents + Pull requests read and write; expires 2027-03-08) in the PC's `.env` as `GITHUB_TOKEN`; the agents'
    `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08: the watchdog's
    integration check warns the founder 14 days ahead (`github_token_expiry`), and `github_token` fails when GitHub
-   refuses it or a project's repository is not on it.
+   refuses it or a project's repository is not on it. Live and checked 2026-12-08: `github_token` ok (reaches
+   `ai-company-demo`), `github_token_expiry` ok (89 days left), `github_login` skipped while the token is set.
 4. **Milestone 6 (operational readiness) is closed (2026-12-08):** docs/MILESTONE_6_PLAN.md, PRs #63–#65, #67–#69 and the
-   6.7 PR. Live rollout for the local PC session: pull `main`, `uv sync --locked` (adds `cryptography`), restart API,
-   worker and scheduler tasks one at a time (the watchdog picks up its code on its next run); if `.env` sets
-   `WORKER_KINDS`, add `backup.restore_test`. Off-site copy: the founder chose Google Drive for desktop and installed it;
-   the PC session sets `OFFSITE_DIR` / `OFFSITE_KEY` (docs/MILESTONE_6_PLAN.md, "Switching on the off-site copy").
+   6.7 PR, close-out #77. **Live rollout done 2026-12-08** (live on `6ed7390`; `cryptography` installed; `.env` does not
+   set `WORKER_KINDS`). Off-site copy: **on** since 2026-12-08 to the founder's Google Drive folder (`OFFSITE_DIR` and
+   `OFFSITE_KEY` set by Codex; the key is in `.env` only). `/ops`: off-site ok, 14 encrypted copies.
+   Restore tests 2026-12-08 passed 15/15 tables at revision 0007: 03:45 UTC from the local file, 03:57 UTC from the
+   off-site copy. The off-site drill shows due again because the 03:57 result was stored before #77 added
+   `last_offsite_pass_at`. The watchdog queues one more off-site restore test (at most daily), and that clears it.
+   Docker Desktop is slow on this PC (`docker info` 9–30+ s, so the old check flapped). Since #77 the checks use
+   `docker ps -q` with one retry. The first stored check with it (06:24 UTC) passed every check, and `/ops` showed
+   no alerts.
    Remote access stays off (docs/REMOTE_ACCESS.md). Hosting: the founder chose to keep the PC (docs/HOSTING_OPTIONS.md).
    Next: Milestone 7 (Tressé / Shopify, read-only first) when the founder says go.
 5. Live talk time needs the founder's caps; the live stack already runs its code.
+6. **Dashboard:** stays on the founder's own `next dev` on 127.0.0.1:3000 (founder 2026-12-08: "Leave the dashboard on
+   the next dev for now"). docs/PHONE_APP.md step 2 waits for the founder. That step is the `AI Company OS - dashboard`
+   task with `npm run serve`, so the phone app's service worker registers. The phone app also needs remote access,
+   which stays off (`SESSION_SIGNING_KEY` not set).
 
-Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
-`brain-sync-nightly` (03:15 Europe/Rome; ran 2026-12-08 03:15).
+Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08),
+`brain-sync-nightly` (03:15 Europe/Rome; ran 2026-12-08 03:15), the `vault.changed` rule and the off-site copy.
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
