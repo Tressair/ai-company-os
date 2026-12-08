@@ -2,6 +2,74 @@
 
 _Read this first in a new session, then resume from "Exact next step". Update it at every checkpoint._
 
+## Start here (written 2026-12-08 ~08:00 Europe/Rome for a fresh chat)
+
+This section is complete on its own: a new chat can resume from it without asking the founder again. The older
+sections below are the detailed history. Before reporting any status, check the live state first (git log on `main`,
+open PRs, the project threads, `/ops` on the PC): notes go stale within hours.
+
+### Where things stand
+1. **Milestone 5 (go-live + 24 h reliability test): done.** 24 h run counted as passed (19/19 with the fixed checker,
+   confirming dry run 18/18). Phases 5.3–5.8 merged (#36, #44, #50, #54, #57, #58, #59).
+2. **Milestone 6 (operational readiness): done 2026-12-08.** PRs #63–#65, #67–#69, #72 (plan: docs/MILESTONE_6_PLAN.md),
+   follow-ups #73–#75, close-out #77. The founder keeps hosting on the PC (docs/HOSTING_OPTIONS.md).
+3. **Live PC:** checkout at `8583c4d` (#78, docs only). API, worker and scheduler run the code of `6ed7390` (#77);
+   #78 needs no restart. Rollouts so far are done; the next one comes with Milestone 7 PRs.
+4. **Phone app (Android, installable dashboard, #76, docs/PHONE_APP.md): installed.** The founder reported it installed
+   and working on 2026-12-08. It reaches the PC over Tailscale (free Personal plan) with `tailscale serve` only,
+   **never `tailscale funnel`**. Remote access is switched on in the PC's `.env` (`REMOTE_ACCESS`, `COOKIE_SECURE`,
+   two-step sign-in key set; checked 2026-12-08). The remote-access lines further down ("stays off") predate this.
+5. **Off-site backup:** on, to the founder's Google Drive folder "AI Company OS backups" (encrypted copies;
+   `OFFSITE_DIR` / `OFFSITE_KEY` only in the PC's `.env`). The PC sessions reported `/ops` off-site ok and a
+   restore test from the off-site copy passing 15/15 tables. One more off-site restore drill is queued by the
+   watchdog (at most daily) to clear the "drill due" flag; the founder has not yet seen that result.
+6. **Milestone 7 (TRESSAIR on Shopify + real n8n): started 2026-12-08** in the thread "Plan and build Milestone 7 for
+   Tressair". PR #79 holds docs/MILESTONE_7_PLAN.md and phase 7.1 (read-only Shopify connection). Shopify stays
+   **read-only**; the store-change safety gates are **not yet confirmed by the founder** (proposal: text, tags and
+   images automatic; price changes up to 10 % and stock automatic with a daily limit; everything else needs approval;
+   payments always refused). The brand is always spelled **TRESSAIR**.
+7. **Fine-grained GitHub token:** done 2026-12-08 (`ai-company-os agents`, only `Tressair/ai-company-demo`, expires
+   2027-03-08; the watchdog warns 14 days ahead). Nothing to remind the founder about until then.
+
+### On hold or off until the founder says so
+- **Paid OpenAI for the Strategy agent: on hold** (founder 2026-12-08). Note: the PC's `.env` lists `openai` in
+  `LIVE_PROVIDERS` and has an OpenAI key, so check on `/agents` that the Strategy agent is not already calling OpenAI
+  live; if it is, tell the founder rather than changing it.
+- **`weekly-lessons` schedule: off** (Operations > Schedules). Also off: the `pr.merged` rule, per-agent cheap or
+  private model routes, the local Ollama model (install needs approval).
+- On: `daily-report` 07:30, `brain-sync-nightly` 03:15 (Europe/Rome), the `vault.changed` rule, the off-site copy.
+- Every TRESSAIR n8n workflow is off; the system does not switch them on.
+
+### Standing rules
+- Claude merges PRs (the founder does not), only after CI is green **and** the Codex review has fully finished
+  (findings fixed or answered). Open PRs as drafts.
+- No paid installs or paid services without the founder's approval. Budget caps $40 month / $5 day / $1 task are
+  never changed by agents.
+- The repository is public: no secrets, keys, email addresses, personal data or TRESSAIR store data in commits.
+- The founder pre-approves Claude's recommendations ("every recommendation from you is a yes"). Steps that cannot
+  be undone (production changes, store writes, payments, messages outside the project) still wait for their go.
+- Only the local Claude Code session on the PC touches the live PC (pulls, restarts, `.env`, switches). Cloud threads
+  and Codex do not, unless the founder asks them directly.
+- When work needs to continue (a thread finishes, fails or runs long), open a new thread proactively.
+- Be careful: verify the live state before reporting status.
+- After substantial work, update this file and the Obsidian note `Company-Brain\Codex-Handoff\Current Handoff.md`,
+  then run brain-sync on the PC (`uv run python -m app.cli brain-sync` in `services/api`).
+
+### Next steps, in order
+1. **Milestone 7, phase 7.1:** finish PR #79 (CI + Codex review), merge it. The founder makes the read-only Shopify
+   Dev Dashboard app (steps in docs/MILESTONE_7_PLAN.md); the PC session sets the Shopify values in `.env`, pulls
+   `main`, restarts API and worker, and checks the read-only connection on `/ops`.
+2. **Ask the founder to confirm the Shopify write gates** (decision card, recommend the proposal in item 6 above).
+   No store writes before that and before phase 7.5 is built.
+3. **Milestone 7, remaining phases** one PR each, in the plan's order (real n8n workflows replace the simulated
+   Automation agent; TRESSAIR snapshot in the Command Center; gated store changes).
+4. **PC session:** run brain-sync after this handoff; report the queued off-site restore drill result; check that
+   the Strategy agent is not calling paid OpenAI.
+5. **Founder's choices, when they want:** switch `weekly-lessons` on; switch paid OpenAI on for Strategy; check log
+   rotation (#67) on Windows (see "Not done").
+6. Possible later work (not started): phone push notifications for approvals and alerts; a mini PC (about $250 once)
+   if TRESSAIR needs to stay up all the time.
+
 ## Standing rule: who touches the live PC (founder, 2026-12-08: "Yes, add the rule")
 - Only the live-stack session (the Claude Code session on this PC that runs the rollouts) pulls into the live checkout,
   restarts services or changes settings on the live PC.
