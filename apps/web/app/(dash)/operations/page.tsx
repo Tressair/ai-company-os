@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, timeAgo, toDate } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { OpsAgent, OpsBackups, OpsJob, OpsStatus, EventRule } from "@/lib/types";
+import type { OpsAgent, OpsBackups, OpsIntegrations, OpsJob, OpsStatus, EventRule } from "@/lib/types";
 import { Button, Card, Empty, ErrorNote, PageHeader, Stat, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
 
 // Everything on this page comes from GET /ops (the jobs table, the schedules table, worker heartbeats
@@ -40,6 +40,7 @@ export default function OperationsPage() {
           <Agents agents={s.agents ?? []} onDone={ops.refresh} />
           {s.queue_installed && <Workers s={s} />}
           {s.backups && <Backups b={s.backups} />}
+          {s.integrations && <Integrations i={s.integrations} />}
           {s.queue_installed && <Schedules s={s} onDone={ops.refresh} />}
           {s.queue_installed && <EventRules rules={s.event_rules ?? []} onDone={ops.refresh} />}
           {s.queue_installed && <Jobs jobs={s.jobs ?? []} onDone={ops.refresh} />}
@@ -270,6 +271,38 @@ function Backups({ b }: { b: OpsBackups }) {
           unreachable: `The copy folder is not reachable (drive unplugged or signed out?).`,
         }[b.offsite?.state ?? "off"]}
       </div>
+    </Card>
+  );
+}
+
+const CHECK_LABEL: Record<string, string> = {
+  docker: "Docker", testrunner_image: "Test sandbox image", vault: "Obsidian vault", github_login: "GitHub sign-in",
+  github_remote: "GitHub reachable", anthropic: "Anthropic key", openai: "OpenAI key", claude_code: "Claude Code", ollama: "Ollama (local model)",
+};
+
+function Integrations({ i }: { i: OpsIntegrations }) {
+  if (i.error) return <Card title="Integrations"><ErrorNote error={i.error} /></Card>;
+  return (
+    <Card title="Integrations">
+      {!i.checked_at ? <Empty>Not checked yet. The watchdog checks every 30 minutes (free, no model call).</Empty> : (
+        <>
+          <ul className="space-y-1 text-sm">
+            {i.results.map((r) => (
+              <li key={r.name} className="flex items-start justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span className={cx("h-2 w-2 rounded-full", r.ok === true ? "bg-emerald-400" : r.ok === false ? "bg-rose-400" : "bg-slate-600")} />
+                  {CHECK_LABEL[r.name] ?? r.name}
+                </span>
+                <span className={cx("text-right text-xs", r.ok === false ? "text-rose-300" : "text-slate-500")}>{r.ok === true ? "ok" : r.detail}</span>
+              </li>
+            ))}
+          </ul>
+          {i.results.filter((r) => r.ok === false).map((r) => (
+            <div key={r.name} className="mt-2 rounded-lg bg-rose-400/10 p-2 text-xs text-rose-100">{i.fixes?.[r.name] ?? r.detail}</div>
+          ))}
+          <div className="mt-2 text-xs text-slate-500">checked {timeAgo(i.checked_at)}</div>
+        </>
+      )}
     </Card>
   );
 }

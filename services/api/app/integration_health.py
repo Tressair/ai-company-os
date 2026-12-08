@@ -1,0 +1,194 @@
+"""Integration health (Milestone 6, phase 6.3): is every outside part the system depends on still usable?
+
+Each check is free (no model call, no paid request) and has a short timeout:
+
+| Check | How | Counts only when |
+|---|---|---|
+| docker | `docker info` | always (PostgreSQL, the test sandbox and the restore test need it) |
+| testrunner_image | `docker image inspect <TESTRUNNER_IMAGE>` | the test runner is on |
+| vault | the Company-Brain folder exists and holds notes | always |
+| github_login | `gh auth status` (the Developer agent's pushes and draft PRs) | always (skipped if `gh` is not installed) |
+| github_remote | `git ls-remote origin` in the project checkout (merge watch, review follow-ups) | always |
+| anthropic / openai | list the models with the key (free endpoint): proves the key is valid | that provider is live |
+| claude_code | `claude --version` | `claude-code` is live |
+| ollama | `GET 127.0.0.1:11434/api/tags` | `ollama` is installed |
+
+Who runs it: the watchdog, at most every `INTERVAL` (app/watchdog.py). Results are kept in the settings row
+`integrations.health` and shown on Operations (`GET /ops` -> `integrations`). Docker not running is
+repaired by the watchdog (it starts Docker Desktop before restarting PostgreSQL). Anything a repair cannot
+fix (an expired key or sign-in) is told to the founder once, when it starts failing, with the fix to do.
+
+    uv run python -m app.integration_health          # run the checks now and print them (stores nothing)
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+KEY = "integrations.health"
+INTERVAL = timedelta(minutes=30)
+
+# What the founder (or the PC session) does when a check fails. Plain words: this text reaches the pop-up.
+FIX = {
+    "docker": "Docker Desktop is not running. The watchdog tries to start it; if this repeats, open Docker Desktop.",
+    "testrunner_image": "The sandbox image for agent tests is missing: rebuild it (infra/testrunner, see README).",
+    "vault": "The Obsidian vault folder is missing or empty: check Company-Brain on the PC.",
+    "github_login": "The GitHub sign-in on the PC expired: run `gh auth login` (or set up the fine-grained token).",
+    "github_remote": "GitHub cannot be reached from the PC (internet down?). Merge watch waits until it is back.",
+    "anthropic": "The Anthropic API key was refused: create a new key and put it in .env.",
+    "openai": "The OpenAI API key was refused: create a new key and put it in .env.",
+    "claude_code": "Claude Code does not start on the PC: reinstall or sign in again.",
+    "ollama": "The local model server (Ollama) does not answer: start Ollama.",
+}
+
+Runner = Callable[..., subprocess.CompletedProcess]
+Http = Callable[[str, dict[str, str]], int]  # url, headers -> HTTP status (0 = no answer)
+
+
+def http_status(url: str, headers: dict[str, str]) -> int:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - fixed https/localhost URLs below
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:  # noqa: BLE001 - no answer at all
+        return 0
+
+
+def _cmd(run: Runner, args: list[str], timeout: int = 20, cwd: str | None = None) -> tuple[bool, str]:
+    try:
+        p = run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+    except FileNotFoundError:
+        return False, f"{args[0]} not installed"
+    except subprocess.TimeoutExpired:
+        return False, f"{args[0]} did not answer within {timeout} s"
+    # never return the output itself: `gh` prints account details; only say whether it worked
+    return p.returncode == 0, "ok" if p.returncode == 0 else f"exit {p.returncode}"
+
+
+def _http_check(http: Http, url: str, headers: dict[str, str]) -> tuple[bool, str]:
+    code = http(url, headers)
+    if code == 200:
+        return True, "ok"
+    if code in (401, 403):
+        return False, f"key refused (HTTP {code})"
+    if code == 0:
+        return False, "no answer (internet down?)"
+    return False, f"HTTP {code}"  # e.g. 429 or 5xx: the provider, not the key
+
+
+def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
+               which: Callable[[str], str | None] = shutil.which) -> list[dict[str, Any]]:
+    """Every check, in a fixed order. ok None = not relevant here (skipped), with the reason."""
+    out: list[dict[str, Any]] = []
+
+    def add(name: str, ok: bool | None, detail: str) -> None:
+        out.append({"name": name, "ok": ok, "detail": detail})
+
+    docker_ok, detail = _cmd(run, ["docker", "info"], timeout=30)
+    add("docker", docker_ok, detail if docker_ok else "Docker is not running" if "exit" in detail else detail)
+    if not settings.testrunner_enabled:
+        add("testrunner_image", None, "test runner off")
+    elif not docker_ok:
+        add("testrunner_image", None, "needs Docker")
+    else:
+        add("testrunner_image", *_cmd(run, ["docker", "image", "inspect", settings.testrunner_image]))
+    vault = settings.brain_dir
+    has_notes = vault.is_dir() and next(vault.rglob("*.md"), None) is not None
+    add("vault", has_notes, "ok" if has_notes else f"{vault} missing or has no notes")
+    if which("gh"):
+        add("github_login", *_cmd(run, ["gh", "auth", "status", "--hostname", "github.com"], timeout=30))
+    else:
+        add("github_login", None, "gh not installed")
+    if which("git") and (settings.events_repo_dir / ".git").exists():
+        add("github_remote", *_cmd(run, ["git", "ls-remote", "--heads", "origin", settings.events_repo_branch],
+                                   timeout=30, cwd=str(settings.events_repo_dir)))
+    else:
+        add("github_remote", None, "no git checkout")
+    live = settings.live_provider_set() if settings.model_mode == "live" else set()
+    akey = settings.anthropic_api_key.get_secret_value()
+    if "anthropic" not in live:
+        add("anthropic", None, "not live")
+    elif not akey:
+        add("anthropic", False, "no key in .env")
+    else:
+        add("anthropic", *_http_check(http, "https://api.anthropic.com/v1/models?limit=1",
+                                      {"x-api-key": akey, "anthropic-version": "2023-06-01"}))
+    okey = settings.openai_api_key.get_secret_value()
+    if "openai" not in live:
+        add("openai", None, "not live")
+    elif not okey:
+        add("openai", False, "no key in .env")
+    else:
+        add("openai", *_http_check(http, "https://api.openai.com/v1/models", {"Authorization": f"Bearer {okey}"}))
+    if "claude-code" not in live:
+        add("claude_code", None, "not live")
+    else:
+        add("claude_code", *_cmd(run, [settings.claude_code_exe, "--version"], timeout=60))
+    if which("ollama"):
+        code = http("http://127.0.0.1:11434/api/tags", {})
+        add("ollama", code == 200, "ok" if code == 200 else "does not answer")
+    else:
+        add("ollama", None, "not installed")
+    return out
+
+
+def store(db, results: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """Keep the latest results; note when each failing check started failing. Returns the new value."""
+    from .models import Setting
+    row = db.get(Setting, KEY)
+    before = {r["name"]: r for r in (row.value.get("results", []) if row and isinstance(row.value, dict) else [])}
+    for r in results:
+        prev = before.get(r["name"]) or {}
+        if r["ok"] is False:
+            r["failing_since"] = prev.get("failing_since") if prev.get("ok") is False else now.isoformat(
+                timespec="seconds")
+    value = {"checked_at": now.isoformat(timespec="seconds"), "results": results}
+    if row is None:
+        db.add(Setting(key=KEY, value=value))
+    else:
+        row.value = value
+    db.commit()
+    return value
+
+
+def newly_failing(value: dict[str, Any]) -> list[dict[str, Any]]:
+    """Checks that started failing in this run (told to the founder once)."""
+    at = value.get("checked_at")
+    return [r for r in value.get("results", []) if r.get("ok") is False and r.get("failing_since") == at]
+
+
+def state(db) -> dict[str, Any] | None:
+    from .models import Setting
+    row = db.get(Setting, KEY)
+    return dict(row.value) if row and isinstance(row.value, dict) else None
+
+
+def due(value: dict[str, Any] | None, now: datetime) -> bool:
+    if not value or not value.get("checked_at"):
+        return True
+    return now - datetime.fromisoformat(value["checked_at"]) >= INTERVAL
+
+
+def alerts(value: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return [{"code": "integration.failed", "name": r["name"], "detail": r.get("detail"),
+             "since": r.get("failing_since"), "fix": FIX.get(r["name"], "")}
+            for r in (value or {}).get("results", []) if r.get("ok") is False]
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .config import settings
+    results = run_checks(settings)
+    print(json.dumps(results, indent=2))
+    return 0 if all(r["ok"] is not False for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
