@@ -159,7 +159,7 @@ function StoreChanges() {
               <div className="break-words text-xs text-slate-400">
                 {c.kind} · from {c.source} · {toDate(c.created_at).toLocaleString()} · {c.error || c.reason}
               </div>
-              {(c.status === "pending" || c.status === "held" || c.status === "sending") && <ChangeDetail c={c} />}
+              {WAITING.includes(c.status) && <ChangeDetail c={c} />}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge status={c.status === "applied" ? "done" : c.status === "pending" ? "pending" : c.status === "refused" || c.status === "failed" || c.status === "rejected" ? "failed" : "inactive"} label={c.status} />

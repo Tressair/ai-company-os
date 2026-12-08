@@ -86,12 +86,25 @@ def test_auto_change_is_applied_with_writes_on_and_can_be_undone(db, writes):
     row = submit(db, "price", {"product_id": P, "variant_id": V, "price": "21.00"}, shop)
     assert row.status == "applied" and row.before == {"price": "20.00"}
     assert shop.sent[0]["variables"]["variants"] == [{"id": V, "price": "21.00"}]
-    sc.undo(db, settings, row.id, http=shop.client())
+    with pytest.raises(sc.ProposalError, match="changed since"):   # the store still shows 20.00, not 21.00
+        sc.undo(db, settings, row.id, http=shop.client(), read_client=Read())
+
+    class Now(Read):   # the store shows what the change set
+        def query(self, doc, variables):
+            out = super().query(doc, variables)
+            out["productVariant"]["price"] = "21.00"
+            out["inventoryItem"]["inventoryLevel"]["quantities"][0]["quantity"] = 9
+            return out
+    sent = len(shop.sent)
+    with pytest.raises(sc.ProposalError, match="could not be read"):
+        sc.undo(db, settings, row.id, http=shop.client())
+    assert len(shop.sent) == sent and row.status == "applied"
+    sc.undo(db, settings, row.id, http=shop.client(), read_client=Now())
     assert row.status == "undone" and shop.sent[-1]["variables"]["variants"] == [{"id": V, "price": "20.00"}]
     stock = submit(db, "stock", {"inventory_item_id": I, "location_id": L, "quantity": 9}, shop)
     q = shop.sent[-1]["variables"]["input"]["quantities"][0]
     assert stock.status == "applied" and q["changeFromQuantity"] == 7 and shop.sent[-1]["variables"]["key"]
-    sc.undo(db, settings, stock.id, http=shop.client())
+    sc.undo(db, settings, stock.id, http=shop.client(), read_client=Now())
     q = shop.sent[-1]["variables"]["input"]["quantities"][0]
     assert q["quantity"] == 7 and q["changeFromQuantity"] == 9  # undo only if nothing moved the stock since
 
@@ -213,3 +226,30 @@ def test_waiting_changes_are_never_cut_off_the_list(db):
     listed = sc.recent(db, limit=2)                                 # only 2 finished ones fit...
     assert listed[0]["id"] == first.id                              # ...but the waiting one is always there
     assert [c["status"] for c in listed] == ["pending", "refused", "refused"]
+
+
+def test_undo_is_recorded_before_it_is_sent_and_an_unclear_answer_is_not_retried(db, writes):
+    from sqlalchemy import select
+
+    from app.models import StoreChange
+    row = submit(db, "tags", {"product_id": P, "tags": ["x"]}, Shop())
+    assert row.status == "applied"
+
+    class Shows(Read):
+        def query(self, doc, variables):
+            out = super().query(doc, variables)
+            out["product"]["tags"] = ["x"]
+            return out
+
+    class Drops(Shop):
+        def __call__(self, request):
+            if not request.url.path.endswith("/access_token"):
+                assert db.scalar(select(StoreChange.status).where(StoreChange.id == row.id)) == "undoing"
+                raise httpx.ReadTimeout("gone", request=request)
+            return super().__call__(request)
+    from app.shopify import ShopifyError
+    with pytest.raises(ShopifyError):
+        sc.undo(db, settings, row.id, http=Drops().client(), read_client=Shows())
+    assert row.status == "undoing" and "Check the store" in row.error
+    with pytest.raises(sc.ProposalError):   # not offered again by itself
+        sc.undo(db, settings, row.id, http=Shop().client(), read_client=Shows())

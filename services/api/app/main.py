@@ -857,7 +857,8 @@ def store_change_decide(change_id: int, body: schemas.StoreDecisionIn, db: Sessi
 def store_change_undo(change_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
     from .shopify import ShopifyError
     try:
-        row = store_changes.undo(db, settings, change_id)
+        read = shopify.Client(settings) if shopify.configured(settings) else None
+        row = store_changes.undo(db, settings, change_id, read_client=read)
     except LookupError:
         raise HTTPException(404, "no such change") from None
     except (store_changes.ProposalError, ShopifyError) as e:

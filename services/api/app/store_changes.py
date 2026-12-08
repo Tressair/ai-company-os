@@ -439,31 +439,60 @@ def _decide(db, settings, change_id, approve, actor, http, read_client):
     return row
 
 
-def undo(db, settings, change_id: int, actor: str = "founder", http=None):
-    """Put back the value an applied change replaced (text, tags, price, stock). Images are removed in Shopify."""
+def undo(db, settings, change_id: int, actor: str = "founder", http=None, read_client=None):
+    """Put back the value an applied change replaced (text, tags, price, stock). Images are removed in Shopify.
+    Refused when the store no longer shows what this change set (a later edit would be overwritten)."""
     with _one_at_a_time(db):
-        return _undo(db, settings, change_id, actor, http)
+        return _undo(db, settings, change_id, actor, http, read_client)
 
 
-def _undo(db, settings, change_id, actor, http):
+def _same(kind: str, current: dict, change: dict) -> bool:
+    """Does the store still show exactly what this change set?"""
+    if kind == "price":
+        try:
+            return Decimal(str(current.get("price"))) == Decimal(str(change["price"]))
+        except (InvalidOperation, ValueError):
+            return False
+    if kind == "tags":
+        return sorted(current.get("tags") or []) == sorted(change["tags"])
+    if kind == "stock":
+        return current.get("quantity") == change["quantity"]
+    return all(current.get(k) == v for k, v in change.items() if not k.endswith("_id"))
+
+
+def _undo(db, settings, change_id, actor, http, read_client):
     from .audit import record
     from .models import StoreChange
+    from .shopify import ShopifyError
     row = db.get(StoreChange, change_id)
     if row is None:
         raise LookupError("no such change")
     if row.status != "applied" or not row.before or row.kind not in ("text", "tags", "price", "stock"):
         raise ProposalError("only an applied text, tag, price or stock change with a known old value can be undone")
+    try:
+        current = read_before(read_client, row.kind, row.change)
+    except Exception:  # noqa: BLE001
+        current = None
+    if current is None:
+        raise ProposalError("the current value could not be read from the store; try again")
+    if not _same(row.kind, current, row.change):
+        raise ProposalError("the store changed since this was applied; undoing it would overwrite the newer edit")
     back = {**{k: v for k, v in row.change.items() if k.endswith("_id")}, **row.before}
     if row.kind == "stock":
-        back["_from"] = row.change["quantity"]  # undo only if the stock is still what this change set
-    from .shopify import ShopifyError
+        back["_from"] = row.change["quantity"]  # Shopify also checks the stock is still what this change set
+    row.status = "undoing"   # recorded before Shopify is contacted; an 'undoing' row is never resent by itself
+    record(db, actor, "store.undo_sending", f"store_change:{row.id}", {"kind": row.kind})
+    db.commit()
     try:
         _send(WriteClient(settings, http=http), row.kind, back)
     except ShopifyError as e:
-        record(db, actor, "store.undo_failed", f"store_change:{row.id}", {"error": str(e)[:300]})
+        sure = "did not answer" not in str(e)   # a clear refusal changed nothing; no answer may have
+        row.status = "applied" if sure else "undoing"
+        row.error = f"Undo failed: {e}"[:1000] + ("" if sure else " Check the store before trying again.")
+        record(db, actor, "store.undo_failed", f"store_change:{row.id}", {"error": str(e)[:300], "certain": sure})
         db.commit()
         raise
-    row.status = "undone"
+    row.status, row.error = "undone", ""
     record(db, actor, "store.change_undone", f"store_change:{row.id}", {"kind": row.kind})
     db.commit()
     return row
@@ -477,7 +506,7 @@ def as_dict(row) -> dict:
             "applied_at": row.applied_at.isoformat(timespec="seconds") if row.applied_at else None}
 
 
-WAITING = ("pending", "held", "sending")
+WAITING = ("pending", "held", "sending", "undoing")
 
 
 def recent(db, limit: int = 100) -> list[dict]:
