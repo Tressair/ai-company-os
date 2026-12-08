@@ -29,8 +29,10 @@ Remote access must be on first: see `docs/REMOTE_ACCESS.md` (it needs the founde
 for non-commercial use, so that choice is the founder's).
 
 Local PC session:
-1. `git pull` on main, then in `apps\web`: `npm ci` and `npm run build`.
-2. Restart the dashboard task (`install-tasks.ps1 -Dashboard` if it is not installed yet).
+1. `git pull` on main, then in `apps\web`: `npm ci`.
+2. Restart the dashboard task (`install-tasks.ps1 -Dashboard` if it is not installed yet). The task now runs
+   `npm run serve`: it builds the production version and serves it, so each start takes about a minute longer
+   than the old `npm run dev`, and always serves the newest code.
 
 Founder, on the Android phone:
 1. Switch Tailscale on.

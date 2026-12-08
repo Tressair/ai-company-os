@@ -25,7 +25,9 @@ switch ($Name) {
     'worker'    { $dir = $api; $exe = $Uv; $argv = @('run', 'python', '-m', 'app.worker_runtime') }
     'scheduler' { $dir = $api; $exe = $Uv; $argv = @('run', 'python', '-m', 'app.job_scheduler') }
     'watchdog'  { $dir = $api; $exe = $Uv; $argv = @('run', 'python', '-m', 'app.watchdog') }
-    'dashboard' { $dir = Join-Path $repo 'apps\web'; $exe = $Npm; $argv = @('run', 'dev') }
+    # Production build, built fresh on every start so a restart after `git pull` serves the new code.
+    # The phone app's offline page needs it (the service worker only registers in a production build).
+    'dashboard' { $dir = Join-Path $repo 'apps\web'; $exe = $Npm; $argv = @('run', 'serve') }
 }
 Set-Location $dir
 # The watchdog ends this whole process tree (taskkill /T) when the process hangs.

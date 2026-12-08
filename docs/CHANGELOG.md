@@ -5,6 +5,7 @@
 - A small service worker (`apps/web/public/sw.js`) shows a "can't reach your Command Center" page when the PC or Tailscale is off. It stores no API answers or pages.
 - Phones get a bottom tab bar: Home, Approvals (with the waiting count), Activity, Tasks, More.
 - New free CI check `.github/workflows/dashboard.yml`: type-check, build, and the phone app files are served.
+- The dashboard task now serves the production build (`npm run serve` = build, then `next start`) instead of `npm run dev`, so the phone app's service worker registers (Codex P2 on #76).
 - Remote access stays off; install steps in docs/PHONE_APP.md.
 
 ## 2026-12-08 — Fixes from the Codex reviews of #64 and #67

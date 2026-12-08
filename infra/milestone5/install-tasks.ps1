@@ -9,7 +9,7 @@
     AI Company OS - worker      python -m app.worker_runtime
     AI Company OS - scheduler   python -m app.job_scheduler
     AI Company OS - watchdog    python -m app.watchdog, every 5 minutes
-    AI Company OS - dashboard   npm run dev on 127.0.0.1:3000 (only with -Dashboard)
+    AI Company OS - dashboard   npm run serve (build, then next start) on 127.0.0.1:3000 (only with -Dashboard)
   Every task runs at priority 4 (normal). Task Scheduler's default, 7, also lowers disk and memory priority:
   on a busy PC the API then took minutes to answer and the watchdog restarted it in a loop.
   Long-running tasks: start at log-on, no time limit, restart every minute after a crash (up to 999 times),
