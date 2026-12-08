@@ -315,3 +315,15 @@ class N8nAllowIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     webhook_path: str = Field(min_length=1, max_length=140)
     workflow_id: str | None = Field(default=None, max_length=64)
+
+
+class StoreChangeIn(BaseModel):
+    """Milestone 7.5: a proposed change to the TRESSAIR store (it goes through the gates)."""
+    kind: str = Field(min_length=1, max_length=20)
+    change: dict[str, Any] = Field(default_factory=dict)
+    note: str = Field(default="", max_length=2000)
+    source: str = Field(default="", max_length=40)  # which AI proposes it, e.g. chatgpt, codex, claude
+
+
+class StoreDecisionIn(BaseModel):
+    decision: Literal["approve", "reject"]

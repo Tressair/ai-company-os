@@ -26,6 +26,7 @@ export default function ProjectsPage() {
         })}
       </div>
       <TressairStore />
+      <StoreChanges />
       {projects.data?.some((p) => p.key === "tressair" && p.kind === "connected") && <TressairStatus />}
     </>
   );
@@ -100,6 +101,81 @@ function TressairStore() {
           )}
         </>
       )}
+    </Card>
+  );
+}
+
+type StoreChange = {
+  id: number; created_at: string; source: string; kind: string; summary: string; gate: string; status: string;
+  reason: string; error: string; before: Record<string, unknown> | null; target: string;
+  change: Record<string, unknown>;
+};
+
+// What exactly a change would send and what it replaces, so the founder sees it before pressing Approve.
+function ChangeDetail({ c }: { c: StoreChange }) {
+  const show = (v: unknown) => (v === null || v === undefined ? "(empty)" : typeof v === "string" ? v : JSON.stringify(v));
+  const keys = Object.keys(c.change ?? {}).filter((k) => !k.endsWith("_id"));
+  return (
+    <div className="mt-1 space-y-0.5 break-words rounded-lg bg-white/5 p-2 text-xs text-slate-300">
+      {c.target && <div><span className="text-slate-500">Target:</span> {c.target}</div>}
+      {keys.map((k) => (
+        <div key={k}>
+          <span className="text-slate-500">{k}:</span>{" "}
+          {c.before && k in c.before && <><span className="line-through decoration-rose-400/70">{show(c.before[k]).slice(0, 300)}</span>{" → "}</>}
+          <span className="text-slate-100">{show(c.change[k]).slice(0, 600)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+type StoreChanges = {
+  rules: { writes_enabled: boolean; auto_price_pct: number; daily_limits: Record<string, number> };
+  changes: StoreChange[];
+};
+
+const WAITING = ["pending", "held", "sending"];
+
+// Milestone 7.5: every proposed store change, what the gates decided, and the founder's buttons.
+function StoreChanges() {
+  const { data, error, refresh } = useLiveData(() => api<StoreChanges>("/store/changes"), (e) => e.action.startsWith("store."));
+  const act = useAction();
+  const call = (path: string, json?: object) => act.run(async () => { await api(path, { method: "POST", json }); await refresh(); });
+  if (!data || data.changes.length === 0) return error ? <ErrorNote error={error} /> : null;
+  return (
+    <Card title="TRESSAIR · store changes" className="mt-4">
+      <ErrorNote error={act.error} />
+      <p className="mb-2 text-sm text-slate-400">
+        {data.rules.writes_enabled ? "Store writes are ON." : "Store writes are OFF: nothing is sent to the store."}{" "}
+        Text, tags, images, prices up to {data.rules.auto_price_pct}% and stock apply by themselves within daily limits;
+        everything else waits for you; payments are always refused.
+      </p>
+      <ul className="divide-y divide-white/10">
+        {/* every waiting change (never cut off), then the 30 newest finished ones */}
+        {[...data.changes.filter((c) => WAITING.includes(c.status)),
+          ...data.changes.filter((c) => !WAITING.includes(c.status)).slice(0, 30)].map((c) => (
+          <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <div className="break-words text-sm text-slate-200">{c.summary}</div>
+              <div className="break-words text-xs text-slate-400">
+                {c.kind} · from {c.source} · {toDate(c.created_at).toLocaleString()} · {c.error || c.reason}
+              </div>
+              {WAITING.includes(c.status) && <ChangeDetail c={c} />}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={c.status === "applied" ? "done" : c.status === "pending" ? "pending" : c.status === "refused" || c.status === "failed" || c.status === "rejected" ? "failed" : "inactive"} label={c.status} />
+              {(c.status === "pending" || c.status === "held") && (
+                <>
+                  <Button busy={act.busy} onClick={() => call(`/store/changes/${c.id}/decision`, { decision: "approve" })}>Approve</Button>
+                  <Button variant="ghost" busy={act.busy} onClick={() => call(`/store/changes/${c.id}/decision`, { decision: "reject" })}>Reject</Button>
+                </>
+              )}
+              {c.status === "applied" && c.before && ["text", "tags", "price", "stock"].includes(c.kind) && (
+                <Button variant="ghost" busy={act.busy} onClick={() => call(`/store/changes/${c.id}/undo`)}>Undo</Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }

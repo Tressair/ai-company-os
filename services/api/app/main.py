@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
-               n8n, n8n_actions, policy, pricing, runner, schemas, shopify, tressair_status, workflow)
+               n8n, n8n_actions, policy, pricing, runner, schemas, shopify, store_changes, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -808,6 +808,62 @@ def connections_shopify_refresh(response: Response, db: Session = Depends(get_db
         raise HTTPException(409, "Shopify is not connected: the read-only keys are not set on the PC.")
     shopify.refresh(db, settings)
     return shopify.status(db, settings)
+
+
+def require_proposer(cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
+                     session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+                     via_dashboard: str | None = Header(default=None, alias=VIA_DASHBOARD)) -> str:
+    """Founder, or another integrated AI holding STORE_PROPOSAL_TOKEN: that token can only submit proposals."""
+    token = settings.store_proposal_token.get_secret_value()
+    if token and cred is not None and not via_dashboard and hmac.compare_digest(cred.credentials.encode(),
+                                                                                 token.encode()):
+        return "ai"
+    return require_founder(cred, session, via_dashboard)
+
+
+@app.post("/store/changes")
+def store_change_submit(body: schemas.StoreChangeIn, db: Session = Depends(get_db),
+                        who: str = Depends(require_proposer)):
+    """The one door for changes to the TRESSAIR store (Milestone 7.5). The gates decide; payments are refused."""
+    label = "".join(ch for ch in body.source.lower() if ch.isalnum() or ch in "-_")[:30] or "unnamed"
+    source = f"ai:{label}" if who == "ai" else ("founder" if not body.source else f"founder:{label}")
+    read = shopify.Client(settings) if shopify.configured(settings) else None
+    try:
+        row = store_changes.submit(db, settings, source, body.kind, body.change, body.note, read_client=read)
+    except store_changes.ProposalError as e:
+        raise HTTPException(422, str(e)) from None
+    return store_changes.as_dict(row)
+
+
+@app.get("/store/changes")
+def store_change_list(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    return {"rules": store_changes.rules(settings), "changes": store_changes.recent(db)}
+
+
+@app.post("/store/changes/{change_id}/decision")
+def store_change_decide(change_id: int, body: schemas.StoreDecisionIn, db: Session = Depends(get_db),
+                        _: str = Depends(require_founder)):
+    try:
+        read = shopify.Client(settings) if shopify.configured(settings) else None
+        row = store_changes.decide(db, settings, change_id, body.decision == "approve", read_client=read)
+    except LookupError:
+        raise HTTPException(404, "no such change") from None
+    except store_changes.ProposalError as e:
+        raise HTTPException(409, str(e)) from None
+    return store_changes.as_dict(row)
+
+
+@app.post("/store/changes/{change_id}/undo")
+def store_change_undo(change_id: int, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    from .shopify import ShopifyError
+    try:
+        read = shopify.Client(settings) if shopify.configured(settings) else None
+        row = store_changes.undo(db, settings, change_id, read_client=read)
+    except LookupError:
+        raise HTTPException(404, "no such change") from None
+    except (store_changes.ProposalError, ShopifyError) as e:
+        raise HTTPException(409, str(e)) from None
+    return store_changes.as_dict(row)
 
 
 @app.get("/n8n/allowlist")

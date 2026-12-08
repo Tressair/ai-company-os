@@ -100,6 +100,24 @@ Local PC session (after 7.3 is live):
    (`X-AICO-Secret`) on each allowed webhook, so only this system can start it.
 2. Restart the API and worker tasks.
 
+## Phase 7.5: the gated door for store changes
+
+What exists: `POST /store/changes` takes a proposal (`kind` text, tags, image, price, stock or other, plus the
+`change`). The founder's own sign-in can propose; another AI can propose (and only propose) with
+`STORE_PROPOSAL_TOKEN`. The gates above decide. Projects → **TRESSAIR · store changes** lists every proposal with
+Approve / Reject, and Undo for an applied text, tag, price or stock change.
+
+While `STORE_WRITES_ENABLED` is off (the default) nothing reaches the store: proposals that would apply by
+themselves are kept as `held`, and approving one only records the decision.
+
+Switching writes on (only when the founder says so):
+1. Founder: in the Dev Dashboard make a SECOND app, `AI Company OS (store changes)`, with `write_products`,
+   `write_inventory`, `read_products`, `read_inventory` only. Install it on the store. Keep its Client ID and secret
+   for the PC session.
+2. PC session: `uv run alembic upgrade head` (migration 0008, table `store_changes`; needed even while writes stay
+   off), add `SHOPIFY_WRITE_CLIENT_ID`, `SHOPIFY_WRITE_CLIENT_SECRET` and `STORE_WRITES_ENABLED=true` to `.env`,
+   restart the API.
+
 ## Status
 
 | # | State | PR |
@@ -108,5 +126,5 @@ Local PC session (after 7.3 is live):
 | 7.2 | built; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | this PR |
 | 7.3 | built; live once the founder has made the n8n API key and the PC session sets it (steps below) | this PR |
 | 7.4 | built; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | this PR |
-| 7.5 | gates confirmed 2026-12-08; built switched off; live only with a separate write app | |
+| 7.5 | built, switched off (migration 0008); live only when the founder says so and makes the write app | this PR |
 | 7.6 | last | |

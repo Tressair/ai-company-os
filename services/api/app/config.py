@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     n8n_workflow_filter: str = "tressair"   # only workflows whose name contains this (case ignored)
     # Milestone 7.4: sent as X-AICO-Secret to allow-listed webhooks so n8n can check the call came from here
     n8n_webhook_secret: SecretStr = SecretStr("")
+    # Milestone 7.5: changes to the TRESSAIR store through the gates (app/store_changes.py). OFF by default:
+    # proposals are recorded and judged, nothing is sent. On needs a SEPARATE Shopify app with write scopes.
+    store_writes_enabled: bool = False
+    shopify_write_client_id: str = ""
+    shopify_write_client_secret: SecretStr = SecretStr("")
+    store_proposal_token: SecretStr = SecretStr("")  # lets other AIs (ChatGPT, Codex, ...) submit proposals only
+    store_auto_price_pct: float = 10.0     # a price change up to this % applies by itself (founder, 2026-12-08)
+    store_auto_daily_price: int = 5        # at most this many automatic price changes a day
+    store_auto_daily_stock: int = 20       # at most this many automatic stock changes a day
+    store_auto_daily_content: int = 50     # at most this many automatic text / tag / image changes a day
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}
