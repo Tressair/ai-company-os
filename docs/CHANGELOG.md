@@ -7,6 +7,14 @@
 - Checked live (read-only): the token reads the private `ai-company-demo`; with a wrong token git and gh are refused (no fallback).
 - Tests: `tests/test_gitflow.py` (+6).
 
+## 2026-12-08 — Milestone 6 phase 6.4: health history, disk space, log rotation
+- New `app/ops_history.py`. The watchdog writes one line per run (every 5 minutes) to `logs\health-history.jsonl`: database, API, worker and scheduler up or not, plus free disk space. Kept 30 days (a few hundred KB). A file, not a table, so it keeps working while PostgreSQL is down, and no migration.
+- **Uptime** per part over the last 24 hours and 7 days, and the moments something was down, in `GET /ops` → `history` and on the Operations page (**Health history** card, with the last 7 days of self-repairs and the ones that were told to the founder).
+- **Daily report** now carries an `ops` line: uptime over the last 24 hours and free disk space.
+- **Disk space**: under 5 GB free on the project drive is a `disk.low` alert; the watchdog tells the founder once (again only after it recovered and ran low again).
+- **Log rotation while running**: the API, worker and scheduler keep their log open for days, so the roll-over at start (10 MB) was not enough. The watchdog copies a log over 20 MB to `.log.1` (keeps 3) and empties it; the program keeps writing to the same file. A log over 200 MB (rotation not possible, for example locked) shows as `logs.large`.
+- No migration, no new dependency, no model call. Tests: `tests/test_ops_history.py` (9).
+
 ## 2026-12-08 — Milestone 6 phase 6.3: integration health, Docker Desktop started by the watchdog
 - New `app/integration_health.py`: free checks of every outside part the system depends on: Docker, the test sandbox image, the Obsidian vault, GitHub sign-in (`gh auth status`) and reach (`git ls-remote origin`), the Anthropic and OpenAI keys (the free list-models endpoint, only for live providers), Claude Code (`claude --version`, only when live) and Ollama (only when installed). No model call, nothing paid; command output (which can name the account) is never kept, only "worked / did not".
 - The **watchdog** runs them every 30 minutes and keeps the result in the settings row `integrations.health`. A check that **starts** failing pops up once, with the fix in plain words (for example "The GitHub sign-in on the PC expired: run `gh auth login`"); it is not repeated every run. Failing again after a recovery is told again.

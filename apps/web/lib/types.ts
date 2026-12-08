@@ -157,6 +157,21 @@ export interface OpsStatus {
   event_rules?: EventRule[];
   backups?: OpsBackups;
   integrations?: OpsIntegrations;
+  history?: OpsHistory;
+}
+
+// Milestone 6 phase 6.4: health history written by the watchdog every 5 minutes
+export interface OpsHistory {
+  error?: string;
+  samples_24h?: number;
+  samples_7d?: number;
+  uptime_24h?: Record<string, number | null>;
+  uptime_7d?: Record<string, number | null>;
+  down_24h?: { t: string; down: string[] }[];
+  disk?: { free_gb?: number; total_gb?: number; low?: boolean; error?: string };
+  logs?: { name: string; mb: number }[];
+  repairs?: { at: string | null; action: string; component: string | null; reason: string | null }[];
+  alerts: Record<string, unknown>[];
 }
 
 // Milestone 6 phase 6.3: free integration checks run by the watchdog every 30 minutes
