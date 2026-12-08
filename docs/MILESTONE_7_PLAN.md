@@ -1,7 +1,7 @@
 # Milestone 7: TRESSAIR on Shopify and real n8n automation (plan and status)
 
 _Written 2026-12-08 from docs/MASTER_DIRECTIVE_V3.md ("Proposed Milestone 7 — First business unit" and the business-unit
-section: read-only first, then approved research workflows) and the founder's wishes recorded in the project notes. The
+section) and the founder's wishes recorded in the project notes. The
 founder said go on 2026-12-08 and pre-approved Claude's recommendations; one phase at a time, one PR each. Claude merges
 a PR once CI and the Codex review have fully finished._
 
@@ -139,9 +139,9 @@ vault's `Projects/` folder from the store and n8n summaries.
 
 | # | State | PR |
 |---|---|---|
-| 7.1 | merged; live once the founder has made the read-only app and the PC session has set the keys | #79 |
+| 7.1 | merged; read and write since #91; live once the founder has made the app (read and write scopes) and the keys are in `.env` | #79, #91 |
 | 7.2 | merged; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | #81 |
-| 7.3 | merged; live once the founder has made the n8n API key (scopes `workflow:list`, `workflow:read`, `execution:list`, `execution:read`) and the PC session sets it | #82 |
+| 7.3 | merged; live once the founder has made the n8n API key (read and write scopes, #91) and the PC session sets it | #82 |
 | 7.4 | merged; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | #83 |
 | 7.5 | merged, switched off (migration 0008); live only when the founder says so and makes the write app | #84 |
 | 7.6 | merged; research templates on Projects, weekly vault note (`tressair-weekly`, ships off). **Milestone 7 closed in code 2026-12-08** | #85 |

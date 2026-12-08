@@ -11,7 +11,7 @@ Model choices are defaults and can be changed per agent in Settings. Every agent
 | `research` | Research & Analysis | Claude (Sonnet 5.5) | Technical/market research, documentation analysis, risk review, independent review of proposals | Read web/docs, write reports | — |
 | `developer` | Software Development | Claude Code (local, headless) | Build websites/apps, debug, repos, docs | Edit files inside its project workspace, run tests, commit to a feature branch | Push to `main`, deploy, delete repos/data, install system software |
 | `qa` | Quality Assurance | Claude (Sonnet 5.5) — deliberately a different run from the developer | Test, code review, bugs, security & performance checks, verify completion | Run tests, read code, file FAIL reports | — |
-| `automation` | Automation | n8n + MCP | Connect services, run workflows, recurring jobs | Run read-only workflows | Activate/modify workflows, send messages, anything external or irreversible |
+| `automation` | Automation | n8n + MCP | Connect services, run workflows, recurring jobs | Read workflows and runs (the n8n key has read and write access) | Run an allowed workflow (each run approved), create/modify/publish/unpublish workflows, send messages, anything external or irreversible |
 
 ## Review rules
 - Work is never verified by the agent that produced it (developer → QA; strategy → research reviews).

@@ -93,7 +93,7 @@ def test_fresh_database_upgrades_to_head(db_url):
         indexes = {tuple(i["column_names"]) for i in inspect(engine).get_indexes("jobs") if i.get("unique")}
         assert ("idempotency_key",) in uniques | indexes
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
         _queue_round_trip(engine)
     finally:
         engine.dispose()
@@ -123,5 +123,28 @@ def test_existing_database_keeps_its_data(db_url):
 
         command.upgrade(cfg, "head")  # and it can be applied again
         assert {"jobs", "schedules"} <= set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+
+def test_tressair_rows_become_read_and_write(db_url):
+    """0009: databases seeded before the founder's read-and-write rule (2026-12-08) lose the 'read-only' text."""
+    from app.seed import seed
+    command.upgrade(alembic_cfg(), "0008")
+    engine = make_engine(db_url)
+    try:
+        with sessionmaker(bind=engine)() as db:
+            seed(db)
+        with engine.begin() as c:   # as an old database had it
+            c.execute(text("UPDATE projects SET description = 'Existing AI-run business on n8n Cloud. Connected "
+                           "read-only; its own rules apply.' WHERE key = 'tressair'"))
+            c.execute(text("UPDATE integrations SET config = '{\"instance\": \"<n8n instance>\", \"mode\": "
+                           "\"read-only\"}' WHERE name = 'n8n'"))
+        command.upgrade(alembic_cfg(), "head")
+        with engine.connect() as c:
+            desc = c.execute(text("SELECT description FROM projects WHERE key = 'tressair'")).scalar()
+            cfg = c.execute(text("SELECT config FROM integrations WHERE name = 'n8n'")).scalar()
+        assert "read and write" in desc and "read-only" not in desc
+        assert "read-write" in str(cfg) and "read-only" not in str(cfg)
     finally:
         engine.dispose()

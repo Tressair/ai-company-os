@@ -88,4 +88,4 @@ Ordered by value and risk. Each is a small PR; the founder chose one phase at a 
 - No purchases, deployments, publications or external messages without an approval. Payments are always refused.
 - Docker sandbox for agent code (no network); agents push only `agent/*` branches and open draft PRs; never merge.
 - Nothing listens beyond 127.0.0.1. Remote access only after a separate founder decision (Tailscale plus sign-in).
-- No Shopify or Tressair automation in Milestone 5 or 6 (Shopify is Milestone 7 under directive v3). Tressair systems stay read-only.
+- No Shopify or Tressair automation in Milestone 5 or 6 (Shopify is Milestone 7 under directive v3). Tressair systems stay read-only (superseded 2026-12-08: read and write, see DECISION_LOG).

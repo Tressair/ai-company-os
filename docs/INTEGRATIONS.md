@@ -39,7 +39,7 @@ n8n Cloud, Gmail, Google Drive/Docs/Sheets/Slides/Calendar, Notion, Linear, Asan
 | Reuse | How |
 |---|---|
 | n8n Cloud instance | Automation Agent backend; no second n8n. |
-| Tressair as a project | Registered as `connected` project; Phase 2 adapter reads status (jobs, errors, decisions) read-only. |
+| Tressair as a project | Registered as `connected` project; Phase 2 adapter reads status (jobs, errors, decisions); since 2026-12-08 the Shopify app and n8n key have read and write access (docs/SHOPIFY_N8N_KEYS.md). |
 | Approval/veto + audit pattern | Same ideas re-implemented generically in the Core API (approvals table, append-only audit, signed actions). |
 | Tressair Claude agents | Not merged. They stay Tressair-specific. |
 
