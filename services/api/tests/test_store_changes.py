@@ -91,6 +91,9 @@ def test_auto_change_is_applied_with_writes_on_and_can_be_undone(db, writes):
     stock = submit(db, "stock", {"inventory_item_id": I, "location_id": L, "quantity": 9}, shop)
     q = shop.sent[-1]["variables"]["input"]["quantities"][0]
     assert stock.status == "applied" and q["changeFromQuantity"] == 7 and shop.sent[-1]["variables"]["key"]
+    sc.undo(db, settings, stock.id, http=shop.client())
+    q = shop.sent[-1]["variables"]["input"]["quantities"][0]
+    assert q["quantity"] == 7 and q["changeFromQuantity"] == 9  # undo only if nothing moved the stock since
 
 
 def test_pending_change_waits_for_the_founder(db, writes):

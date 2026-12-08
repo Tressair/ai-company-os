@@ -362,6 +362,8 @@ def undo(db, settings, change_id: int, actor: str = "founder", http=None):
     if row.status != "applied" or not row.before or row.kind not in ("text", "tags", "price", "stock"):
         raise ProposalError("only an applied text, tag, price or stock change with a known old value can be undone")
     back = {**{k: v for k, v in row.change.items() if k.endswith("_id")}, **row.before}
+    if row.kind == "stock":
+        back["_from"] = row.change["quantity"]  # undo only if the stock is still what this change set
     from .shopify import ShopifyError
     try:
         _send(WriteClient(settings, http=http), row.kind, back)
