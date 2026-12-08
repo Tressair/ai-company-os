@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-08 — Milestone 5 phase 5.8: token usage per model, model configuration, memory activity
+- **Analytics → Token usage by model**: calls, tokens in and out, cache read and write, which agents used the model, and estimated cost, for the chosen window (`api_usage.by_model` in `GET /analytics`).
+- **Analytics → Model routing**: how often the 5.7 router picked a cheap or private route (or fell back to the default) and why, with the latest decisions (`routing` in `GET /analytics`, counted from `model.routed`).
+- **Analytics → Memory activity**: notes written, lessons proposed, proposals approved, rejected or refused, vault syncs and failures per day, plus the latest entries with a short summary (new `GET /analytics/memory?days=&limit=`, read from the `brain.*`, `knowledge.*` and `lessons.proposed` audit entries; nothing new is stored).
+- **AI Agents**: each card for an agent that calls a model directly shows its cheap and private routes and its last routing decision, and the founder can edit the routes there (same `PUT /agents/{key}/routes` rules: priced models only; `local` only for private and unused until installed; tool runners keep their own model).
+- Read-only additions, **no migration**, no model calls ($0).
+- Tests: `tests/test_usage_memory.py` (4).
+
 ## 2026-12-07 — Milestone 5 phase 5.7: model routing by complexity, cost and privacy
 - New `app/routing.py`: each agent keeps its own model (the default route). The founder may add a **cheap** route and a **private** route per agent with `PUT /agents/{key}/routes`. `GET /agents/{key}/routes` shows them and the latest decisions. They are kept in one settings row, so there is **no migration**.
 - Before each model call the orchestrator picks a route, checking these in order:

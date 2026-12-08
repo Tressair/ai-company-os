@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api, duration, usd } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
-import type { Analytics, BudgetSummary } from "@/lib/types";
+import type { Analytics, BudgetSummary, MemoryActivity, MemoryBucket } from "@/lib/types";
 import { Card, Empty, ErrorNote, PageHeader, Stat, cx } from "@/components/ui";
 
 const WINDOWS = [7, 30, 90] as const;
@@ -13,6 +13,8 @@ export default function AnalyticsPage() {
   const stats = useLiveData(() => api<Analytics>(`/analytics?days=${days}`),
     (e) => !e.action.startsWith("auth."), [days]);
   const budget = useLiveData(() => api<BudgetSummary>("/budget"), (e) => e.action.startsWith("task.") || e.action === "budget.changed");
+  const memory = useLiveData(() => api<MemoryActivity>(`/analytics/memory?days=${days}&limit=25`),
+    (e) => e.action.startsWith("brain.") || e.action.startsWith("knowledge.") || e.action === "lessons.proposed", [days]);
   const a = stats.data;
   const qaTotal = a ? a.qa.pass + a.qa.fail : 0;
 
@@ -69,6 +71,47 @@ export default function AnalyticsPage() {
             )}
           </Card>
 
+          <Card title="Token usage by model" className="lg:col-span-2">
+            {(a.api_usage.by_model ?? []).length === 0 ? <Empty>No model calls in this period.</Empty> : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="text-left text-xs text-slate-500">
+                    <tr><th className="py-1 font-normal">Model</th><th className="font-normal">Calls</th><th className="font-normal">Tokens in</th>
+                      <th className="font-normal">Tokens out</th><th className="font-normal">Cache read / write</th><th className="font-normal">Used by</th><th className="text-right font-normal">Cost</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 tabular-nums text-slate-300">
+                    {(a.api_usage.by_model ?? []).map((m) => (
+                      <tr key={`${m.provider}/${m.model}`}>
+                        <td className="py-1.5 text-slate-200">{m.model || "—"}<span className="ml-2 text-xs text-slate-500">{m.provider}</span></td>
+                        <td>{m.calls}</td><td>{m.input_tokens.toLocaleString()}</td><td>{m.output_tokens.toLocaleString()}</td>
+                        <td>{m.cache_read_tokens.toLocaleString()} / {m.cache_write_tokens.toLocaleString()}</td>
+                        <td className="text-xs text-slate-400">{m.agents.join(", ")}</td>
+                        <td className="text-right">{usd(m.cost_usd, 4)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Model routing">
+            {!a.routing || a.routing.routed === 0 ? (
+              <Empty>No routing decisions in this period. Every call used its agent&apos;s default model.</Empty>
+            ) : (
+              <>
+                <Bars rows={Object.entries(a.routing.by_route).map(([k, v]) => ({ label: k, value: v }))} empty="" />
+                <ul className="mt-3 space-y-1 text-xs text-slate-400">
+                  {a.routing.recent.slice(0, 6).map((r, i) => (
+                    <li key={i} className="truncate" title={r.reason}>
+                      <span className="text-slate-500">{new Date(r.at).toLocaleString()}</span> · {r.agent} → <span className="text-cyan-200">{r.model || r.route}</span> · {r.reason}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Card>
+
           <Card title="Cost by agent">
             <Bars rows={(a.api_usage.by_agent ?? []).map((x) => ({ label: x.agent, value: x.cost_usd, hint: `${x.calls} calls` }))} money
               empty="No model calls in this period." />
@@ -90,6 +133,8 @@ export default function AnalyticsPage() {
               {a.knowledge.updated_in_window} updated in this period · {a.knowledge.proposals_pending ?? 0} agent proposals waiting
             </p>
           </Card>
+
+          <MemoryCard m={memory.data} error={memory.error} />
 
           <Card title="Failures" className="lg:col-span-2">
             {Object.keys(a.failures).length === 0 ? <Empty>No crashes, blocked requests or memory write failures in this period.</Empty> : (
@@ -154,5 +199,61 @@ function Bars({ rows, money, empty, tone = "bg-gradient-to-r from-blue-600 to-cy
         </li>
       ))}
     </ul>
+  );
+}
+
+const MEMORY_BUCKETS: { key: MemoryBucket; label: string; cls: string }[] = [
+  { key: "written", label: "notes written", cls: "bg-cyan-400/80" },
+  { key: "proposed", label: "lessons proposed", cls: "bg-violet-400/80" },
+  { key: "approved", label: "approved", cls: "bg-emerald-400/80" },
+  { key: "rejected", label: "rejected or refused", cls: "bg-amber-400/80" },
+  { key: "synced", label: "vault syncs", cls: "bg-blue-500/80" },
+  { key: "failed", label: "failures", cls: "bg-rose-400/80" },
+];
+
+function MemoryCard({ m, error }: { m: MemoryActivity | null; error: string | null }) {
+  const H = 90;
+  const total = (d: MemoryActivity["daily"][number]) => MEMORY_BUCKETS.reduce((s, b) => s + d[b.key], 0);
+  const max = m ? Math.max(1, ...m.daily.map(total)) : 1;
+  const tone = (b: MemoryBucket) => MEMORY_BUCKETS.find((x) => x.key === b)?.cls ?? "bg-slate-400";
+  return (
+    <Card title="Memory activity" className="lg:col-span-2">
+      <ErrorNote error={error} />
+      {!m ? <Empty>Loading…</Empty> : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <div className="flex items-end gap-[3px]">
+              {m.daily.map((d) => (
+                <div key={d.day} className="flex min-w-0 flex-1 flex-col justify-end overflow-hidden rounded-sm bg-white/[0.03]" style={{ height: H }}
+                  title={`${d.day}: ` + MEMORY_BUCKETS.map((b) => `${b.label} ${d[b.key]}`).join(", ")}>
+                  {[...MEMORY_BUCKETS].reverse().map((b) => (
+                    <div key={b.key} className={cx(b.cls, "transition-all duration-700")} style={{ height: (d[b.key] / max) * H }} />
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-400">
+              {MEMORY_BUCKETS.map((b) => (
+                <span key={b.key}><i className={cx("mr-1 inline-block h-2 w-2 rounded-sm", b.cls)} />{b.label} {m.totals[b.key]}</span>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-slate-500">{m.proposals_pending} agent proposals waiting for you on Approvals.</p>
+          </div>
+          {m.recent.length === 0 ? <Empty>No memory activity in this period.</Empty> : (
+            <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-1 text-xs">
+              {m.recent.map((e) => (
+                <li key={e.id} className="flex gap-2">
+                  <i className={cx("mt-1 inline-block h-2 w-2 shrink-0 rounded-sm", tone(e.bucket))} />
+                  <div className="min-w-0">
+                    <div className="text-slate-300">{e.action} <span className="text-slate-500">· {e.actor} · {new Date(e.at).toLocaleString()}</span></div>
+                    {e.summary && <div className="truncate text-slate-500" title={e.summary}>{e.summary}</div>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
