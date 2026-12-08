@@ -155,3 +155,51 @@ def test_windows_repair_offsite_runs_sync(tmp_path, drive, monkeypatch):
     assert w._offsite() == "behind"
     w.repair("offsite")
     assert w._offsite() == "ok"
+
+
+def test_offsite_restore_test_stays_due_until_it_runs_on_the_offsite_copy(db, tmp_path, drive, monkeypatch):
+    # Codex review of #64, P2: a fallback to the local file must not count as the off-site test for a month
+    from datetime import datetime, timezone
+    from tests.test_backups import FakeDocker
+    src = local(tmp_path, "aico_2026-12-01.dump")
+    monkeypatch.setattr(settings, "offsite_dir", drive)  # set up, but still empty: the test falls back to local
+    monkeypatch.setattr(settings, "offsite_key", SecretStr(KEY))
+    out = backups.restore_test_job(db, {}, "w", directory=src, run=FakeDocker(), sleep=lambda s: None)
+    assert out["ok"] and out["source"] == "local"
+    state = backups.restore_test_state(db)
+    now = datetime.now(timezone.utc)
+    assert state["last_pass_at"] and state["last_offsite_pass_at"] is None
+    assert backups.restore_test_due(state, now, offsite_on=True)  # the off-site copy is still untested
+    assert not backups.restore_test_due(state, now, offsite_on=False)
+    assert backups.summary(db, src)["restore_test_due"] is True
+    offsite.sync(src, drive, KEY)
+    out = backups.restore_test_job(db, {}, "w", directory=src, run=FakeDocker(), sleep=lambda s: None)
+    assert out["source"] == "offsite"
+    state = backups.restore_test_state(db)
+    assert state["last_offsite_pass_at"] == state["at"]
+    offsite_pass = state["at"]
+    assert not backups.restore_test_due(state, now, offsite_on=True)
+    assert backups.summary(db, src)["restore_test_due"] is False
+    # a later local-only pass keeps the off-site date, and a month later the off-site test is due again
+    backups.restore_test_job(db, {"file": "aico_2026-12-01.dump"}, "w", directory=src, run=FakeDocker(),
+                             sleep=lambda s: None)
+    state = backups.restore_test_state(db)
+    assert state["source"] == "local" and state["last_offsite_pass_at"] == offsite_pass
+    assert backups.restore_test_due(state, now + timedelta(days=31), offsite_on=True)
+
+
+def test_watchdog_sees_the_offsite_restore_test_as_due(db, tmp_path, drive, monkeypatch):
+    from datetime import datetime, timezone
+    from contextlib import contextmanager
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    backups.record_restore_test(db, {"ok": True, "at": now, "file": "aico_a.dump", "source": "local"}, "w")
+    monkeypatch.setattr(settings, "backup_dir", local(tmp_path, "aico_a.dump"))
+
+    @contextmanager
+    def sf():
+        yield db
+    w = watchdog.WindowsActions(session_factory=sf, run=None, children=lambda p: [])
+    assert w._backups()[:2] == ("ok", False)  # off-site not set up: the local pass is enough
+    monkeypatch.setattr(settings, "offsite_dir", drive)
+    monkeypatch.setattr(settings, "offsite_key", SecretStr(KEY))
+    assert w._backups()[:2] == ("ok", True)  # set up: due until a test passes on the off-site copy

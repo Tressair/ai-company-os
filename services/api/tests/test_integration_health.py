@@ -70,7 +70,7 @@ def test_all_good(tmp_path):
 def test_failures_and_skips(tmp_path):
     codes = {"https://api.anthropic.com/v1/models?limit=1": 401, "https://api.openai.com/v1/models": 0}
     c = cfg(tmp_path, live={"anthropic", "openai"}, openai_api_key=SecretStr("sk-o"))
-    r = by_name(ih.run_checks(c, run=Run(fail={"docker info", "gh auth"}), http=lambda u, h: codes[u], which=which))
+    r = by_name(ih.run_checks(c, run=Run(fail={"docker ps", "gh auth"}), http=lambda u, h: codes[u], which=which))
     assert r["docker"] == {"name": "docker", "ok": False, "detail": "Docker is not running"}
     assert r["testrunner_image"]["ok"] is None  # needs Docker: not counted twice
     assert r["github_login"]["ok"] is False and r["anthropic"]["detail"] == "key refused (HTTP 401)"
@@ -121,13 +121,13 @@ def test_watchdog_tells_new_integration_failures_once():
 
 
 class Docker:
-    """docker info fails until Docker Desktop was started and `up_after` more checks passed."""
+    """the Docker probe fails until Docker Desktop was started and `up_after` more checks passed."""
     def __init__(self, up_after=2, starts=True):
         self.calls, self.started, self.left, self.starts = [], False, up_after, starts
 
     def __call__(self, cmd, **kw):
         self.calls.append(cmd)
-        if cmd[:2] == ["docker", "info"]:
+        if cmd[:2] == ["docker", "ps"]:
             if self.started and self.starts:
                 self.left -= 1
                 return subprocess.CompletedProcess(cmd, 0 if self.left <= 0 else 1, "", "")
@@ -292,14 +292,14 @@ def test_integration_failures_found_after_a_repair_are_told():
 
 
 def test_docker_wait_counts_slow_probes(tmp_path, monkeypatch):
-    """A `docker info` that hangs until its timeout uses up the budget too: about DOCKER_WAIT in all."""
+    """A Docker probe that hangs until its timeout uses up the budget too: about DOCKER_WAIT in all."""
     exe = tmp_path / "Docker Desktop.exe"
     exe.write_text("")
     monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", exe)
     clock = [0.0]
 
     def run(cmd, **kw):
-        if cmd[:2] == ["docker", "info"]:
+        if cmd[:2] == ["docker", "ps"]:
             clock[0] += kw["timeout"]  # hangs for its whole timeout
             raise subprocess.TimeoutExpired(cmd, kw["timeout"])
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -312,3 +312,36 @@ def test_docker_wait_counts_slow_probes(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="did not answer"):
         w.repair("postgres")
     assert clock[0] <= watchdog.DOCKER_WAIT + 1
+
+
+class SlowDocker:
+    """Docker that is slow, not down: the first probe times out, the second answers. `docker info` is never used."""
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append((cmd, kw.get("timeout")))
+        assert cmd[:2] != ["docker", "info"]
+        if cmd == ih.DOCKER_PROBE and sum(c == ih.DOCKER_PROBE for c, _ in self.calls) == 1:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def test_slow_docker_is_not_reported_down():
+    r = SlowDocker()
+    assert ih.docker_probe(r) == (True, "ok")
+    assert [t for _, t in r.calls] == list(ih.DOCKER_TRIES)
+    down = Run(fail={"docker ps"})
+    assert ih.docker_probe(down) == (False, "exit 1") and down.calls == [ih.DOCKER_PROBE] * 2
+    assert ih.docker_probe(Run(fail={"docker ps", "missing"})) == (False, "docker not installed")
+
+
+def test_slow_docker_does_not_start_docker_desktop(tmp_path, monkeypatch):
+    exe = tmp_path / "Docker Desktop.exe"
+    exe.write_text("")
+    monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", exe)
+    d = SlowDocker()
+    w = watchdog.WindowsActions(session_factory=None, run=d, children=lambda p: [], sleep=lambda s: None)
+    w.repair("postgres")
+    assert not any(c[0] == "cmd" for c, _ in d.calls)  # answered on the retry: no Docker Desktop start
+    assert [c for c, _ in d.calls][-1] == ["docker", "restart", "ai-company-postgres"]

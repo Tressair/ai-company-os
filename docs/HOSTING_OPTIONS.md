@@ -35,6 +35,10 @@ while it is off (the worker can be told to take only the other job kinds with `W
    self-repairing and backed up off-site, which was the main gap. No cost.
 2. **When the founder wants it up while the PC is off** (travel, power cuts) or Tressé (Milestone 7) needs it 24/7:
    **B, a mini PC at home**, about $250 once. Lowest running cost, data stays at home, same tools as today.
+   A refurbished **Windows** mini PC (16 GB, 256 GB SSD, about €200–370, roughly 10–20 W) is the low-effort variant:
+   it keeps today's Windows tasks, watchdog and Docker Desktop unchanged, so no Linux work (steps 3 and 6 below) is
+   needed. Measure its wall power, restarts and model load before retiring the current PC. For comparison, the
+   current PC at 25–60 W around the clock costs about €6–15/month at €0.35/kWh (fewer extra hours if it is on anyway).
 3. Choose **C** only if the house's power or internet is unreliable, after agreeing that the database may live at an EU
    provider. Cheapest entry: Hetzner CX23 (about €5.49/month + VAT).
 
@@ -53,6 +57,17 @@ while it is off (the worker can be told to take only the other job kinds with `W
    `infra/milestone5/compose.yml` starts only the API, worker and scheduler. Add a dashboard build and start service
    on port 3000, pointed at the API, before step 7.
 7. Remote access: Tailscale on the new machine (docs/REMOTE_ACCESS.md), two-step sign-in on.
+
+### Cutover and rollback (from Codex's draft #70)
+- **Rehearse first** on the new machine with synthetic data: restore into a separate database, check the migration head,
+  row and vector counts, sign-in, one job run, one scheduler occurrence (not two), restart recovery. Note how long the
+  restore took. Review what the dump contains (requests, approvals, audit log, memory) before real data moves.
+- **Cutover:** pause schedules and new requests on the PC, let running jobs finish, stop the PC's worker and scheduler,
+  take and verify a final backup, restore it on the new machine, check it, then start there and resume only the
+  approved schedules. Keep the PC stack stopped but intact for rollback.
+- **Rollback:** if a check fails before the new machine accepted any writes, stop it and restart the PC stack. If it
+  did accept writes, stop both, reconcile the new machine's data and anything it already did outside (messages, jobs)
+  before reopening either. Only one host owns the queue and the schedules at any time.
 
 ## Founder decision (2026-12-08)
 **A: keep the PC (free).** Nothing is bought or rented. Revisit B (mini PC) when the system must stay up while the PC is

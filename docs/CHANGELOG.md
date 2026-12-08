@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 close-out: off-site drill stays due, slow Docker is not down, hosting cutover steps
+- **The off-site restore test stays due until it really runs (Codex on #64, P2):** the restore result now records `source` (`offsite` or `local`) and a separate `last_offsite_pass_at`. With the off-site copy set up, a test that fell back to the local file (off-site folder missing or still empty) no longer counts for the month: the watchdog keeps queuing it (at most daily) until a test passes on the decrypted off-site copy.
+- **Slow Docker is no longer reported as down:** Docker Desktop on the PC answers `docker info` in 9–21 s (sometimes over 30 s). The integration check and the watchdog's Docker check now use `docker ps -q` (about 3 s) with one retry (20 s, then 25 s) before Docker counts as down or Docker Desktop is started; `_ensure_docker` keeps its single deadline (`DOCKER_WAIT`).
+- docs/HOSTING_OPTIONS.md: rehearsal, cutover and rollback steps and the Windows mini PC variant, taken from Codex's closed draft #70.
+- docs/NEXT_SESSION_HANDOFF.md: the log-rotation finding (#67) must be checked on Windows before any code change.
+- No migration, no new dependency. Tests: `tests/test_offsite.py` (+2), `tests/test_integration_health.py` (+2).
+
 ## 2026-12-08 — Phone app: the dashboard installs on Android
 - The dashboard is now an installable web app (`apps/web/app/manifest.ts`, icons in `apps/web/public/icons/`). On Android, Chrome offers **Install app** once it is opened over the private https address from docs/REMOTE_ACCESS.md; it then opens full screen from a home screen icon. Free, no app store.
 - A small service worker (`apps/web/public/sw.js`) shows a "can't reach your Command Center" page when the PC or Tailscale is off. It stores no API answers or pages.

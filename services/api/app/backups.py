@@ -95,9 +95,22 @@ def last_pass_at(state: dict[str, Any] | None) -> datetime | None:
     return datetime.fromisoformat(raw) if raw else None
 
 
-def restore_test_due(state: dict[str, Any] | None, now: datetime) -> bool:
+def last_offsite_pass_at(state: dict[str, Any] | None) -> datetime | None:
+    raw = (state or {}).get("last_offsite_pass_at")
+    return datetime.fromisoformat(raw) if raw else None
+
+
+def restore_test_due(state: dict[str, Any] | None, now: datetime, offsite_on: bool = False) -> bool:
+    """Due when no test passed within RESTORE_EVERY. With the off-site copy set up, also due until a test has
+    passed against the off-site copy itself: a test that fell back to the local file (off-site folder missing
+    or still empty) does not count for it, so the off-site copy is not left untested for another month."""
     passed = last_pass_at(state)
-    return passed is None or now - passed > RESTORE_EVERY
+    if passed is None or now - passed > RESTORE_EVERY:
+        return True
+    if offsite_on:
+        off = last_offsite_pass_at(state)
+        return off is None or now - off > RESTORE_EVERY
+    return False
 
 
 def alerts(backups: dict[str, Any], restore: dict[str, Any] | None, now: datetime) -> list[dict[str, Any]]:
@@ -127,8 +140,10 @@ def summary(db, directory: Path = BACKUP_DIR, now: datetime | None = None) -> di
     now = now or datetime.now(timezone.utc)
     b = inspect_backups(directory, now)
     r = restore_test_state(db)
-    o = offsite.status(directory, settings.offsite_dir, settings.offsite_key.get_secret_value())
-    return {"backups": b, "restore_test": r, "restore_test_due": restore_test_due(r, now), "offsite": o,
+    key = settings.offsite_key.get_secret_value()
+    o = offsite.status(directory, settings.offsite_dir, key)
+    due = restore_test_due(r, now, offsite.configured(settings.offsite_dir, key))
+    return {"backups": b, "restore_test": r, "restore_test_due": due, "offsite": o,
             "alerts": alerts(b, r, now) + offsite.alerts(o)}
 
 
@@ -224,6 +239,9 @@ def record_restore_test(db, result: dict[str, Any], actor: str) -> dict[str, Any
     previous = dict(row.value) if row and isinstance(row.value, dict) else {}
     value = dict(result)
     value["last_pass_at"] = result["at"] if result.get("ok") else previous.get("last_pass_at")
+    # Kept apart: only a pass against the decrypted off-site copy proves that copy (see restore_test_due).
+    value["last_offsite_pass_at"] = (result["at"] if result.get("ok") and result.get("source") == "offsite"
+                                     else previous.get("last_offsite_pass_at"))
     if row is None:
         db.add(Setting(key=RESTORE_KEY, value=value))
     else:
@@ -282,10 +300,12 @@ def restore_test_job(db, payload: dict[str, Any], actor: str, directory: Path = 
         raise SystemJobError(f"backup {dump.name} not found")
     # Docker not usable raises RuntimeError: nothing was tested, so the queue retries later.
     result = run_restore_test(dump, run=run, sleep=sleep, expected_revision=live_revision(db))
+    result["source"] = "local"
     value = record_restore_test(db, result, actor)
     if not result["ok"]:
         raise SystemJobError("restore test failed: " + "; ".join(result["problems"])[:300])
-    return {k: value.get(k) for k in ("ok", "file", "seconds", "tables", "tables_restored", "rows", "revision")}
+    return {k: value.get(k) for k in ("ok", "file", "source", "seconds", "tables", "tables_restored", "rows",
+                                      "revision")}
 
 
 def _offsite_copy() -> Path | None:
