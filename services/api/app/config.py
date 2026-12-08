@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     claude_code_exe: str = "claude"
     claude_code_timeout_s: int = 900
     workspaces_dir: Path = PROJECT_ROOT / "workspaces"
+    # Fine-grained GitHub token for the agents' git and gh calls (only the agent repositories, Contents and
+    # Pull requests). Read from .env only, never logged, never given to Claude Code. Empty = the founder's
+    # own git / gh login is used.
+    github_token: SecretStr = SecretStr("")
 
     # Isolated test runner (Docker, no network) for code written by the Developer agent
     testrunner_enabled: bool = True

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-08 — Agents use a fine-grained GitHub token (plan step C5)
+- New setting `GITHUB_TOKEN` (`.env` only, never logged). When set, every `git` call of the Developer flow (`app/gitflow.py`: clone, fetch, push of `agent/*` branches) sends the token to github.com through `GIT_CONFIG_*` environment entries and switches git's credential helpers off; `gh` (draft pull requests) gets `GH_TOKEN`. So the agents can only do what the token allows, and a refused or expired token fails at once instead of falling back to the founder's own login. Without it nothing changes.
+- The token is never in a command line, URL or workspace config, and `GITHUB_TOKEN` / `GH_TOKEN` are stripped from Claude Code's environment.
+- GitHub page: the git/gh tile says whether the agents use the agent token or the founder's own login (`tools.token` in `GET /connections/github`).
+- Checked live (read-only): the token reads the private `ai-company-demo`; with a wrong token git and gh are refused (no fallback).
+- Tests: `tests/test_gitflow.py` (+6).
 ## 2026-12-08 — Milestone 6 phase 6.2: encrypted off-site copy of the backups
 - New `app/offsite.py`: each nightly `backups\aico_<stamp>.dump` is encrypted on the PC (AES-256-GCM, file name bound in, format `AICOENC1` + nonce + ciphertext) and copied to `OFFSITE_DIR` as `aico_<stamp>.dump.enc`. Every copy is decrypted again and compared before it counts; a copy that does not read back is removed. The folder keeps the newest 30 nights; a night that fell out is not copied again. The key is only in `.env` (`OFFSITE_KEY`); `/ops` never shows it.
 - **Off by default**: nothing happens until both `OFFSITE_DIR` and `OFFSITE_KEY` are set (setup: docs/MILESTONE_6_PLAN.md, "Switching on the off-site copy").
@@ -9,6 +15,7 @@
 - CLI: `uv run python -m app.offsite make-key | status | sync | decrypt --file <x.dump.enc> --out <x.dump>`.
 - **New dependency** `cryptography` (free, open source; `uv sync` on the PC downloads it). No migration, no model call, nothing paid.
 - Tests: `tests/test_offsite.py` (16), `tests/test_backups.py` (+1).
+
 
 ## 2026-12-08 — Milestone 6 phase 6.1: backups checked, repaired and restore-tested automatically
 - **Backup health** (`app/backups.py`, $0, read-only): the newest `backups\aico_*.dump` decides: `ok`, `stale` (older than 26 h), `missing` or `too_small` (under 1 KB). `GET /ops` returns it under `backups` and adds `backup.stale` / `backup.missing` / `backup.too_small` to the health alerts. Operations shows a new **Backups** card. Folder: `BACKUP_DIR` (default `<project>\backups`).

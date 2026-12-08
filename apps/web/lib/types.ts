@@ -337,7 +337,7 @@ export interface AgentPullRequest {
 }
 
 export interface GithubView {
-  tools: { git: boolean; gh: boolean };
+  tools: { git: boolean; gh: boolean; token?: boolean };
   projects: { key: string; name: string; kind: string; repo: string | null; default_branch: string; pull_requests: number }[];
   pull_requests: AgentPullRequest[];
 }

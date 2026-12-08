@@ -227,7 +227,9 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
 2. **Founder switches (all off by default):** event rules on Operations (`vault.changed`, `pr.merged`); the
    `weekly-lessons` schedule; cheap / private model routes per agent on AI Agents. Local private model (Ollama)
    only after the install approval.
-3. **Plan step C5:** the founder creates the fine-grained GitHub token (Claude reminds with the exact clicks).
+3. **Plan step C5: done 2026-12-08.** Fine-grained token `ai-company-os agents` for `Tressair/ai-company-demo` only
+   (Contents + Pull requests read and write; expires 2027-03-08) in the PC's `.env` as `GITHUB_TOKEN`; the agents'
+   `git` and `gh` use only it (no fallback to the founder's login). Renew before 2027-03-08.
 4. Milestone 6 (operational readiness, directive v3) started 2026-12-08 on the founder's go: plan and status in
    docs/MILESTONE_6_PLAN.md, phases 6.1–6.7, one PR each. 6.1 (backup health, watchdog redoes a missed backup,
    automatic monthly restore test; no migration) is in #63; after merge the local PC session pulls `main` and restarts
