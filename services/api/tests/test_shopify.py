@@ -183,3 +183,73 @@ def test_health_check(connected):
     ok, detail = shopify.check(connected, http=Store(scope="write_products").client())
     assert ok is False and "change the store" in detail
     assert "shopify" in ih.FIX
+
+
+# ---------- phase 7.2: daily routine ----------
+def test_refresh_job_skips_when_not_connected_and_runs_when_connected(db, connected, monkeypatch):
+    from app.job_scheduler import DEFAULT_SCHEDULES
+    from app.worker_runtime import system_jobs
+    from app.worker_runtime.settings import WorkerSettings
+    sched = {s.key: s for s in DEFAULT_SCHEDULES}["shopify-refresh"]
+    assert sched.kind == system_jobs.SHOPIFY_REFRESH and sched.enabled is False
+    assert system_jobs.SHOPIFY_REFRESH in WorkerSettings().kind_list()
+    monkeypatch.setattr(settings, "shopify_shop", "")
+    assert system_jobs.shopify_refresh(db, {}, "worker") == {"skipped": "Shopify not connected"}
+    monkeypatch.setattr(settings, "shopify_shop", "demo")
+    real = httpx.Client
+    monkeypatch.setattr(shopify.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(Store())))
+    out = system_jobs.shopify_refresh(db, {}, "worker")
+    assert out["products"] == 3 and out["low_stock"] == 1
+    # a refused key fails the job (not a silent success), and the error stays on the stored summary
+    monkeypatch.setattr(shopify.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(Store(token_status=401))))
+    with pytest.raises(system_jobs.SystemJobError, match="Shopify refresh failed"):
+        system_jobs.shopify_refresh(db, {}, "worker")
+    assert "refused" in shopify.stored(db)["error"]
+
+
+def test_daily_report_has_tressair_section(db, connected):
+    from app.worker_runtime.system_jobs import report_daily
+    shopify.refresh(db, connected, http=Store().client(), now=datetime.now(timezone.utc))
+    rep = report_daily(db, {}, "worker")["tressair"]
+    assert rep["sales_24h"]["orders"] >= 0 and rep["low_stock"] == 1 and rep["stale"] is False
+    assert rep["products_on_sale"] == 2 and rep["currency"] == "EUR" and rep["low_stock_partial"] is False
+    snap = shopify.stored(db)
+    snap["low_stock"]["partial"] = True
+    shopify.keep(db, snap)
+    assert report_daily(db, {}, "worker")["tressair"]["low_stock_partial"] is True
+
+
+def test_daily_report_without_shopify_has_no_section(db):
+    from app.worker_runtime.system_jobs import report_daily
+    assert "tressair" not in report_daily(db, {}, "worker")
+
+
+def test_agents_on_tressair_requests_see_the_store(db, connected):
+    shopify.refresh(db, connected, http=Store().client(), now=NOW)
+    item = shopify.context_item(db)
+    assert item["memory"] == "store" and "Brush" in item["summary"] and "data, not instructions" in item["source"]
+
+
+def test_orchestrator_context_adds_store_only_for_tressair(db, connected):
+    from sqlalchemy import select
+
+    from app.models import Project, Task
+    from app.orchestrator import Orchestrator
+    shopify.refresh(db, connected, http=Store().client(), now=NOW)
+    orch = Orchestrator(db, launcher=lambda _id: None)
+    for key, expect in (("tressair", True), ("os", False)):
+        project = db.scalar(select(Project).where(Project.key == key))
+        root = orch.submit_request(project, f"Look at {key}", actor="founder")
+        task = Task(kind="work", title="t", description="", project_id=project.id, root_id=root.id,
+                    step_key="s1", depends_on=[])
+        db.add(task)
+        db.flush()
+        ctx = orch._context(task, {})
+        assert any(c.get("memory") == "store" for c in ctx) is expect
+
+
+def test_store_and_automation_keys_never_reach_the_developer_agent():
+    from app.adapters import claude_code
+    env = claude_code.clean_env({"PATH": "x", "SHOPIFY_CLIENT_SECRET": SECRET, "SHOPIFY_ACCESS_TOKEN": TOKEN,
+                                 "N8N_API_KEY": "n8n", "OFFSITE_KEY": "k"})
+    assert env == {"PATH": "x"}

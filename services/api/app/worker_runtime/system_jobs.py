@@ -11,6 +11,8 @@ none of them can spend money.
                  migration or new dependencies become a System alert (`review.flagged`).
 - lessons.weekly (phase 5.6) propose one lesson note per department with repeated problems this week, and
                  one decision note per action the founder declined repeatedly; proposals only (app/lessons.py)
+- shopify.refresh (phase 7.2) fetch the TRESSAIR store summary (read-only queries, app/shopify.py); skipped while
+                 Shopify is not connected. A failure keeps the last good summary and is not retried
 - backup.restore_test (phase 6.1) restore the newest nightly backup into a throwaway PostgreSQL container and
                  check it (app/backups.py); queued by the watchdog once a month. Never touches the live database
 
@@ -34,6 +36,7 @@ REPORT_DAILY = "report.daily"
 REVIEW_FOLLOWUP = "review.followup"
 LESSONS_WEEKLY = "lessons.weekly"
 BACKUP_RESTORE_TEST = "backup.restore_test"
+SHOPIFY_REFRESH = "shopify.refresh"
 
 
 class SystemJobError(Exception):
@@ -68,6 +71,14 @@ def report_daily(db: Session, payload: dict[str, Any], actor: str) -> dict[str, 
     try:  # phase 6.4: uptime of the 24/7 parts and disk space, from the watchdog's history
         from ..ops_history import report_line
         report["ops"] = report_line()
+    except Exception:  # noqa: BLE001 - the report never fails over this
+        pass
+    try:  # phase 7.2: the TRESSAIR store (sales, products on sale, low stock); no customer data
+        from .. import shopify
+        from ..config import settings
+        store = shopify.report_section(db, settings)
+        if store is not None:
+            report["tressair"] = store
     except Exception:  # noqa: BLE001 - the report never fails over this
         pass
     record(db, actor, "report.daily", "system", report)
@@ -134,6 +145,19 @@ def lessons_weekly(db: Session, payload: dict[str, Any], actor: str) -> dict[str
     return propose_weekly(db, actor)
 
 
+def shopify_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    from .. import shopify
+    from ..config import settings
+    if not shopify.configured(settings):
+        return {"skipped": "Shopify not connected"}
+    value = shopify.refresh(db, settings)
+    if value.get("error"):
+        # The error is already stored with the snapshot; fail the job so Operations shows it.
+        raise SystemJobError(f"Shopify refresh failed: {value['error']}")
+    return {"products": value["products"]["total"], "low_stock": len(value["low_stock"]["items"]),
+            "orders_24h": value["sales"]["last_24h"]["orders"]}
+
+
 def backup_restore_test(db: Session, payload: dict[str, Any], actor: str) -> dict[str, Any]:
     from ..backups import restore_test_job
     return restore_test_job(db, payload, actor)
@@ -145,4 +169,5 @@ HANDLERS: dict[str, Callable[[Session, dict[str, Any], str], dict[str, Any]]] = 
     REVIEW_FOLLOWUP: review_followup,
     LESSONS_WEEKLY: lessons_weekly,
     BACKUP_RESTORE_TEST: backup_restore_test,
+    SHOPIFY_REFRESH: shopify_refresh,
 }
