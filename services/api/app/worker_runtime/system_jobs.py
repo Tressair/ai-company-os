@@ -152,7 +152,8 @@ def shopify_refresh(db: Session, payload: dict[str, Any], actor: str) -> dict[st
         return {"skipped": "Shopify not connected"}
     value = shopify.refresh(db, settings)
     if value.get("error"):
-        return {"error": value["error"]}
+        # The error is already stored with the snapshot; fail the job so Operations shows it.
+        raise SystemJobError(f"Shopify refresh failed: {value['error']}")
     return {"products": value["products"]["total"], "low_stock": len(value["low_stock"]["items"]),
             "orders_24h": value["sales"]["last_24h"]["orders"]}
 

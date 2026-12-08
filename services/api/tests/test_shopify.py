@@ -200,6 +200,11 @@ def test_refresh_job_skips_when_not_connected_and_runs_when_connected(db, connec
     monkeypatch.setattr(shopify.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(Store())))
     out = system_jobs.shopify_refresh(db, {}, "worker")
     assert out["products"] == 3 and out["low_stock"] == 1
+    # a refused key fails the job (not a silent success), and the error stays on the stored summary
+    monkeypatch.setattr(shopify.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(Store(token_status=401))))
+    with pytest.raises(system_jobs.SystemJobError, match="Shopify refresh failed"):
+        system_jobs.shopify_refresh(db, {}, "worker")
+    assert "refused" in shopify.stored(db)["error"]
 
 
 def test_daily_report_has_tressair_section(db, connected):
@@ -207,7 +212,11 @@ def test_daily_report_has_tressair_section(db, connected):
     shopify.refresh(db, connected, http=Store().client(), now=datetime.now(timezone.utc))
     rep = report_daily(db, {}, "worker")["tressair"]
     assert rep["sales_24h"]["orders"] >= 0 and rep["low_stock"] == 1 and rep["stale"] is False
-    assert rep["products_on_sale"] == 2 and rep["currency"] == "EUR"
+    assert rep["products_on_sale"] == 2 and rep["currency"] == "EUR" and rep["low_stock_partial"] is False
+    snap = shopify.stored(db)
+    snap["low_stock"]["partial"] = True
+    shopify.keep(db, snap)
+    assert report_daily(db, {}, "worker")["tressair"]["low_stock_partial"] is True
 
 
 def test_daily_report_without_shopify_has_no_section(db):

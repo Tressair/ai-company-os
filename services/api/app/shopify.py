@@ -323,7 +323,8 @@ def report_section(db, settings, now: datetime | None = None) -> dict | None:
     return {"connected": True, "fetched_at": snap["fetched_at"], "stale": age > STALE_AFTER,
             "error": snap.get("error"), "sales_24h": snap["sales"]["last_24h"], "sales_7d": snap["sales"]["last_7d"],
             "currency": (snap.get("shop") or {}).get("currency"),
-            "products_on_sale": snap["products"].get("active"), "low_stock": len(snap["low_stock"]["items"])}
+            "products_on_sale": snap["products"].get("active"), "low_stock": len(snap["low_stock"]["items"]),
+            "low_stock_partial": bool(snap["low_stock"].get("partial"))}
 
 
 def context_item(db) -> dict | None:
