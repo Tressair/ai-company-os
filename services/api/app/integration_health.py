@@ -14,6 +14,7 @@ Each check is free (no model call, no paid request) and has a short timeout:
 | anthropic / openai | list the models with the key (free endpoint): proves the key is valid | that provider is live |
 | claude_code | `claude --version` | `claude-code` is live |
 | ollama | `GET 127.0.0.1:11434/api/tags` | `ollama` is installed |
+| shopify | the TRESSAIR store key works and carries only read scopes (app/shopify.py) | Shopify keys are set |
 
 Who runs it: the watchdog, at most every `INTERVAL` (app/watchdog.py). Results are kept in the settings row
 `integrations.health` and shown on Operations (`GET /ops` -> `integrations`). Docker not running is
@@ -55,6 +56,8 @@ FIX = {
     "openai": "The OpenAI API key was refused: create a new key and put it in .env.",
     "claude_code": "Claude Code does not start on the PC: reinstall or sign in again.",
     "ollama": "The local model server (Ollama) does not answer: start Ollama.",
+    "shopify": "The TRESSAIR store key was refused or can change the store: make a read-only Shopify app "
+               "(docs/MILESTONE_7_PLAN.md, phase 7.1), put its keys in .env and restart the API.",
 }
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -176,7 +179,8 @@ def _http_check(http: Http, url: str, headers: dict[str, str]) -> tuple[bool, st
 
 def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
                which: Callable[[str], str | None] = shutil.which, fetch: Fetch = http_fetch,
-               repos: Iterable[str] = (), now: datetime | None = None) -> list[dict[str, Any]]:
+               repos: Iterable[str] = (), now: datetime | None = None,
+               shopify_http: Any = None) -> list[dict[str, Any]]:
     """Every check, in a fixed order. ok None = not relevant here (skipped), with the reason.
     `repos`: the project repositories the agents' token must reach (project_repos)."""
     out: list[dict[str, Any]] = []
@@ -239,6 +243,8 @@ def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
         add("ollama", code == 200, "ok" if code == 200 else "does not answer")
     else:
         add("ollama", None, "not installed")
+    from . import shopify
+    add("shopify", *shopify.check(settings, http=shopify_http))
     return out
 
 

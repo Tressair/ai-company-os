@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-08 — Milestone 7 plan; phase 7.1: TRESSAIR store on Shopify, read-only
+- New docs/MILESTONE_7_PLAN.md: TRESSAIR on Shopify and real n8n automation in six phases (read-only store, daily
+  routine, n8n read-only, n8n actions behind approval, gated store changes built but off, research workflows).
+- New `app/shopify.py`: a read-only Shopify client. Token by client credentials (Dev Dashboard app, 24 h, renewed
+  5 min early) or an older admin-created app token. Three locks: a key with any scope that is not `read_*` is refused
+  before any query; any mutation or subscription is refused before any request; the summary asks for products, stock
+  and order totals only (no customer data). Keys from `.env` only, never stored or returned.
+- `GET /connections/shopify` (last summary) and `POST /connections/shopify/refresh` (ask Shopify now); audit events
+  `shopify.refreshed` / `shopify.refresh_failed`. A failed refresh keeps the last good summary next to the error.
+- Projects page: card "TRESSAIR · Shopify store (read-only)" with sales for 24 h / 7 days / 30 days, products on sale,
+  low stock. Operations: integration check `shopify` (key works and is read-only), every 30 minutes, free.
+- CLI: `uv run python -m app.shopify check` and `... snapshot`.
+- No migration, no new dependency (`httpx` was already there). Tests: `tests/test_shopify.py` (8).
+
 ## 2026-12-08 — Milestone 6 close-out: off-site drill stays due, slow Docker is not down, hosting cutover steps
 - **The off-site restore test stays due until it really runs (Codex on #64, P2):** the restore result now records `source` (`offsite` or `local`) and a separate `last_offsite_pass_at`. With the off-site copy set up, a test that fell back to the local file (off-site folder missing or still empty) no longer counts for the month: the watchdog keeps queuing it (at most daily) until a test passes on the decrypted off-site copy.
 - **Slow Docker is no longer reported as down:** Docker Desktop on the PC answers `docker info` in 9–21 s (sometimes over 30 s). The integration check and the watchdog's Docker check now use `docker ps -q` (about 3 s) with one retry (20 s, then 25 s) before Docker counts as down or Docker Desktop is started; `_ensure_docker` keeps its single deadline (`DOCKER_WAIT`).

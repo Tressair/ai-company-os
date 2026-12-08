@@ -25,8 +25,82 @@ export default function ProjectsPage() {
           return <ProjectCard key={p.key} p={p} total={mine.length} counts={counts} onSaved={projects.refresh} />;
         })}
       </div>
+      <TressairStore />
       {projects.data?.some((p) => p.key === "tressair" && p.kind === "connected") && <TressairStatus />}
     </>
+  );
+}
+
+type Money = { orders: number; total: string; partial?: boolean };
+type StoreStatus = {
+  status: "not_connected" | "connected" | "error";
+  read_only: boolean;
+  snapshot?: {
+    error?: string;
+    error_at?: string;
+    fetched_at?: string;
+    shop?: { name: string | null; currency: string | null };
+    products?: {
+      total: number | null; active: number | null; draft: number | null;
+      recent: { title: string; status: string; stock: number | null; price_min: string; price_max: string }[];
+    };
+    low_stock?: { threshold: number; items: { product: string; variant: string | null; sku: string | null; quantity: number | null }[] };
+    sales?: { last_24h: Money; last_7d: Money; last_30d: Money };
+  } | null;
+};
+
+// Milestone 7.1: the TRESSAIR Shopify store, read-only. Shows the last summary the API kept; "Refresh" asks Shopify now.
+function TressairStore() {
+  const { data, error, refresh } = useLiveData(() => api<StoreStatus>("/connections/shopify"), (e) => e.action.startsWith("shopify."));
+  const act = useAction();
+  const s = data?.snapshot;
+  const cur = s?.shop?.currency ?? "";
+  return (
+    <Card title="TRESSAIR · Shopify store (read-only)" className="mt-4"
+      action={data?.status !== "not_connected" && (
+        <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
+          await api("/connections/shopify/refresh", { method: "POST" }); await refresh();
+        })}>Refresh</Button>
+      )}>
+      <ErrorNote error={error ?? act.error} />
+      {!error && !data && <p className="text-sm text-slate-400">Loading…</p>}
+      {data?.status === "not_connected" && (
+        <p className="text-sm text-slate-400">Not connected yet. The system can only look at the store, never change it.
+          The read-only key is set up on the PC (Milestone 7 plan, phase 7.1).</p>
+      )}
+      {s?.error && (
+        <div role="alert" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          Last refresh failed: {s.error}{s.fetched_at ? " Showing the last good summary." : ""}
+        </div>
+      )}
+      {s?.fetched_at && s.products && s.sales && (
+        <>
+          <div className="mb-3 text-sm text-slate-400">{s.shop?.name} · updated {toDate(s.fetched_at).toLocaleString()}</div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {([["Last 24 h", s.sales.last_24h], ["Last 7 days", s.sales.last_7d], ["Last 30 days", s.sales.last_30d]] as const).map(([label, m]) => (
+              <div key={label} className="rounded-xl bg-white/5 p-3">
+                <div className="text-xs text-slate-400">{label}</div>
+                <div className="text-lg text-white">{m.total} {cur}</div>
+                <div className="text-xs text-slate-400">{m.orders} order{m.orders === 1 ? "" : "s"}{m.partial ? " (first 100)" : ""}</div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 text-sm text-slate-300">
+            Products: {s.products.active ?? 0} on sale · {s.products.draft ?? 0} draft · {s.products.total ?? 0} in total
+          </div>
+          {s.low_stock && s.low_stock.items.length > 0 && (
+            <div className="mt-3">
+              <div className="text-sm text-amber-200">Low stock (at or below {s.low_stock.threshold})</div>
+              <ul className="mt-1 text-sm text-slate-300">
+                {s.low_stock.items.map((i, n) => (
+                  <li key={n}>{i.product}{i.variant && i.variant !== "Default Title" ? ` · ${i.variant}` : ""}: {i.quantity ?? 0}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
   );
 }
 

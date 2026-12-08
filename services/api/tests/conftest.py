@@ -38,6 +38,10 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(""))  # remote-access settings off in tests
     monkeypatch.setattr(settings, "remote_access", False)
     monkeypatch.setattr(settings, "cookie_secure", False)
+    monkeypatch.setattr(settings, "shopify_shop", "")  # the real TRESSAIR store never reaches a test
+    monkeypatch.setattr(settings, "shopify_client_id", "")
+    monkeypatch.setattr(settings, "shopify_client_secret", SecretStr(""))
+    monkeypatch.setattr(settings, "shopify_access_token", SecretStr(""))
     from app import ops_history  # the PC's real logs, history and disk never reach a test
     monkeypatch.setattr(ops_history, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(ops_history, "HISTORY", tmp_path / "logs" / "health-history.jsonl")

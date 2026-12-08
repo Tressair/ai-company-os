@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     # Milestone 6.2: encrypted off-site copy. Both empty = off. The key never leaves .env.
     offsite_dir: Path | None = None
     offsite_key: SecretStr = SecretStr("")
+    # Milestone 7.1: TRESSAIR store on Shopify, READ-ONLY (app/shopify.py). All empty = not connected.
+    # shopify_shop is the store's subdomain (the part before .myshopify.com); it and the keys stay in .env only.
+    shopify_shop: str = ""
+    shopify_client_id: str = ""             # Dev Dashboard app (client credentials grant, token lasts 24 h)
+    shopify_client_secret: SecretStr = SecretStr("")
+    shopify_access_token: SecretStr = SecretStr("")  # alternative: an older admin-created custom app token
+    shopify_api_version: str = "2026-10"
+    shopify_low_stock: int = 5              # a tracked variant at or below this many is "low stock"
 
     def live_provider_set(self) -> set[str]:
         return {p.strip() for p in self.live_providers.split(",") if p.strip()}

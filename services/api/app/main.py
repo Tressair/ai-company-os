@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
-               policy, pricing, runner, schemas, tressair_status, workflow)
+               policy, pricing, runner, schemas, shopify, tressair_status, workflow)
 from . import events as eventbus
 from .audit import looks_secret, record
 from .config import settings
@@ -779,6 +779,23 @@ def connections_tools(db: Session = Depends(get_db), _: str = Depends(require_fo
 def connections_tressair(response: Response, _: str = Depends(require_founder)):
     response.headers["Cache-Control"] = "no-store"
     return tressair_status.read_snapshot(settings.tressair_status_file)
+
+
+@app.get("/connections/shopify")
+def connections_shopify(response: Response, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """TRESSAIR store summary (read-only, Milestone 7.1): the last kept snapshot. Never a key, no customer data."""
+    response.headers["Cache-Control"] = "no-store"
+    return shopify.status(db, settings)
+
+
+@app.post("/connections/shopify/refresh")
+def connections_shopify_refresh(response: Response, db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Fetch the store summary from Shopify now (read-only queries only)."""
+    response.headers["Cache-Control"] = "no-store"
+    if not shopify.configured(settings):
+        raise HTTPException(409, "Shopify is not connected: the read-only keys are not set on the PC.")
+    shopify.refresh(db, settings)
+    return shopify.status(db, settings)
 
 
 @app.get("/integrations", response_model=list[schemas.IntegrationOut])

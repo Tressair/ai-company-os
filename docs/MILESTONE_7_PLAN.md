@@ -1,0 +1,89 @@
+# Milestone 7: TRESSAIR on Shopify and real n8n automation (plan and status)
+
+_Written 2026-12-08 from docs/MASTER_DIRECTIVE_V3.md ("Proposed Milestone 7 — First business unit" and the business-unit
+section: read-only first, then approved research workflows) and the founder's wishes recorded in the project notes. The
+founder said go on 2026-12-08 and pre-approved Claude's recommendations; one phase at a time, one PR each. Claude merges
+a PR once CI and the Codex review have fully finished._
+
+The brand is spelled **TRESSAIR**.
+
+## Goal
+
+The company OS can see the TRESSAIR store and the TRESSAIR n8n automations for real, report on them every day, and
+propose work for the store. Changes to the store come later, only through one gated door, and only after the founder
+has confirmed the gates.
+
+## What exists today (checked 2026-12-08)
+
+- **Store:** one TRESSAIR store on Shopify. Its address, keys, products and sales stay out of this public
+  repository; they are shown only on the founder's dashboard.
+- **n8n:** the TRESSAIR system runs on n8n Cloud (Conductor, daily stand-up, research, product, orders, error-alert and
+  dashboard workflows). On 2026-12-07 every TRESSAIR
+  workflow was switched off (unpublished). This milestone does not switch any of them on; that is the founder's call.
+- **This system:** the Automation agent is still simulated (`model_provider = n8n`, mock only). The Projects page shows
+  TRESSAIR's n8n jobs only from a JSON file exported by hand (`TRESSAIR_STATUS_FILE`). The policy gate already refuses
+  payments always and asks the founder for every `trigger_workflow`, `publish` and other outside action.
+
+## Fixed boundaries
+
+- No secrets, store address, customer data or TRESSAIR business data in the public repository.
+- No purchases, paid apps or new installs without the founder's yes. Budget caps $40 / $5 / $1 unchanged. Paid OpenAI
+  for the Strategy agent stays off until the founder says so.
+- Payments are forbidden for every agent and every AI, always.
+- Store writes: none until phase 7.5 is built **and** the founder has confirmed the gates **and** made a separate
+  write key. Until then the only key is read-only and the code refuses any change.
+- Project threads do not touch the live PC: each phase lists the steps the local PC session runs.
+
+## Phases
+
+| # | What | Founder step |
+|---|---|---|
+| 7.1 | **Shopify read-only connection.** `app/shopify.py`: gets a token for a Dev Dashboard app (client credentials, 24 h token), refuses any key that has a scope other than `read_*`, refuses any mutation, asks only for products, stock and order totals (no customer data). Summary kept in the database; Projects page card "TRESSAIR · Shopify store (read-only)" with sales (24 h / 7 d / 30 d), products on sale, low stock; integration check `shopify` every 30 min. | Make the read-only app (below), about 5 minutes |
+| 7.2 | **TRESSAIR in the daily routine.** The store summary refreshes on a schedule (hourly, off by default like every schedule), the daily report gets a TRESSAIR section (sales, stock, what changed), a weekly store note goes into the Obsidian vault, and the Director can use the store summary when planning a TRESSAIR request. | none |
+| 7.3 | **Real n8n, read-only.** An n8n API client replaces the hand-exported file: which TRESSAIR workflows exist, on or off, last run, failures, in the Projects page and the integration checks. Workflow failures become one System alert. | Create an n8n API key (n8n → Settings → n8n API), give it to the PC session |
+| 7.4 | **Real n8n actions.** The Automation agent stops being simulated: it may run only workflows on an allow-list the founder approves, each run asks for approval first (as today), and the result is recorded. No workflow is created, changed, switched on or off by the system. | Approve the allow-list |
+| 7.5 | **Store changes through one gated door (built, off).** Any integrated AI (Claude, Claude Code, ChatGPT, Codex, later ones) can submit a *change proposal* for the store; nothing writes directly. Gates decide: apply, ask the founder, or refuse. Every change keeps the old value so it can be undone, has daily limits, and is in the audit log. A second, separate Shopify app holds the write key. Off until the founder confirms the gates. | Confirm the gates; later make the write app |
+| 7.6 | **Approved research workflows and close.** Store-aware research tasks (product and trend research, stock advice, campaign proposals, customer-support drafts) as request templates that use the read-only data; results are proposals for the founder. Docs updated, Milestone 7 closed. | none |
+
+Suggested gates for 7.5 (not confirmed yet): product text, tags and images apply by themselves; a price change of at
+most 10% and stock changes apply by themselves within a daily limit; everything else (new products, publishing or
+archiving, discounts, larger price changes, theme, customer messages) waits for the founder; payments and refunds are
+refused.
+
+Each phase ends with: tests green (SQLite locally, PostgreSQL in CI), docs updated (this file, CHANGELOG,
+NEXT_SESSION_HANDOFF), the Obsidian Current Handoff updated, and the steps for the local PC session.
+
+## Phase 7.1: making the read-only Shopify app (founder, about 5 minutes)
+
+Since 1 January 2026 Shopify no longer lets you create the old "custom apps" inside the store admin. New apps are made
+in the free Shopify **Dev Dashboard** and installed on your own store.
+
+1. Open the Dev Dashboard (dev.shopify.com/dashboard), signed in with the account that owns the TRESSAIR store.
+2. **Create app** → start from the Dev Dashboard → name it `AI Company OS (read-only)`.
+3. In the app's version, under **Access / scopes**, tick only: `read_products`, `read_inventory`, `read_orders`.
+   Nothing that starts with `write_`. Release the version.
+4. **Install** the app on the TRESSAIR store and approve.
+5. Open the app's **Settings** and keep the **Client ID** and **Client secret** for the PC session. Do not paste the
+   secret in the project chat.
+
+If you later see "Shopify refused" for orders, the app may also need *Protected customer data* access level 1 in the
+Dev Dashboard (the system still never asks for names, e-mails or addresses).
+
+Local PC session (not the founder):
+1. `git pull` on main, then add to `.env`: `SHOPIFY_SHOP=<store subdomain>`, `SHOPIFY_CLIENT_ID=...`,
+   `SHOPIFY_CLIENT_SECRET=...`. Never commit `.env`.
+2. `cd services\api` → `uv run python -m app.shopify check` (must say `ok ... read-only`), then
+   `uv run python -m app.shopify snapshot`.
+3. Restart the API task. The dashboard (the founder's `next dev`) picks up the new card by itself; a `npm run serve`
+   dashboard needs a restart. The card appears on Projects, and Operations shows the check "TRESSAIR store (read-only)".
+
+## Status
+
+| # | State | PR |
+|---|---|---|
+| 7.1 | built (this PR); live once the founder has made the read-only app and the PC session has set the keys | this PR |
+| 7.2 | next | |
+| 7.3 | waits for the n8n API key (code can be built before) | |
+| 7.4 | after 7.3 | |
+| 7.5 | waits for the founder to confirm the gates (code can be built, switched off) | |
+| 7.6 | last | |

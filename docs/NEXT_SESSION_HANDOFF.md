@@ -269,7 +269,10 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    `docker ps -q` with one retry. The first stored check with it (06:24 UTC) passed every check, and `/ops` showed
    no alerts.
    Remote access stays off (docs/REMOTE_ACCESS.md). Hosting: the founder chose to keep the PC (docs/HOSTING_OPTIONS.md).
-   Next: Milestone 7 (Tressé / Shopify, read-only first) when the founder says go.
+   **Milestone 7 started 2026-12-08 (founder's go):** docs/MILESTONE_7_PLAN.md (TRESSAIR on Shopify + real n8n,
+   phases 7.1–7.6). 7.1 (read-only Shopify connection, `app/shopify.py`) is built; live once the founder makes the
+   read-only Dev Dashboard app and the PC session sets `SHOPIFY_SHOP` / `SHOPIFY_CLIENT_ID` / `SHOPIFY_CLIENT_SECRET`
+   (steps in the plan). Every TRESSAIR n8n workflow was switched off on 2026-12-07; the system does not switch them on.
 5. Live talk time needs the founder's caps; the live stack already runs its code.
 6. **Dashboard:** stays on the founder's own `next dev` on 127.0.0.1:3000 (founder 2026-12-08: "Leave the dashboard on
    the next dev for now"). docs/PHONE_APP.md step 2 waits for the founder. That step is the `AI Company OS - dashboard`
@@ -281,5 +284,5 @@ Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, fi
 
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
-installs or paid services without founder approval. Caps $40 / $5 / $1 are not changed by agents. No Shopify or
-Tressair automation before Milestone 7 (M6 is operational readiness).
+installs or paid services without founder approval. Caps $40 / $5 / $1 are not changed by agents. Shopify (Milestone 7):
+read-only until phase 7.5 is built and the founder has confirmed the gates; payments always refused. Brand: TRESSAIR.
