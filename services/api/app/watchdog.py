@@ -288,9 +288,12 @@ TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
          "scheduler": "AI Company OS - scheduler", "dashboard": "AI Company OS - dashboard"}
 OPTIONAL_TASKS = {"dashboard"}  # registered only with install-tasks.ps1 -Dashboard: not installed is not broken
 # How each part's own processes show in their command lines (the program run-service.ps1 starts, also inside
-# the log writer's or the old cmd.exe runner's line). Every string must be in the line.
-SIGNATURES = {"api": ("app.main:app", "8010"), "worker": ("app.worker_runtime",),
-              "scheduler": ("app.job_scheduler",), "dashboard": ("next start", "3000")}
+# the log writer's or the old cmd.exe runner's line). A line matches when it holds every string of one entry.
+# The runner's log writer (and the old cmd.exe runner) names the part's log: the dashboard's says only
+# `npm.cmd run serve`, so that is how its top is found.
+SIGNATURES = {"api": (("app.main:app", "8010"),), "worker": (("app.worker_runtime",),),
+              "scheduler": (("app.job_scheduler",),),
+              "dashboard": (("next start", "3000"), ("run serve", "dashboard.log"))}
 # Process table: pid, parent pid, creation time (UTC, ISO) and command line. CIM: nothing to install.
 PROCESS_LIST_PS = (
     "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; "
@@ -328,7 +331,7 @@ def stray_roots(procs: list[dict[str, Any]], component: str, keep: set[int] = fr
     import re
     by_pid = {int(p["pid"]): p for p in procs if p.get("pid") is not None}
     runner = re.compile(r"run-service\.ps1.*-Name\s+['\"]?" + re.escape(component) + r"\b", re.IGNORECASE)
-    sig = SIGNATURES.get(component, ())
+    sigs = SIGNATURES.get(component, ())
 
     def created(p):
         try:
@@ -348,7 +351,7 @@ def stray_roots(procs: list[dict[str, Any]], component: str, keep: set[int] = fr
         if pid in keep:
             continue
         cmd = str(p.get("cmd") or "")
-        if runner.search(cmd) or (sig and all(s in cmd for s in sig) and orphan(p)):
+        if runner.search(cmd) or (any(all(s in cmd for s in sig) for sig in sigs) and orphan(p)):
             out.append(pid)
     # only the tops: a match inside another match's tree is ended with it
     tops = []
@@ -437,9 +440,12 @@ class WindowsActions:
         return out
 
     def _strays(self, component: str) -> list[int]:
-        """Tops of old process trees of this part that no runner owns any more (see stray_roots)."""
+        """Tops of old process trees of this part that no runner owns any more (see stray_roots). Raises when
+        the process table cannot be read: starting without knowing could run two copies."""
         import os
         procs = self._processes()
+        if procs is None:
+            raise RuntimeError(f"could not read the process table to end old {component} copies; not restarting it")
         if not procs:
             return []
         by_pid = {int(p["pid"]): p for p in procs if p.get("pid") is not None}

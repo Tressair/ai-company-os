@@ -145,7 +145,8 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
         calls.append(cmd)
         return P()
 
-    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None)
+    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda pid: [], sleep=lambda s: None,
+                                processes=lambda: [])
     w.repair("worker")
     w.repair("postgres")
     assert calls[0][:3] == ["schtasks", "/End", "/TN"] and calls[1][:3] == ["schtasks", "/Run", "/TN"]
@@ -283,7 +284,8 @@ def test_restart_also_ends_a_child_started_while_the_tree_was_ended(tmp_path, mo
             tree[200] = []
         return P()
 
-    w = watchdog.WindowsActions(None, run=run, children=lambda p: list(tree.get(p, [])), sleep=lambda s: None)
+    w = watchdog.WindowsActions(None, run=run, children=lambda p: list(tree.get(p, [])), sleep=lambda s: None,
+                                processes=lambda: [])
     w.repair("worker")
     assert [c[2] for c in calls if c[0] == "taskkill"] == ["100", "300"]
     assert calls[-1][:2] == ["schtasks", "/Run"]
@@ -369,6 +371,31 @@ def test_repair_ends_an_old_copy_before_starting_the_new_one(tmp_path, monkeypat
     assert names.index(["taskkill", "/PID"]) < len(calls) - 1
     assert [c[2] for c in calls if c[0] == "taskkill"] == ["500"]
     assert 500 not in alive
+
+
+def test_stray_roots_finds_the_dashboard_tree_of_the_current_runner():
+    """The runner died; its log writer is the orphaned top and names only `npm.cmd run serve` (Codex, PR 89)."""
+    procs = [_proc(1, 0, "wininit.exe"),
+             _proc(900, 77, r'uv.exe run python -m app.log_writer --log "C:\x\logs\dashboard.log" --cwd C:\x\apps\web '
+                            r'--banner "==== start dashboard ====" -- C:\npm.cmd run serve'),
+             _proc(901, 900, r"python.exe -m app.log_writer --log C:\x\logs\dashboard.log -- C:\npm.cmd run serve"),
+             _proc(902, 901, r'C:\Windows\system32\cmd.exe /c ""C:\npm.cmd" run serve"'),
+             _proc(903, 902, r'cmd.exe /d /s /c "next build && next start --hostname 127.0.0.1 --port 3000"'),
+             _proc(904, 903, r"node.exe next\dist\bin\next start --hostname 127.0.0.1 --port 3000")]
+    assert watchdog.stray_roots(procs, "dashboard") == [900]
+    old_cmd = [_proc(1, 0, "wininit.exe"),
+               _proc(950, 78, r'cmd.exe /d /s /c "C:\npm.cmd run serve >> "C:\x\logs\dashboard.log" 2>&1"')]
+    assert watchdog.stray_roots(old_cmd, "dashboard") == [950]
+
+
+def test_repair_does_not_restart_when_the_process_table_cannot_be_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "LOG_DIR", tmp_path)
+    calls = []
+    w = watchdog.WindowsActions(None, run=_recording_run(calls), children=lambda p: [], sleep=lambda s: None,
+                                processes=lambda: None)
+    with pytest.raises(RuntimeError, match="process table"):
+        w.repair("scheduler")
+    assert not any(c[:2] == ["schtasks", "/Run"] for c in calls)
 
 
 def test_repair_does_not_start_a_second_copy_when_the_old_one_will_not_end(tmp_path, monkeypatch):
