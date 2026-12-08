@@ -42,6 +42,11 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 
 ## Status
 
+**Milestone 6 closed 2026-12-08.** Every phase is merged. Founder switches still open (all optional): the off-site copy
+is being switched on by the local PC session (Google Drive chosen); remote access stays off until wanted; hosting stays
+on the PC.
+
+
 | # | State | PR |
 |---|---|---|
 | 6.1 | done (see CHANGELOG 2026-12-08); live after the local PC session restarts worker, API and watchdog | #63 |
@@ -49,8 +54,8 @@ stack needs a restart or a scheduled task change (project threads do not touch t
 | 6.3 | done, merged | #65 |
 | 6.4 | done, merged | #67 |
 | 6.5 | done, merged | #68 |
-| 6.6 | done, switched off (docs/REMOTE_ACCESS.md); switching on is the founder's call | next PR |
-| 6.7 | not started | — |
+| 6.6 | done, merged, switched off (docs/REMOTE_ACCESS.md); switching on is the founder's call | #69 |
+| 6.7 | done: docs/HOSTING_OPTIONS.md; founder chose to keep the PC (free), 2026-12-08 | this PR |
 
 ## Switching on the off-site copy (phase 6.2)
 

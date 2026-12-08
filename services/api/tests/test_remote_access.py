@@ -108,3 +108,21 @@ def test_token_through_the_dashboard_is_refused(client):
     assert client.get("/auth/me").status_code == 200
     # the same token arriving through the dashboard's proxy: refused, only the session cookie counts there
     assert client.get("/auth/me", headers={"x-aico-via-dashboard": "1"}).status_code == 401
+
+
+def test_token_alone_cannot_make_a_session_cookie(anon, monkeypatch):
+    """Codex on PR 69: with two-step on, a cookie signed with the founder token alone must not work."""
+    import hashlib
+    import hmac
+    monkeypatch.setattr(settings, "founder_totp_secret", SecretStr(SECRET))
+    monkeypatch.setattr(settings, "session_signing_key", SecretStr("test-session-signing-key-" * 2))
+    exp = int(time.time()) + 3600
+    sig = hmac.new(settings.founder_token.encode(), f"aico-session-v1:{exp}".encode(), hashlib.sha256).hexdigest()
+    anon.cookies.set("aico_session", f"{exp}.{sig}")
+    assert anon.get("/auth/me").status_code == 401
+    anon.cookies.clear()
+    code = totp.code_at(SECRET, int(time.time() // 30))
+    assert anon.post("/auth/login", json={"token": settings.founder_token, "code": code}).status_code == 200
+    assert anon.get("/auth/me").status_code == 200  # a real two-step sign-in still works
+    monkeypatch.setattr(settings, "founder_totp_secret", SecretStr("KRUGS4ZANFZSAYJAORSXG5A="))
+    assert anon.get("/auth/me").status_code == 401  # a new two-step secret signs every browser out

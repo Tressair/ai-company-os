@@ -260,3 +260,55 @@ def test_project_repos_and_the_watchdog_passes_them(db, monkeypatch):
     told = actions._integrations()
     assert seen["repos"] == [DEMO]
     assert told[0]["name"] == "github_token_expiry" and "expires soon" in told[0]["fix"]
+
+
+# ---- review fixes (Codex on PR 65) ------------------------------------------------------------------
+
+def test_dry_run_stores_no_integration_results(engine, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+    sf = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(ih, "run_checks", lambda s, **kw: [{"name": "github_login", "ok": False,
+                                                            "detail": "exit 1"}])
+    w = watchdog.WindowsActions(session_factory=sf, run=Docker(), children=lambda p: [], sleep=lambda s: None)
+    w.dry_run = True
+    assert [f["name"] for f in w._integrations()] == ["github_login"]  # shown in the dry run ...
+    with sf() as db:
+        assert ih.state(db) is None                                     # ... but not stored as told
+    w.dry_run = False
+    assert [f["name"] for f in w._integrations()] == ["github_login"]  # so the real run still tells it
+
+
+def test_integration_failures_found_after_a_repair_are_told():
+    before = Observation(db_ok=False, api_ok=True, running={})
+    after = Observation(db_ok=True, api_ok=True, running={}, integration_failures=[
+        {"name": "anthropic", "ok": False, "detail": "key refused (HTTP 401)", "fix": "check the key"}])
+    looks = iter([before, after])
+    notes = []
+    a = SimpleNamespace(observe=lambda: next(looks), repair=lambda c: None, notify=lambda t, x: notes.append(x))
+    store = SimpleNamespace(load=lambda: {}, save=lambda h: None, audit=lambda *x: None)
+    r = run_once(a, store, now=lambda: NOW)
+    assert [x["component"] for x in r.repaired] == ["postgres"]
+    assert "integration:anthropic" in [e["component"] for e in r.escalated] and "check the key" in notes[0]
+
+
+def test_docker_wait_counts_slow_probes(tmp_path, monkeypatch):
+    """A `docker info` that hangs until its timeout uses up the budget too: about DOCKER_WAIT in all."""
+    exe = tmp_path / "Docker Desktop.exe"
+    exe.write_text("")
+    monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", exe)
+    clock = [0.0]
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["docker", "info"]:
+            clock[0] += kw["timeout"]  # hangs for its whole timeout
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def sleep(s):
+        clock[0] += s
+
+    w = watchdog.WindowsActions(session_factory=None, run=run, children=lambda p: [], sleep=sleep,
+                                clock=lambda: clock[0])
+    with pytest.raises(RuntimeError, match="did not answer"):
+        w.repair("postgres")
+    assert clock[0] <= watchdog.DOCKER_WAIT + 1

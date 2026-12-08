@@ -247,6 +247,11 @@ def run_once(actions: Actions, store: Store, now: Callable[[], datetime] = lambd
             if still_broken(after, rep["component"]):
                 result.escalated.append({"component": rep["component"],
                                          "reason": rep["reason"] + "; still broken after the repair"})
+        # The second look can run the integration checks for the first time (PostgreSQL was down on the
+        # first look). Those failures are stored as seen, so they are told now or never.
+        result.escalated.extend({"component": f"integration:{f['name']}",
+                                 "reason": f"{f.get('detail')}. {f.get('fix', '')}".strip()}
+                                for f in after.integration_failures)
     for rep in result.repaired:
         _safe(store.audit, "watchdog.repaired", rep)
     for esc in result.escalated:
@@ -296,16 +301,31 @@ def _uptime() -> timedelta | None:
 
 
 class WindowsActions:
-    def __init__(self, session_factory, run=subprocess.run, children=None, sleep=None, uptime=_uptime):
+    dry_run = False  # main() sets it: a dry run stores no integration results (they would count as told)
+
+    def __init__(self, session_factory, run=subprocess.run, children=None, sleep=None, uptime=_uptime,
+                 clock=None):
         self._sf = session_factory
         self._run = run
         if children is None:
             from .reliability.procs import child_pids as children
         self._children = children
+        if clock is None and sleep is not None:  # tests: a fake sleep moves a fake clock
+            fake = [0.0]
+            real_sleep = sleep
+
+            def sleep(s, _f=fake, _s=real_sleep):
+                _f[0] += s
+                _s(s)
+            clock = lambda: fake[0]  # noqa: E731
         if sleep is None:
             import time
             sleep = time.sleep
+        if clock is None:
+            import time
+            clock = time.monotonic
         self._sleep = sleep
+        self._clock = clock
         self._uptime = uptime
 
     def _db_ok(self) -> bool:
@@ -404,10 +424,11 @@ class WindowsActions:
         try:
             now = datetime.now(timezone.utc)
             with self._sf() as db:
-                if not ih.due(ih.state(db), now):
+                before = ih.state(db)
+                if not ih.due(before, now):
                     return []
-                value = ih.store(db, ih.run_checks(settings, run=self._run, repos=ih.project_repos(db), now=now),
-                                 now)
+                results = ih.run_checks(settings, run=self._run, repos=ih.project_repos(db), now=now)
+                value = ih.merge(before, results, now) if self.dry_run else ih.store(db, results, now)
             return [dict(f, fix=ih.FIX.get(f["name"], "")) for f in ih.newly_failing(value) if f["name"] != "docker"]
         except Exception:  # noqa: BLE001 - a check must never stop the watchdog
             return []
@@ -471,25 +492,33 @@ class WindowsActions:
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
 
-    def _docker_up(self) -> bool:
+    def _docker_up(self, timeout: float = 30) -> bool:
         try:
-            return self._run(["docker", "info"], capture_output=True, text=True, timeout=30).returncode == 0
+            return self._run(["docker", "info"], capture_output=True, text=True,
+                             timeout=max(1, int(timeout))).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
 
     def _ensure_docker(self) -> None:
         """Docker Desktop's auto-start is off on this PC (docs/SECURITY.md section 7): after a reboot or a crash
         the database cannot come back by itself. Start Docker Desktop and wait up to DOCKER_WAIT for it."""
-        if self._docker_up():
+        # One deadline for everything, probes included: a hung `docker info` (up to its timeout) counts too,
+        # so the watchdog stays inside its 4-minute task limit and still gets to tell the founder.
+        deadline = self._clock() + DOCKER_WAIT
+        if self._docker_up(timeout=10):
             return
         if not DOCKER_DESKTOP.exists():
             raise RuntimeError(f"Docker is not running and Docker Desktop was not found at {DOCKER_DESKTOP}")
         self._run(["cmd", "/c", "start", "", str(DOCKER_DESKTOP)], capture_output=True, text=True, timeout=30)
-        waited = 0
-        while waited < DOCKER_WAIT:
-            self._sleep(5)
-            waited += 5
-            if self._docker_up():
+        while True:
+            left = deadline - self._clock()
+            if left <= 0:
+                break
+            self._sleep(min(5, left))
+            left = deadline - self._clock()
+            if left <= 0:
+                break
+            if self._docker_up(timeout=min(30, left)):
                 return
         raise RuntimeError(f"Docker Desktop was started but Docker did not answer within {DOCKER_WAIT} s")
 
@@ -557,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
     from .db import make_engine
     sf = sessionmaker(bind=make_engine(settings.database_url), expire_on_commit=False)
     actions = WindowsActions(sf)
+    actions.dry_run = a.dry_run
     result = run_once(actions, LocalStore(a.state, sf), dry_run=a.dry_run)
     if not a.dry_run:
         _keep_history(actions)
