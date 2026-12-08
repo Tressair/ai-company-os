@@ -13,7 +13,8 @@
   - **complexity**: reviews and short steps with no code or build work go cheap. Planning is never routed for being short.
 - With no routes set, nothing changes. A route is used only if its provider is switched on (LIVE_PROVIDERS) and its model has a price, so the caps always apply. A `local` private route can be saved but is not used until a local model is installed with the founder's approval.
 - Every non-default choice is audited as `model.routed` with its reason. Operations shows each agent's model and routes.
-- Tests: `tests/test_routing.py` (7).
+- Review fixes: the privacy check also reads what is actually sent (earlier results, memory, the reviewed work); a private call that has no usable private route is recorded too; tool runners (the Developer's Claude Code) are never rerouted, and routes for them are refused.
+- Tests: `tests/test_routing.py` (10).
 
 ## 2026-12-07 — Milestone 5 phase 5.6: department memory and weekly proposed lessons
 - **Department layer**: decisions, lessons and agent proposals now carry a `dept:<name>` tag (the agent's department; it is kept in the note's front matter, so **no migration**). Each agent's context gets a new memory layer with its own department's 3 latest decisions and lessons (verified or assumption, never unapproved proposals), between working memory and long-term search. `GET /knowledge?department=` filters, and `GET /knowledge/departments` counts. The Knowledge page has a department filter.
