@@ -18,7 +18,8 @@ amount of memory or the search quality requires it (decision log, 2026-12-05).
 Built for every agent step by `orchestrator._context` → `knowledge.select_context`:
 1. **Short-term** — the current request: full results of the steps this step depends on (and, for QA, the work it reviews).
 2. **Working** — the 3 latest finished requests of the same project (accepted or waiting for acceptance), 1,500 characters each.
-3. **Long-term** — vault notes + project docs from **hybrid search** (at most 8 sections, at most 2 per doc, 14,000 characters in total). Each item is the **whole section** behind its anchor (up to 4,000 characters, marked `cut` if shortened), exactly the text QA receives when that anchor is cited: exact identifiers first, then sections found by meaning. If the model is unavailable, keyword matching replaces the meaning part.
+- **Department** (phase 5.6, between 2 and 3) — the agent's own department's decisions and lessons (`dept:<name>` tag): the 3 sections most relevant to the step, found by the same hybrid search but only over that department's notes, at most 6,000 characters. They count against the same 14,000-character limit as long-term memory, and a section shown here is not repeated there. Unapproved proposals are never included.
+3. **Long-term** — vault notes + project docs from **hybrid search** (at most 8 sections, at most 2 per doc, 14,000 characters in total with the department layer). Each item is the **whole section** behind its anchor (up to 4,000 characters, marked `cut` if shortened), exactly the text QA receives when that anchor is cited: exact identifiers first, then sections found by meaning. If the model is unavailable, keyword matching replaces the meaning part.
 
 ## Hybrid search (added 2026-12-05)
 One bounded function, `brain.hybrid_search`, used by both `GET /brain/search` and the long-term memory layer, so the founder sees exactly what the agents would get.

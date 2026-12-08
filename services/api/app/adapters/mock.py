@@ -62,7 +62,7 @@ class MockAdapter:
         summary = f"[mock] {agent['name']} completed '{task['title']}' using {len(context)} context item(s)."
         result: dict = {"summary": summary, "body": summary, "simulated": True}
         if agent["key"] == "research":  # cite like the real Research agent is asked to
-            cites = [c for c in context if c.get("memory") == "long-term" and c.get("anchor")][:3]
+            cites = [c for c in context if c.get("memory") in ("department", "long-term") and c.get("anchor")][:3]
             if cites:
                 result["body"] += "\n\nSources:\n" + "\n".join(
                     f"- {c['knowledge']}{' (assumption)' if c['status'].startswith('ASSUMPTION') else ''} "
