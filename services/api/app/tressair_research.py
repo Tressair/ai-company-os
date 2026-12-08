@@ -10,7 +10,7 @@ n8n summaries. No model call.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 RULES = ("\n\nRules for this request: use the TRESSAIR store summary in your context (read-only data) and say "
          "what you could not verify. PROPOSALS ONLY: do not change the store, do not contact customers or suppliers, "
@@ -73,29 +73,53 @@ def weekly_note(db, settings, now: datetime | None = None) -> dict:
     store, flows = shopify.stored(db) or {}, n8n.stored(db) or {}
     if not store.get("fetched_at") and not flows.get("generated_at"):
         return {"skipped": "no store or n8n summary yet"}
-    src = f"[verified: TRESSAIR read-only summary, {day}]"
     lines = [f"# TRESSAIR week to {day}", ""]
+
+    def when(ts: str) -> tuple[str, bool]:
+        """The summary's own time as a source label, and whether it is too old to describe this week."""
+        at = datetime.fromisoformat(ts)
+        return f"[verified: TRESSAIR read-only summary of {at.strftime('%Y-%m-%d %H:%M')} UTC]", now - at > timedelta(days=2)
+
     if store.get("fetched_at"):
-        cur = (store.get("shop") or {}).get("currency") or ""
-        s7, s30 = store["sales"]["last_7d"], store["sales"]["last_30d"]
-        p = store["products"]
-        lines += ["## Store", "",
-                  f"- Sales last 7 days: {s7['orders']} orders, {s7['total']} {cur}"
-                  + (" (incomplete)" if s7.get("partial") else "") + f". {src}",
-                  f"- Sales last 30 days: {s30['orders']} orders, {s30['total']} {cur}"
-                  + (" (incomplete)" if s30.get("partial") else "") + f". {src}",
-                  f"- Products: {p.get('active')} on sale, {p.get('draft')} draft, {p.get('total')} in total. {src}",
-                  f"- Low stock: {len(store['low_stock']['items'])} variant(s) at or below "
-                  f"{store['low_stock']['threshold']}"
-                  + (" (first 1,000 only; there may be more)" if store["low_stock"].get("partial") else "")
-                  + f". {src}", ""]
-        for i in store["low_stock"]["items"][:10]:
-            lines.append(f"  - {i['product']}: {i['quantity']}")
+        src, old = when(store["fetched_at"])
+        lines += ["## Store", ""]
+        if store.get("error"):
+            lines.append(f"- The last refresh failed: {store['error']}")
+        if old:
+            lines += [f"- The store summary is from {store['fetched_at'][:10]}, too old for this week: no sales figures. "
+                      "Switch on `shopify-refresh` (Operations → Schedules) or check the Shopify key.", ""]
+        else:
+            cur = (store.get("shop") or {}).get("currency") or ""
+            s7, s30 = store["sales"]["last_7d"], store["sales"]["last_30d"]
+            p = store["products"]
+            lines += [f"- Sales last 7 days: {s7['orders']} orders, {s7['total']} {cur}"
+                      + (" (incomplete)" if s7.get("partial") else "") + f". {src}",
+                      f"- Sales last 30 days: {s30['orders']} orders, {s30['total']} {cur}"
+                      + (" (incomplete)" if s30.get("partial") else "") + f". {src}",
+                      f"- Products: {p.get('active')} on sale, {p.get('draft')} draft, {p.get('total')} in total. {src}",
+                      f"- Low stock: {len(store['low_stock']['items'])} variant(s) at or below "
+                      f"{store['low_stock']['threshold']}"
+                      + (" (first 1,000 only; there may be more)" if store["low_stock"].get("partial") else "")
+                      + f". {src}", ""]
+            for i in store["low_stock"]["items"][:10]:
+                lines.append(f"  - {i['product']}: {i['quantity']}")
     if flows.get("generated_at"):
+        src, _ = when(flows["generated_at"])
+        stale = now - datetime.fromisoformat(flows["generated_at"]) > n8n.STALE_AFTER
         c = flows.get("counts") or {}
-        lines += ["", "## Automations (n8n)", "",
-                  f"- {c.get('on', 0)} of {c.get('workflows', 0)} TRESSAIR workflows switched on. {src}",
-                  f"- Failed runs in the last 24 hours: {len(flows.get('failures_24h') or [])}. {src}"]
+        lines += ["", "## Automations (n8n)", ""]
+        if flows.get("error"):
+            lines.append(f"- The last refresh failed: {flows['error']}")
+        lines.append(f"- {c.get('on', 0)} of {c.get('workflows', 0)} TRESSAIR workflows switched on. {src}")
+        if stale:
+            lines.append("- No current failure count: the n8n summary is older than 2 hours. "
+                         "Switch on `n8n-refresh` or check the n8n key.")
+        else:
+            shown = flows.get("failures_24h") or []
+            total = flows.get("failures_24h_count")
+            count = str(total) if total is not None else (f"at least {len(shown)}" if len(shown) >= 20 else str(len(shown)))
+            lines.append(f"- Failed runs in the last 24 hours: {count}. {src}")
+    src = f"[verified: AI Company OS records, {day}]"
     from sqlalchemy import func, select
 
     from . import store_changes
