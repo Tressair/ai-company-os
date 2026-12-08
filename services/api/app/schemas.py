@@ -314,3 +314,4 @@ class N8nAllowIn(BaseModel):
     """Milestone 7.4: put one n8n workflow on the Automation agent's allow-list."""
     name: str = Field(min_length=1, max_length=120)
     webhook_path: str = Field(min_length=1, max_length=140)
+    workflow_id: str | None = Field(default=None, max_length=64)

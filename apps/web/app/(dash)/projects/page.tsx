@@ -138,7 +138,11 @@ function TressairStatus() {
   const allowed = useLiveData(() => api<Record<string, { name: string; webhook_path: string }>>("/n8n/allowlist"),
     (e) => e.action.startsWith("n8n.allowlist"));
   const allowedPaths = new Set(Object.values(allowed.data ?? {}).map((a) => a.webhook_path));
-  const keyFor = (name: string) => name.toLowerCase().replace(/^tressair\s*-\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 41) || "workflow";
+  // name slug + workflow id, so two workflows with similar names never share (and overwrite) one key
+  const keyFor = (name: string, id: string) => {
+    const slug = name.toLowerCase().replace(/^tressair\s*-\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24).replace(/-$/, "") || "workflow";
+    return `${slug}-${id.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 16)}`;
+  };
   return (
     <Card title="TRESSAIR · n8n jobs" className="mt-4"
       action={<Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
@@ -204,7 +208,7 @@ function TressairStatus() {
                       })}>Stop allowing runs</Button>
                     ) : (
                       <Button variant="ghost" busy={act.busy} onClick={() => act.run(async () => {
-                        await api(`/n8n/allowlist/${keyFor(job.job)}`, { method: "PUT", json: { name: job.job, webhook_path: job.webhook!.path } });
+                        await api(`/n8n/allowlist/${keyFor(job.job, job.workflow_id ?? job.id)}`, { method: "PUT", json: { name: job.job, webhook_path: job.webhook!.path, workflow_id: job.workflow_id ?? job.id } });
                         await allowed.refresh();
                       })}>Allow runs (each one asks you first)</Button>
                     )

@@ -820,7 +820,8 @@ def n8n_allowlist(db: Session = Depends(get_db), _: str = Depends(require_founde
 def n8n_allowlist_put(key: str, body: schemas.N8nAllowIn, db: Session = Depends(get_db),
                       founder: str = Depends(require_founder)):
     try:
-        return n8n_actions.put(db, key, body.name, body.webhook_path, actor="founder")
+        return n8n_actions.put(db, key, body.name, body.webhook_path, actor="founder",
+                               workflow_id=body.workflow_id)
     except n8n_actions.AllowListError as e:
         raise HTTPException(422, str(e)) from None
 

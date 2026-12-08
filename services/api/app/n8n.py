@@ -135,7 +135,9 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
         for node in w.get("nodes") or []:
             if node.get("type") == "n8n-nodes-base.webhook" and not node.get("disabled"):
                 p = node.get("parameters") or {}
-                return {"path": str(p.get("path") or ""), "method": str(p.get("httpMethod") or "GET").upper()}
+                method = str(p.get("httpMethod") or "GET").upper()
+                if method == "POST" and p.get("path"):
+                    return {"path": str(p["path"]), "method": method}
         return None
 
     for w in sorted(flows, key=lambda w: str(w.get("name"))):

@@ -628,6 +628,16 @@ class Orchestrator:
             return True
         approvals = list(self.db.scalars(select(Approval).where(  # memory-note approvals never clear an action
             Approval.task_id == task.id, Approval.action_type.not_in((MEMORY_ACTION, ESCALATION_ACTION)))))
+        target = n8n_actions.target(self.db, task.action)
+        if target is not None:  # Milestone 7.4: an approval holds only for the webhook it was asked for
+            stale = [a for a in approvals if (a.details or {}).get("n8n_target") != target]
+            for a in stale:
+                if a.status == "pending":
+                    a.status, a.decided_by, a.decided_at = "expired", "system", utcnow()
+                    a.note = "the n8n allow-list entry changed; a new approval was asked"
+                    record(self.db, "system", "approval.expired", f"approval:{a.id}",
+                           {"task": task.id, "reason": "n8n allow-list changed"})
+            approvals = [a for a in approvals if a not in stale]
         if any(a.status == "approved" for a in approvals):
             return True
         if any(a.status == "pending" for a in approvals):
@@ -636,7 +646,8 @@ class Orchestrator:
         approval = Approval(
             task_id=task.id, requested_by=agent.key, action_type=atype, risk=d.risk,
             details={"task": task.title, "request": root.title, "action": task.action,
-                     "reversible": d.risk != policy.IRREVERSIBLE, "reason": d.reason},
+                     "reversible": d.risk != policy.IRREVERSIBLE, "reason": d.reason}
+            | ({"n8n_target": target} if target is not None else {}),
             expires_at=utcnow() + timedelta(hours=settings.approval_ttl_hours),
         )
         self.db.add(approval)

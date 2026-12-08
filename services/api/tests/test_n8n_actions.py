@@ -24,8 +24,16 @@ def connected(monkeypatch):
 
 
 def test_founder_manages_the_allow_list(client):
-    r = client.put("/n8n/allowlist/trend-scout", json={"name": "Trend scout", "webhook_path": "/webhook/trend-scout"})
+    r = client.put("/n8n/allowlist/trend-scout", json={"name": "Trend scout", "webhook_path": "/trend-scout/",
+                                                      "workflow_id": "w1"})
     assert r.status_code == 200 and r.json()["webhook_path"] == "trend-scout"
+    # the node's own path is kept as is, even when it begins with "webhook/"
+    r = client.put("/n8n/allowlist/nested", json={"name": "Nested", "webhook_path": "webhook/scout", "workflow_id": "w9"})
+    assert r.json()["webhook_path"] == "webhook/scout"
+    assert client.delete("/n8n/allowlist/nested").status_code == 200
+    # a key already used by another workflow is never overwritten
+    clash = client.put("/n8n/allowlist/trend-scout", json={"name": "Other", "webhook_path": "other", "workflow_id": "w2"})
+    assert clash.status_code == 422 and "another workflow" in clash.json()["detail"]
     assert client.put("/n8n/allowlist/Bad Key", json={"name": "x", "webhook_path": "a"}).status_code == 422
     assert client.put("/n8n/allowlist/x", json={"name": "x", "webhook_path": "../admin"}).status_code == 422
     assert set(client.get("/n8n/allowlist").json()) == {"trend-scout"}
@@ -61,6 +69,28 @@ def test_orchestrator_denies_unlisted_and_asks_approval_for_listed(db):
     assert orch._action_cleared(task, auto, root) is False and task.status == "failed"
     orch, task, root, auto = _step(db, {"type": "trigger_workflow", "workflow": "trend-scout"})
     assert orch._action_cleared(task, auto, root) is False and task.status == "awaiting_approval"
+
+
+def test_run_approval_holds_only_for_the_webhook_it_was_asked_for(db):
+    from app.models import Approval
+    n8n_actions.put(db, "trend-scout", "Trend scout", "trend-scout", actor="founder")
+    orch, task, root, auto = _step(db, {"type": "trigger_workflow", "workflow": "trend-scout"})
+    orch._action_cleared(task, auto, root)
+    first = db.scalar(select(Approval).where(Approval.task_id == task.id))
+    assert first.details["n8n_target"]["webhook_path"] == "trend-scout"
+    first.status = "approved"
+    db.flush()
+    assert orch._action_cleared(task, auto, root) is True
+    # the entry is pointed somewhere else while the run waits: the old yes no longer counts
+    n8n_actions.remove(db, "trend-scout", actor="founder")
+    n8n_actions.put(db, "trend-scout", "Something else", "other-hook", actor="founder")
+    assert orch._action_cleared(task, auto, root) is False and task.status == "awaiting_approval"
+    fresh = db.scalars(select(Approval).where(Approval.task_id == task.id, Approval.status == "pending")).all()
+    assert len(fresh) == 1 and fresh[0].details["n8n_target"]["webhook_path"] == "other-hook"
+    # a pending approval for the old target is retired, not left to be approved by mistake
+    n8n_actions.put(db, "trend-scout", "Third", "third-hook", actor="founder")
+    orch._action_cleared(task, auto, root)
+    assert fresh[0].status == "expired"
 
 
 class Hook:
@@ -113,6 +143,11 @@ def test_snapshot_offers_post_webhooks(connected):
         if request.url.path.endswith("/workflows"):
             return httpx.Response(200, json={"data": flows, "nextCursor": None})
         return httpx.Response(200, json={"data": [], "nextCursor": None})
+    snap = n8n.fetch_snapshot(n8n.Client(connected, http=httpx.Client(transport=httpx.MockTransport(handler))),
+                              "tressair")
+    assert snap["jobs"][0]["webhook"] == {"path": "scout", "method": "POST"}
+    # a GET webhook listed first does not hide the POST one
+    flows[0]["nodes"].insert(0, {"type": "n8n-nodes-base.webhook", "parameters": {"path": "peek", "httpMethod": "GET"}})
     snap = n8n.fetch_snapshot(n8n.Client(connected, http=httpx.Client(transport=httpx.MockTransport(handler))),
                               "tressair")
     assert snap["jobs"][0]["webhook"] == {"path": "scout", "method": "POST"}

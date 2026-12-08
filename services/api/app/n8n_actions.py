@@ -46,17 +46,22 @@ def _save(db, value: dict) -> None:
     db.commit()
 
 
-def put(db, key: str, name: str, webhook_path: str, actor: str) -> dict:
+def put(db, key: str, name: str, webhook_path: str, actor: str, workflow_id: str | None = None) -> dict:
     from .audit import record
     if not _KEY.match(key or ""):
         raise AllowListError("key: lowercase letters, digits and '-', up to 41 characters")
+    # The webhook node's own path, as n8n shows it on the node (the URL is N8N_BASE_URL/webhook/<path>).
+    # Taken as is: a node path may itself begin with "webhook/".
     path = (webhook_path or "").strip().strip("/")
-    if path.startswith("webhook/") or path.startswith("webhook-test/"):
-        path = path.split("/", 1)[1]
     if not _PATH.match(path) or ".." in path:
-        raise AllowListError("webhook_path: the path after /webhook/ (letters, digits, '-', '_', '/')")
+        raise AllowListError("webhook_path: the webhook node's path (letters, digits, '-', '_', '/')")
     value = allowlist(db)
-    value[key] = {"name": (name or key).strip()[:120], "webhook_path": path,
+    old = value.get(key)
+    wid = str(workflow_id or "")[:64] or None
+    if old and old.get("workflow_id") and wid and old["workflow_id"] != wid:
+        raise AllowListError(f"key '{key}' is already used by another workflow ({old.get('name')}); "
+                             "remove that one first")
+    value[key] = {"name": (name or key).strip()[:120], "webhook_path": path, "workflow_id": wid,
                   "approved_by": actor, "approved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     _save(db, value)
     record(db, actor, "n8n.allowlist_set", f"workflow:{key}", {"name": value[key]["name"], "path": path})
@@ -86,6 +91,19 @@ def check_step(db, action: dict | None) -> str | None:
     if key not in allowlist(db):
         return f"n8n workflow '{key}' is not on the founder's allow-list"
     return None
+
+
+def target(db, action: dict | None) -> dict | None:
+    """What a run approval is for: the allow-list entry as it is now. An approval given for one target does not
+    clear a run once the entry changed (edited, or removed and added again): the run asks again."""
+    if not action or action.get("type") != ACTION:
+        return None
+    key = str(action.get("workflow") or "")
+    entry = allowlist(db).get(key)
+    if not entry:
+        return None
+    return {"workflow": key, "name": entry.get("name"), "webhook_path": entry.get("webhook_path"),
+            "allowed_at": entry.get("approved_at")}
 
 
 def for_agent(db) -> dict[str, dict]:
