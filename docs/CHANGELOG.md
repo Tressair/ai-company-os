@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-08 — Watchdog restarts never leave an old copy running; dashboard can be restarted
+- `WindowsActions.repair()` for a task part (API, worker, scheduler, dashboard) now ends every older process tree
+  of that part before it starts the new one, not only the tree in `logs\<part>.pid`. It reads the process table
+  (CIM `Win32_Process`, nothing to install) and ends: any `run-service.ps1 -Name <part>` runner, and any process
+  running the part's program whose parent is gone (a runner ended on its own by `schtasks /End` leaves its
+  children running). A copy whose parent is alive belongs to someone else (the reliability test) and is left
+  alone. If an old copy will not end, the repair fails and the founder is told, instead of a second copy starting.
+  Why: during the Milestone 7 rollout an old cmd.exe runner tree survived a restart, two copies of a service ran
+  and had to be ended with taskkill by hand.
+- `repair("dashboard")` works (it raised `KeyError`; the dashboard and phone app were down about 7 minutes). The
+  watchdog also starts the dashboard task when it stops, but only when the task is installed (`-Dashboard`); a
+  restarted dashboard gets the same 10-minute startup grace (it builds before it serves).
+- Tests: `tests/test_watchdog.py` (+9).
+- On the PC: takes effect at the watchdog's next run after `git pull` (no restart needed).
+
 ## 2026-12-08 — Log rotation that works while a service runs (Windows)
 - New `app/log_writer.py`: `run-service.ps1` now starts each service through it instead of cmd.exe's `>> log`. It
   starts the program with stdout and stderr on a pipe, owns `logs\<name>.log` and rolls it over itself past 20 MB

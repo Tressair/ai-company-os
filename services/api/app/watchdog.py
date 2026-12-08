@@ -11,6 +11,7 @@ What it checks, and the repair for each:
 | PostgreSQL does not answer | start Docker Desktop if Docker is not running (phase 6.3), then start / restart the `ai-company-postgres` container |
 | API does not answer on 127.0.0.1:8010/health | restart the API task |
 | worker or scheduler task is not running | start it |
+| dashboard task (only when installed with `-Dashboard`) is not running | start it |
 | worker heartbeat stale (`worker.stale`), or a job held too long (`job.held_too_long`: a hung step) | restart the worker task; the job's lease runs out and the next worker resumes it |
 | jobs waiting and no worker has ever reported (`worker.none`) | start the worker task |
 | newest nightly backup missing, too small or older than 26 h (phase 6.1) | run `infra\\backup.ps1` now (at most once an hour) |
@@ -52,11 +53,11 @@ MAX_REPAIRS = 3  # per part within WINDOW; one more means a real bug -> escalate
 WINDOW = timedelta(hours=1)
 HOLD_OFF = timedelta(minutes=30)
 STARTUP_GRACE = timedelta(minutes=10)  # a running part younger than this is still starting: no repair
-TASK_PARTS = ("api", "worker", "scheduler")
+TASK_PARTS = ("api", "worker", "scheduler", "dashboard")
 # repository root /logs (git-ignored *.log; this .json is ignored through /logs/ in .gitignore)
 LOG_DIR = Path(__file__).resolve().parents[3] / "logs"
 DEFAULT_STATE = LOG_DIR / "watchdog-state.json"
-COMPONENTS = ("postgres", "api", "worker", "scheduler", "backup", "restore_test", "offsite")
+COMPONENTS = ("postgres", "api", "worker", "scheduler", "dashboard", "backup", "restore_test", "offsite")
 # Slow parts are tried at most once per gap, and a failed try counts as a try (no pop-up every 5 minutes).
 MIN_GAP = {"backup": timedelta(hours=1), "restore_test": timedelta(hours=24), "offsite": timedelta(hours=3)}
 WORKER_ALERTS = {"worker.stale", "worker.none", "job.held_too_long"}
@@ -67,7 +68,7 @@ class Observation:
     """What one check saw. `None` means the check could not tell (e.g. the database is down)."""
     db_ok: bool
     api_ok: bool | None
-    running: dict[str, bool]  # task name -> running (api, worker, scheduler)
+    running: dict[str, bool]  # task name -> running (api, worker, scheduler; dashboard only when installed)
     alerts: list[dict[str, Any]] = field(default_factory=list)
     started: dict[str, datetime] = field(default_factory=dict)  # task part -> when its runner last started
     # Some worker sent a heartbeat within the stale limit. Then a `worker.stale` alert is the leftover of a
@@ -99,6 +100,8 @@ def plan_repairs(obs: Observation) -> list[Repair]:
         out.append(Repair("api", "API does not answer on /health" if obs.api_ok is False else "API task not running"))
     if not obs.running.get("scheduler", True):
         out.append(Repair("scheduler", "scheduler task not running"))
+    if not obs.running.get("dashboard", True):
+        out.append(Repair("dashboard", "dashboard task not running"))
     codes = sorted({a.get("code") for a in obs.alerts} & WORKER_ALERTS)
     if obs.worker_alive:
         # Restarting the live worker would not clear a replaced worker's stale entry, only add one more
@@ -282,7 +285,85 @@ def _safe(fn, *args) -> None:
 # ---- the real PC (Windows Task Scheduler + Docker) -----------------------------------------------
 
 TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
-         "scheduler": "AI Company OS - scheduler"}
+         "scheduler": "AI Company OS - scheduler", "dashboard": "AI Company OS - dashboard"}
+OPTIONAL_TASKS = {"dashboard"}  # registered only with install-tasks.ps1 -Dashboard: not installed is not broken
+# How each part's own processes show in their command lines (the program run-service.ps1 starts, also inside
+# the log writer's or the old cmd.exe runner's line). Every string must be in the line.
+SIGNATURES = {"api": ("app.main:app", "8010"), "worker": ("app.worker_runtime",),
+              "scheduler": ("app.job_scheduler",), "dashboard": ("next start", "3000")}
+# Process table: pid, parent pid, creation time (UTC, ISO) and command line. CIM: nothing to install.
+PROCESS_LIST_PS = (
+    "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = [int]$_.ProcessId; "
+    "ppid = [int]$_.ParentProcessId; created = $(if ($_.CreationDate) { "
+    "$_.CreationDate.ToUniversalTime().ToString('o') } else { '' }); cmd = [string]$_.CommandLine } } "
+    "| ConvertTo-Json -Compress"
+)
+
+
+def list_processes(run=subprocess.run, windows: bool | None = None) -> list[dict[str, Any]] | None:
+    """Every process on the PC as {pid, ppid, created, cmd}; None when the table cannot be read (not Windows)."""
+    import os
+    if not (os.name == "nt" if windows is None else windows):
+        return None
+    try:
+        p = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PROCESS_LIST_PS],
+                capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            return None
+        rows = json.loads(p.stdout or "[]")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return [rows] if isinstance(rows, dict) else list(rows)
+
+
+def stray_roots(procs: list[dict[str, Any]], component: str, keep: set[int] = frozenset()) -> list[int]:
+    """Pure: the tops of the process trees that still run `component` but that no live runner owns.
+
+    A tree belongs to the part when its top is the part's runner (`run-service.ps1 ... -Name <part>`, old or
+    current) or a process that runs the part's program and whose parent is gone (its runner was ended on its
+    own, e.g. by `schtasks /End`, which leaves the children running: 2026-12-08 rollout, two copies of a service
+    ran from an old cmd.exe tree). A program process whose parent is alive belongs to someone else (the
+    reliability test starts its own API and worker) and is left alone. `keep` (the watchdog and its parents)
+    is never returned."""
+    import re
+    by_pid = {int(p["pid"]): p for p in procs if p.get("pid") is not None}
+    runner = re.compile(r"run-service\.ps1.*-Name\s+['\"]?" + re.escape(component) + r"\b", re.IGNORECASE)
+    sig = SIGNATURES.get(component, ())
+
+    def created(p):
+        try:
+            return datetime.fromisoformat(str(p.get("created") or "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    def orphan(p) -> bool:
+        parent = by_pid.get(int(p.get("ppid") or 0))
+        if parent is None:
+            return True
+        a, b = created(parent), created(p)
+        return a is not None and b is not None and a > b  # the parent's pid was reused by a newer process
+
+    out = []
+    for pid, p in by_pid.items():
+        if pid in keep:
+            continue
+        cmd = str(p.get("cmd") or "")
+        if runner.search(cmd) or (sig and all(s in cmd for s in sig) and orphan(p)):
+            out.append(pid)
+    # only the tops: a match inside another match's tree is ended with it
+    tops = []
+    for pid in out:
+        up, seen = by_pid[pid], set()
+        while True:
+            pp = int(up.get("ppid") or 0)
+            if pp in seen or pp not in by_pid or orphan(up):
+                tops.append(pid)
+                break
+            if pp in out:
+                break
+            seen.add(pp)
+            up = by_pid[pp]
+    return sorted(tops)
 CONTAINER = "ai-company-postgres"
 DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
 DOCKER_WAIT = 150  # seconds; the watchdog task may run 4 minutes in all
@@ -305,9 +386,10 @@ class WindowsActions:
     dry_run = False  # main() sets it: a dry run stores no integration results (they would count as told)
 
     def __init__(self, session_factory, run=subprocess.run, children=None, sleep=None, uptime=_uptime,
-                 clock=None):
+                 clock=None, processes=None):
         self._sf = session_factory
         self._run = run
+        self._processes = processes if processes is not None else list_processes
         if children is None:
             from .reliability.procs import child_pids as children
         self._children = children
@@ -341,6 +423,32 @@ class WindowsActions:
     def _task_running(self, name: str) -> bool:
         p = self._run(["schtasks", "/Query", "/TN", name, "/FO", "CSV", "/NH"], capture_output=True, text=True)
         return p.returncode == 0 and "Running" in (p.stdout or "")
+
+    def _task_installed(self, name: str) -> bool:
+        p = self._run(["schtasks", "/Query", "/TN", name], capture_output=True, text=True)
+        return p.returncode == 0
+
+    def _running_parts(self) -> dict[str, bool]:
+        out = {}
+        for k, v in TASKS.items():
+            up = self._task_running(v)
+            if up or k not in OPTIONAL_TASKS or self._task_installed(v):
+                out[k] = up
+        return out
+
+    def _strays(self, component: str) -> list[int]:
+        """Tops of old process trees of this part that no runner owns any more (see stray_roots)."""
+        import os
+        procs = self._processes()
+        if not procs:
+            return []
+        by_pid = {int(p["pid"]): p for p in procs if p.get("pid") is not None}
+        keep, pid = set(), os.getpid()
+        while pid in by_pid and pid not in keep:  # the watchdog itself and the processes that started it
+            keep.add(pid)
+            pid = int(by_pid[pid].get("ppid") or 0)
+        keep.add(os.getpid())
+        return stray_roots(procs, component, keep)
 
     def _started(self) -> dict[str, datetime]:
         """run-service.ps1 writes logs/<part>.pid when it starts the part: its time is the start time. After a
@@ -394,7 +502,7 @@ class WindowsActions:
                 api_ok = r.status == 200
         except Exception:  # noqa: BLE001
             api_ok = False
-        running = {k: self._task_running(v) for k, v in TASKS.items()}
+        running = self._running_parts()
         alerts: list[dict[str, Any]] = []
         worker_alive = None  # unknown while PostgreSQL is down (before 6.1 this name was unset then: crash)
         if db_ok:
@@ -492,6 +600,20 @@ class WindowsActions:
             if pid:
                 self._end_tree(pid)
             self._run(["schtasks", "/End", "/TN", name], capture_output=True, text=True)
+            # `schtasks /End` and a stale or missing pid file can leave an older copy running (2026-12-08: an old
+            # cmd.exe tree kept a second worker alive, and the dashboard's old server held its port). End every
+            # tree of this part that no runner owns before the new one starts; never start a second copy.
+            for _ in range(3):
+                strays = self._strays(component)
+                if not strays:
+                    break
+                for s in strays:
+                    self._end_tree(s)
+                self._sleep(1)
+            else:
+                left = self._strays(component)
+                if left:
+                    raise RuntimeError(f"old {component} processes {left} would not end; not starting a second copy")
             p = self._run(["schtasks", "/Run", "/TN", name], capture_output=True, text=True)
         if p.returncode != 0:
             raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
