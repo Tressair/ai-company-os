@@ -119,10 +119,14 @@ def fetch_snapshot(client: Client, name_filter: str, now: datetime | None = None
         if wid not in last or at > last[wid]["at"]:
             last[wid] = {"at": at, "status": e.get("status")}
     names = {str(w["id"]): w.get("name") for w in flows}
+    # A failure counts from when it failed (stoppedAt): a long run that started yesterday and
+    # failed a minute ago is a failure in the last 24 hours.
+    def failed_at(e: dict) -> str | None:
+        return e.get("stoppedAt") or e.get("startedAt")
     failures = sorted(({"workflow": names.get(str(e["workflowId"])), "workflow_id": str(e["workflowId"]),
-                        "at": e.get("startedAt"), "status": e.get("status")}
+                        "at": failed_at(e), "status": e.get("status")}
                        for e in runs if e.get("status") in FAILED
-                       and (_iso(e.get("startedAt")) or now) >= now - FAIL_WINDOW),
+                       and (_iso(failed_at(e)) or now) >= now - FAIL_WINDOW),
                       key=lambda f: f["at"] or "", reverse=True)
     jobs = []
     for w in sorted(flows, key=lambda w: str(w.get("name"))):

@@ -23,6 +23,9 @@ EXECUTIONS = [
     {"id": "1", "workflowId": "w1", "status": "success", "startedAt": "2026-12-08T10:00:00Z"},
     {"id": "2", "workflowId": "w1", "status": "error", "startedAt": "2026-12-08T11:00:00Z"},
     {"id": "3", "workflowId": "w2", "status": "error", "startedAt": "2026-12-05T11:00:00Z"},  # older than 24 h
+    # started 26 h ago, failed 1 h ago: counts as a failure in the last 24 h
+    {"id": "5", "workflowId": "w2", "status": "error", "startedAt": "2026-12-07T10:00:00Z",
+     "stoppedAt": "2026-12-08T11:00:00Z"},
     {"id": "4", "workflowId": "w3", "status": "error", "startedAt": "2026-12-08T11:30:00Z"},  # not TRESSAIR
 ]
 
@@ -68,7 +71,10 @@ def test_snapshot_lists_tressair_workflows_last_runs_and_failures(connected, pag
     assert jobs["w1"]["chief"] == "CTO" and jobs["w1"]["enabled"] is True and jobs["w1"]["failed"] is True
     assert jobs["w1"]["last_run"] == "2026-12-08T11:00:00+00:00"
     assert jobs["w2"]["enabled"] is False
-    assert [f["workflow_id"] for f in snap["failures_24h"]] == ["w1"]
+    # w1 failed 1 h ago; w2's long run started 26 h ago but failed 1 h ago (counted by stoppedAt);
+    # w2's run from 3 days ago and the non-TRESSAIR failure are left out
+    assert sorted(f["workflow_id"] for f in snap["failures_24h"]) == ["w1", "w2"]
+    assert all(f["at"].startswith("2026-12-08T11") for f in snap["failures_24h"])
     assert snap["counts"] == {"workflows": 2, "on": 1}
 
 
