@@ -216,13 +216,16 @@ themselves (watchdog, #37), pop-up only when a repair fails; remind the founder 
 token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
-1. Milestone 5 phases 5.3–5.8 are all merged: 5.4 (#44), 5.5 (#50) and its follow-up #55 (merge watch + free
-   merge checklist; merged once GitHub's tests are green), 5.6 department memory and weekly proposed lessons (#54),
-   5.7 model routing (#57, review fixes #58), 5.8 usage pages (#59); talk time (#41, #43, #45). What comes next
-   (Milestone 6, operational readiness under directive v3) is the founder's call.
-   After #55 merges, the scheduler and worker need a restart to run it; the `pr.merged` rule stays off until the
-   founder switches it on in Operations → Event rules.
-2. Live talk time needs the founder's caps; the live stack already runs its code.
+All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee1a`): 5.3 #36, 5.4 #44, 5.5 #50,
+5.6 #54, 5.7 #57 + #58, 5.8 #59. None needs a migration (live stays at 0007). Follow-up #55 (merge watch + free merge checklist for `pr.merged`, no migration) goes live with the same restart once merged.
+1. **PC restart onto `main`** (done by the PC's own session, one operator at a time): API, worker and scheduler, so
+   5.6–5.8 go live. If the PC's `.env` sets `WORKER_KINDS`, add `review.followup` and `lessons.weekly`.
+2. **Founder switches (all off by default):** event rules on Operations (`vault.changed`, `pr.merged`); the
+   `weekly-lessons` schedule; cheap / private model routes per agent on AI Agents. Local private model (Ollama)
+   only after the install approval.
+3. **Plan step C5:** the founder creates the fine-grained GitHub token (Claude reminds with the exact clicks).
+4. Then close Milestone 5 and start Milestone 6 (operational readiness, directive v3).
+5. Live talk time needs the founder's caps; the live stack already runs its code.
 
 Already on (checked 2026-12-07 on `/ops`): `daily-report` (07:30 Europe/Rome, first run 2026-12-08) and
 `brain-sync-nightly` (03:15 Europe/Rome).
