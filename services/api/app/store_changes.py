@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -37,7 +38,8 @@ KINDS = ("text", "tags", "image", "price", "stock", "other")
 REFUSED_KINDS = ("payment", "refund", "payout", "order", "checkout", "gift_card")
 AUTO_KINDS = {"text": "content", "tags": "content", "image": "content", "price": "price", "stock": "stock"}
 _GID = re.compile(r"^gid://shopify/(Product|ProductVariant|InventoryItem|Location)/\d{1,20}$")
-_REFUSE_WORDS = re.compile(r"\b(payment|refund|payout|charge|checkout|gift ?card|capture)\b", re.IGNORECASE)
+_REFUSE_WORDS = re.compile(r"\b(payments?|refund(s|ed|ing)?|payouts?|charges?|chargebacks?|checkouts?|gift ?cards?|"
+                           r"captures?|orders?|transactions?|bank)\b", re.IGNORECASE)
 
 
 class ProposalError(ValueError):
@@ -48,8 +50,26 @@ class ProposalError(ValueError):
 NEEDS_BEFORE = ("text", "tags", "price", "stock")
 # Statuses that use up a daily automatic slot: kept for later, being sent, sent, or sent with an error.
 _SLOT_STATUSES = ("held", "sending", "applied", "failed", "undone")
-_GATE_LOCK = threading.Lock()   # one judge-and-record at a time in this process (SQLite and tests)
-_PG_LOCK_ID = 7_507_001         # the same across processes on PostgreSQL (transaction advisory lock)
+_GATE_LOCK = threading.RLock()  # one store change at a time in this process
+_PG_LOCK_ID = 7_507_001         # and across processes on PostgreSQL (advisory lock on its own connection)
+
+
+@contextmanager
+def _one_at_a_time(db):
+    """Store changes run strictly one after another: read the current value, judge, record and send, with nothing
+    in between. They are rare, so this costs nothing, and two proposals can never both pass a gate against the same
+    old value (e.g. two 10% price steps that together are 17%)."""
+    with _GATE_LOCK:
+        conn = None
+        if db.get_bind().dialect.name == "postgresql":
+            conn = db.get_bind().connect()
+            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _PG_LOCK_ID})
+        try:
+            yield
+        finally:
+            if conn is not None:
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _PG_LOCK_ID})
+                conn.close()
 
 
 def _gid(v: Any, kind: str) -> str:
@@ -323,43 +343,64 @@ def _paused(db) -> bool:
 # ---------- the door ----------
 def submit(db, settings, source: str, kind: str, change: dict, note: str = "", read_client=None, http=None,
            now: datetime | None = None):
-    from .audit import record
-    from .models import StoreChange
     now = now or datetime.now(timezone.utc)
     kind = (kind or "").strip().lower()
     if kind in REFUSED_KINDS:
         target, clean, summary = "", {"description": str((change or {}).get("description", ""))[:500]}, kind
     else:
         target, clean, summary = normalize(kind, change)
+    with _one_at_a_time(db):
+        return _submit(db, settings, source, kind, target, clean, summary, note, read_client, http, now)
+
+
+def _submit(db, settings, source, kind, target, clean, summary, note, read_client, http, now):
+    from .audit import record
+    from .models import StoreChange
     before = None
     if kind not in REFUSED_KINDS:
         try:
             before = read_before(read_client, kind, clean)
         except Exception:  # noqa: BLE001 - unknown current value: the gate then asks the founder
             before = None
-    # Judge and record under one lock, so two proposals at once can't both take the last daily slot.
-    with _GATE_LOCK:
-        if db.get_bind().dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _PG_LOCK_ID})
-        gate, reason = judge(db, settings, kind, clean, before, now)
-        status = {"refused": "refused", "approval": "pending"}.get(gate, "held")
-        paused = gate == "auto" and _paused(db)
-        if paused:
-            reason += " Held: the company is paused (emergency stop); approve it after resuming."
-        row = StoreChange(created_at=now, source=source[:64], kind=kind, target=target,
-                          summary=(note or summary)[:2000], change=clean, before=before, gate=gate, status=status,
-                          reason=reason, error="")
-        db.add(row)
-        db.flush()
-        record(db, source[:64], "store.change_proposed", f"store_change:{row.id}",
-               {"kind": kind, "gate": gate, "target": target, "reason": reason})
-        db.commit()  # recorded (and the slot taken) before anything is sent
+    gate, reason = judge(db, settings, kind, clean, before, now)
+    status = {"refused": "refused", "approval": "pending"}.get(gate, "held")
+    paused = gate == "auto" and _paused(db)
+    if paused:
+        reason += " Held: the company is paused (emergency stop); approve it after resuming."
+    row = StoreChange(created_at=now, source=source[:64], kind=kind, target=target,
+                      summary=(note or summary)[:2000], change=clean, before=before, gate=gate, status=status,
+                      reason=reason, error="")
+    db.add(row)
+    db.flush()
+    record(db, source[:64], "store.change_proposed", f"store_change:{row.id}",
+           {"kind": kind, "gate": gate, "target": target, "reason": reason})
+    db.commit()  # recorded (and the slot taken) before anything is sent
     if gate == "auto" and settings.store_writes_enabled and not paused:
         _apply(db, settings, row, actor="system", http=http)
     return row
 
 
 def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", http=None, read_client=None):
+    with _one_at_a_time(db):
+        return _decide(db, settings, change_id, approve, actor, http, read_client)
+
+
+def _claim(db, row) -> None:
+    """Take a waiting change for sending, atomically: only one decision can ever send it."""
+    from sqlalchemy import update
+
+    from .models import StoreChange
+    db.commit()  # no half-done work underneath the claim
+    claimed = db.execute(update(StoreChange).where(StoreChange.id == row.id,
+                                                   StoreChange.status.in_(("pending", "held")))
+                         .values(status="sending")).rowcount
+    db.commit()
+    db.refresh(row)
+    if claimed != 1:
+        raise ProposalError(f"this change is {row.status}, not waiting")
+
+
+def _decide(db, settings, change_id, approve, actor, http, read_client):
     from .audit import record
     from .models import StoreChange
     row = db.get(StoreChange, change_id)
@@ -388,7 +429,10 @@ def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", 
                 fresh = None
             if fresh is None:
                 raise ProposalError("the current value could not be read from the store; try again")
-            row.before = fresh
+        else:
+            fresh = row.before
+        _claim(db, row)
+        row.before = fresh
         _apply(db, settings, row, actor=actor, http=http)
         return row
     db.commit()
@@ -397,6 +441,11 @@ def decide(db, settings, change_id: int, approve: bool, actor: str = "founder", 
 
 def undo(db, settings, change_id: int, actor: str = "founder", http=None):
     """Put back the value an applied change replaced (text, tags, price, stock). Images are removed in Shopify."""
+    with _one_at_a_time(db):
+        return _undo(db, settings, change_id, actor, http)
+
+
+def _undo(db, settings, change_id, actor, http):
     from .audit import record
     from .models import StoreChange
     row = db.get(StoreChange, change_id)
@@ -428,9 +477,16 @@ def as_dict(row) -> dict:
             "applied_at": row.applied_at.isoformat(timespec="seconds") if row.applied_at else None}
 
 
+WAITING = ("pending", "held", "sending")
+
+
 def recent(db, limit: int = 100) -> list[dict]:
+    """Every change still waiting for the founder (never cut off), then the newest finished ones."""
     from .models import StoreChange
-    return [as_dict(r) for r in db.scalars(select(StoreChange).order_by(StoreChange.id.desc()).limit(limit))]
+    waiting = db.scalars(select(StoreChange).where(StoreChange.status.in_(WAITING)).order_by(StoreChange.id.desc()))
+    done = db.scalars(select(StoreChange).where(StoreChange.status.not_in(WAITING))
+                      .order_by(StoreChange.id.desc()).limit(limit))
+    return [as_dict(r) for r in waiting] + [as_dict(r) for r in done]
 
 
 def rules(settings) -> dict:

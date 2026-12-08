@@ -187,3 +187,29 @@ def test_change_is_recorded_before_it_is_sent(db, writes):
             return super().__call__(request)
     row = submit(db, "tags", {"product_id": P, "tags": ["x"]}, Watch())
     assert seen == [("sending", False)] and row.status == "applied"
+
+
+def test_forbidden_words_in_other_are_refused(db):
+    for d in ("Cancel order 1001", "Issue refunds for returned items", "Change payouts to the bank account",
+              "Update payments settings", "Edit the checkouts"):
+        assert submit(db, "other", {"description": d}).status == "refused", d
+
+
+def test_a_waiting_change_is_sent_once_only(db, writes):
+    shop = Shop()
+    row = submit(db, "image", {"product_id": P, "url": "https://x/y.jpg"}, read=None)
+    row.status, row.gate = "pending", "approval"   # an image the founder must approve
+    db.commit()
+    sc.decide(db, settings, row.id, approve=True, http=shop.client(), read_client=Read())
+    with pytest.raises(sc.ProposalError, match="applied, not waiting"):
+        sc.decide(db, settings, row.id, approve=True, http=shop.client(), read_client=Read())
+    assert len(shop.sent) == 1
+
+
+def test_waiting_changes_are_never_cut_off_the_list(db):
+    first = submit(db, "other", {"description": "Publish the new product"})
+    for _ in range(5):
+        submit(db, "refund", {})                                    # finished (refused), and newer
+    listed = sc.recent(db, limit=2)                                 # only 2 finished ones fit...
+    assert listed[0]["id"] == first.id                              # ...but the waiting one is always there
+    assert [c["status"] for c in listed] == ["pending", "refused", "refused"]

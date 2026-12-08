@@ -133,6 +133,8 @@ type StoreChanges = {
   changes: StoreChange[];
 };
 
+const WAITING = ["pending", "held", "sending"];
+
 // Milestone 7.5: every proposed store change, what the gates decided, and the founder's buttons.
 function StoreChanges() {
   const { data, error, refresh } = useLiveData(() => api<StoreChanges>("/store/changes"), (e) => e.action.startsWith("store."));
@@ -148,7 +150,9 @@ function StoreChanges() {
         everything else waits for you; payments are always refused.
       </p>
       <ul className="divide-y divide-white/10">
-        {data.changes.slice(0, 30).map((c) => (
+        {/* every waiting change (never cut off), then the 30 newest finished ones */}
+        {[...data.changes.filter((c) => WAITING.includes(c.status)),
+          ...data.changes.filter((c) => !WAITING.includes(c.status)).slice(0, 30)].map((c) => (
           <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
             <div className="min-w-0">
               <div className="break-words text-sm text-slate-200">{c.summary}</div>
