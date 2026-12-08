@@ -286,6 +286,7 @@ TASKS = {"api": "AI Company OS - API", "worker": "AI Company OS - worker",
 CONTAINER = "ai-company-postgres"
 DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
 DOCKER_WAIT = 150  # seconds; the watchdog task may run 4 minutes in all
+DOCKER_FIRST_TRIES = (20, 25)  # the first look, with one retry, inside DOCKER_WAIT
 API_HEALTH = "http://127.0.0.1:8010/health"
 
 
@@ -446,11 +447,14 @@ class WindowsActions:
         from . import backups
         from .config import settings
         try:
+            from . import offsite
             now = datetime.now(timezone.utc)
             with self._sf() as db:
                 state = backups.restore_test_state(db)
             failed = state.get("at") if state and state.get("ok") is False else None
-            return (backups.inspect_backups(settings.backup_dir, now)["state"], backups.restore_test_due(state, now),
+            offsite_on = offsite.configured(settings.offsite_dir, settings.offsite_key.get_secret_value())
+            return (backups.inspect_backups(settings.backup_dir, now)["state"],
+                    backups.restore_test_due(state, now, offsite_on),
                     failed, list((state or {}).get("problems") or []))
         except Exception:  # noqa: BLE001 - a backup check must never stop the watchdog
             return None, None, None, []
@@ -493,8 +497,9 @@ class WindowsActions:
             raise RuntimeError((p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200])
 
     def _docker_up(self, timeout: float = 30) -> bool:
+        from .integration_health import DOCKER_PROBE  # `docker ps -q`: `docker info` is too slow on this PC
         try:
-            return self._run(["docker", "info"], capture_output=True, text=True,
+            return self._run(DOCKER_PROBE, capture_output=True, text=True,
                              timeout=max(1, int(timeout))).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
@@ -502,11 +507,14 @@ class WindowsActions:
     def _ensure_docker(self) -> None:
         """Docker Desktop's auto-start is off on this PC (docs/SECURITY.md section 7): after a reboot or a crash
         the database cannot come back by itself. Start Docker Desktop and wait up to DOCKER_WAIT for it."""
-        # One deadline for everything, probes included: a hung `docker info` (up to its timeout) counts too,
+        # One deadline for everything, probes included: a hung probe (up to its timeout) counts too,
         # so the watchdog stays inside its 4-minute task limit and still gets to tell the founder.
         deadline = self._clock() + DOCKER_WAIT
-        if self._docker_up(timeout=10):
-            return
+        # Slow is not down: two tries before Docker Desktop is started (it answers late when busy).
+        for t in DOCKER_FIRST_TRIES:
+            left = deadline - self._clock()
+            if left > 0 and self._docker_up(timeout=min(t, left)):
+                return
         if not DOCKER_DESKTOP.exists():
             raise RuntimeError(f"Docker is not running and Docker Desktop was not found at {DOCKER_DESKTOP}")
         self._run(["cmd", "/c", "start", "", str(DOCKER_DESKTOP)], capture_output=True, text=True, timeout=30)

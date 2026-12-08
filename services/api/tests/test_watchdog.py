@@ -149,7 +149,7 @@ def test_windows_actions_use_task_scheduler_and_docker(tmp_path, monkeypatch):
     w.repair("worker")
     w.repair("postgres")
     assert calls[0][:3] == ["schtasks", "/End", "/TN"] and calls[1][:3] == ["schtasks", "/Run", "/TN"]
-    assert calls[1][3] == "AI Company OS - worker" and calls[2] == ["docker", "info"]  # Docker is up: no start
+    assert calls[1][3] == "AI Company OS - worker" and calls[2] == ["docker", "ps", "-q"]  # Docker is up: no start
     assert calls[3] == ["docker", "restart", "ai-company-postgres"]
     del calls[2]
     w.notify("t", "<x> & 'y'")

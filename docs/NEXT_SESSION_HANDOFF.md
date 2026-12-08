@@ -188,6 +188,9 @@ database (the name must contain `test`; the suite drops its tables). Never point
 7. 2026-12-06: #22 merged under the founder's one-time conditions; restart acceptance test written (6/6 PASS).
 
 ## Not done (do not report as done)
+- **Log rotation (#67, Codex finding) must be checked on Windows first:** `ops_history.rotate_logs()` (run by the watchdog)
+  copies and truncates logs that the API, worker and scheduler hold open; whether Windows lets it truncate an open log, and
+  whether the writer then continues at offset 0, has not been tried on the PC. No code change until that is checked there.
 - (Done 2026-12-06, see checkpoint above: migrations 0006/0007 applied, worker + scheduler running, API in `queue` mode.)
 - (Done 2026-12-07: the 24-hour reliability test passed and the founder counted it, checkpoint items 11–12. It
   covered the code up to `d54060b`; #36 and #37 came after it.)

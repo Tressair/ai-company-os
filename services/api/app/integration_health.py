@@ -4,7 +4,7 @@ Each check is free (no model call, no paid request) and has a short timeout:
 
 | Check | How | Counts only when |
 |---|---|---|
-| docker | `docker info` | always (PostgreSQL, the test sandbox and the restore test need it) |
+| docker | `docker ps -q` (one retry) | always (PostgreSQL, the test sandbox and the restore test need it) |
 | testrunner_image | `docker image inspect <TESTRUNNER_IMAGE>` | the test runner is on |
 | vault | the Company-Brain folder exists and holds notes | always |
 | github_login | `gh auth status` (the founder's own sign-in, used for the agents' pushes and draft PRs without a token) | no `GITHUB_TOKEN` (skipped if `gh` is not installed) |
@@ -147,6 +147,22 @@ def _cmd(run: Runner, args: list[str], timeout: int = 20, cwd: str | None = None
     return p.returncode == 0, "ok" if p.returncode == 0 else f"exit {p.returncode}"
 
 
+# Docker Desktop on the PC is slow, not down: `docker info` takes 9-21 s and sometimes over 30 s, `docker version`
+# about 6 s, `docker ps` about 2.7 s (measured 2026-12-08). `docker info` made the check flap, so the probe is the
+# light `docker ps -q` (it still needs the engine to answer) with one retry before Docker counts as down.
+DOCKER_PROBE = ["docker", "ps", "-q"]
+DOCKER_TRIES = (20, 25)  # seconds per try; 45 s at most in all
+
+
+def docker_probe(run: Runner, tries: Iterable[float] = DOCKER_TRIES) -> tuple[bool, str]:
+    detail = "not checked"
+    for t in tries:
+        ok, detail = _cmd(run, DOCKER_PROBE, timeout=max(1, int(t)))
+        if ok or detail.endswith("not installed"):
+            return ok, detail
+    return False, detail
+
+
 def _http_check(http: Http, url: str, headers: dict[str, str]) -> tuple[bool, str]:
     code = http(url, headers)
     if code == 200:
@@ -168,7 +184,7 @@ def run_checks(settings, run: Runner = subprocess.run, http: Http = http_status,
     def add(name: str, ok: bool | None, detail: str) -> None:
         out.append({"name": name, "ok": ok, "detail": detail})
 
-    docker_ok, detail = _cmd(run, ["docker", "info"], timeout=30)
+    docker_ok, detail = docker_probe(run)
     add("docker", docker_ok, detail if docker_ok else "Docker is not running" if "exit" in detail else detail)
     if not settings.testrunner_enabled:
         add("testrunner_image", None, "test runner off")
