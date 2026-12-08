@@ -4,6 +4,13 @@
 - `infra/backup.ps1` copies the dump as `aico_<stamp>.dump.partial` and renames it to `aico_<stamp>.dump` only after the size check, so the off-site sync, the health check and the restore test never see a half-written backup (Codex P1 on #64). A failed copy removes its `.partial`; leftovers older than an hour are deleted on the next run. Test: `test_half_written_backup_is_never_copied_or_counted`.
 - `test_ops_and_daily_report_show_history` builds its samples from the real clock, because `/ops` and the daily report read it; with the fixed 8 Dec time it would have failed from 9 Dec on (Codex P2 on #67).
 
+## 2026-12-08 — Integration health checks the agents' GitHub token and warns before it expires
+- Two new checks in `app/integration_health.py` (run by the watchdog every 30 minutes, free): **`github_token`**: GitHub accepts `GITHUB_TOKEN` (`GET /rate_limit`, which does not count against the rate limit) and it reaches every project's repository (`GET /repos/<owner/name>`, from the projects table); **`github_token_expiry`**: the expiry date GitHub sends with every answer (`github-authentication-token-expiration`), failing 14 days before it (`TOKEN_WARN_DAYS`). Each tells the founder once, with the fix (a new token with the same settings in `.env`, then a worker restart). Two separate checks, so the founder hears once two weeks ahead and again if the token is actually refused.
+- While `GITHUB_TOKEN` is set, `github_login` (the founder's own `gh` sign-in) is skipped: the agents no longer use it, so its expiry would be a false alarm. Without the token nothing changes.
+- The token only goes to `api.github.com`, in a header; results keep the status and the date, never the token.
+- Operations → Integrations shows them as "GitHub agent token" and "GitHub token expiry".
+- No migration, no new dependency, no model call. Tests: `tests/test_integration_health.py` (9 → 15).
+
 ## 2026-12-08 — Milestone 6 phase 6.7: hosting evaluated; Milestone 6 closed
 - New docs/HOSTING_OPTIONS.md: what could leave the PC and what must stay (Developer agent, Obsidian), and three priced options: keep the PC (free), an always-on mini PC at home (about $220–260 once), a small EU cloud server (Hetzner CX23/CX33, about €5.49–8.49 a month before VAT). Steps for a later move are written down.
 - **Founder decision 2026-12-08: keep the PC.** Nothing bought or rented.
