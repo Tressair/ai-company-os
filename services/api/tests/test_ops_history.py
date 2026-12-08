@@ -1,7 +1,11 @@
 """Milestone 6 phase 6.4: health history, uptime, disk space, log rotation."""
 import json
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from app import ops_history as oh
 from app import watchdog
@@ -55,11 +59,55 @@ def test_rotate_logs(tmp_path):
     (tmp_path / "worker.log.1").write_text("older")
     (tmp_path / "api.log").write_bytes(b"small")
     done = oh.rotate_logs(tmp_path, max_mb=0.002)
-    assert done == ["worker.log"]
+    assert done == {"rotated": ["worker.log"], "skipped": []}
     assert big.stat().st_size == 0 and (tmp_path / "worker.log.1").stat().st_size == 3000
     assert (tmp_path / "worker.log.2").read_text() == "older" and (tmp_path / "api.log").read_bytes() == b"small"
     logs = oh.logs(tmp_path)
     assert {x["name"] for x in logs} == {"api.log", "worker.log"}
+
+
+def test_rotate_logs_skips_a_log_it_cannot_empty(tmp_path, monkeypatch):
+    """A log held by cmd.exe's `>>` cannot be opened for writing: nothing is copied or shifted, run after run."""
+    locked = tmp_path / "api.log"
+    locked.write_bytes(b"live" * 1000)
+    (tmp_path / "api.log.1").write_text("previous run")
+    (tmp_path / "worker.log").write_bytes(b"w" * 3000)
+    real_open = Path.open
+
+    def open_(self, mode="r", *a, **k):
+        if self.name == "api.log" and any(c in mode for c in "wa+"):
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real_open(self, mode, *a, **k)
+
+    monkeypatch.setattr(Path, "open", open_)
+    assert oh.rotate_logs(tmp_path, max_mb=0.002) == {"rotated": ["worker.log"], "skipped": ["api.log"]}
+    for _ in range(2):  # the next watchdog runs
+        assert oh.rotate_logs(tmp_path, max_mb=0.002) == {"rotated": [], "skipped": ["api.log"]}
+    assert (tmp_path / "api.log.1").read_text() == "previous run"
+    assert not (tmp_path / "api.log.2").exists() and locked.stat().st_size == 4000
+    assert (tmp_path / "worker.log").stat().st_size == 0 and (tmp_path / "worker.log.1").stat().st_size == 3000
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows share modes")
+def test_rotate_logs_skips_a_really_locked_log_on_windows(tmp_path):
+    """The real thing: a file opened the way cmd.exe's `>>` opens it (read sharing only, no write sharing)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    log = tmp_path / "api.log"
+    log.write_bytes(b"x" * 3000)
+    h = k32.CreateFileW(str(log), 0x40000000, 0x1, None, 3, 0x80, None)  # GENERIC_WRITE, FILE_SHARE_READ
+    assert h != wintypes.HANDLE(-1).value
+    try:
+        assert oh.rotate_logs(tmp_path, max_mb=0.002) == {"rotated": [], "skipped": ["api.log"]}
+        assert oh.rotate_logs(tmp_path, max_mb=0.002)["skipped"] == ["api.log"]
+        assert not list(tmp_path.glob("api.log.*"))  # nothing copied, nothing shifted
+    finally:
+        k32.CloseHandle(h)
+    assert oh.rotate_logs(tmp_path, max_mb=0.002)["rotated"] == ["api.log"]  # free again: rotated
 
 
 def test_alerts_for_disk_and_huge_logs():

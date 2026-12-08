@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-08 — Log rotation that works while a service runs (Windows)
+- New `app/log_writer.py`: `run-service.ps1` now starts each service through it instead of cmd.exe's `>> log`. It
+  starts the program with stdout and stderr on a pipe, owns `logs\<name>.log` and rolls it over itself past 20 MB
+  (`.1` to `.3`, the oldest goes). The service's exit code is passed on, so a crash is still a failed task. The pipe
+  is always read: a log that cannot be written drops output (and says so later) instead of blocking the service.
+  Standard library only. The runner's own 10 MB roll-over at start is gone (the log writer does it).
+- `ops_history.rotate_logs()` opens a log for writing before touching it. A log it cannot empty (held by cmd.exe's
+  redirection, the services started before this change) is skipped and reported (`{"rotated", "skipped"}` and a
+  warning), instead of being copied to `.1` on every watchdog run and pushing the same text to `.2` and `.3`.
+- Tests: `tests/test_log_writer.py` (9), `tests/test_ops_history.py` (+2, one with a real Windows share-mode lock).
+- On the PC: takes effect when API, worker and scheduler are restarted (one at a time).
+
 ## 2026-12-08 — Milestone 7 phase 7.6: TRESSAIR research workflows, weekly note; Milestone 7 closed in code
 - New `app/tressair_research.py`: five ready-made TRESSAIR requests (product research, trend scan, stock advice,
   campaign proposal, customer-support drafts). `GET /tressair/research`, `POST /tressair/research/{key}` (optional
