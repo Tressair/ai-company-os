@@ -146,4 +146,4 @@ vault's `Projects/` folder from the read-only summaries.
 | 7.3 | merged; live once the founder has made the n8n API key (scopes `workflow:list`, `workflow:read`, `execution:list`, `execution:read`) and the PC session sets it | #82 |
 | 7.4 | merged; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | #83 |
 | 7.5 | merged, switched off (migration 0008); live only when the founder says so and makes the write app | #84 |
-| 7.6 | research templates on Projects, weekly vault note (`tressair-weekly`, ships off); Milestone 7 closed in code | this PR |
+| 7.6 | merged; research templates on Projects, weekly vault note (`tressair-weekly`, ships off). **Milestone 7 closed in code 2026-12-08** | #85 |
