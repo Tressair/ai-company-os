@@ -50,7 +50,7 @@ PROJECTS = [
     {"key": "os", "name": "AI Company OS", "kind": "internal",
      "description": "The platform itself: dashboard, orchestrator, agents."},
     {"key": "tressair", "name": "Tressair", "kind": "connected",
-     "description": "Existing AI-run business on n8n Cloud. Connected read-only; its own rules apply."},
+     "description": "Existing AI-run business on n8n Cloud. Connected with read and write access; its own rules apply."},
 ]
 
 INTEGRATIONS = [
@@ -59,7 +59,7 @@ INTEGRATIONS = [
     {"kind": "local", "name": "claude-code", "status": "available", "secret_ref": None,
      "config": {"runner": "planned (Phase 2)"}},
     {"kind": "automation", "name": "n8n", "status": "planned", "secret_ref": "N8N_API_KEY",
-     "config": {"instance": "<n8n instance>", "mode": "read-only"}},
+     "config": {"instance": "<n8n instance>", "mode": "read-write"}},
     {"kind": "vcs", "name": "github", "status": "planned", "secret_ref": "GITHUB_TOKEN", "config": {}},
 ]
 

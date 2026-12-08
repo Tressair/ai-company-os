@@ -2,6 +2,17 @@
 
 Founder decisions that shape the system. Newest first. Each entry: date, decision, reason, consequence.
 
+## 2026-12-08 — Read and write everywhere: no read-only setups
+- **Decision (founder, 16:43 UTC):** "read-only and write should everywhere be done, what job is it when you
+  read-only". Shopify gets ONE Dev Dashboard app with read and write scopes on products, inventory and orders; the
+  n8n API key gets read and write scopes; `STORE_WRITES_ENABLED` is on by default.
+- **Reason:** a system that can only look cannot do the work.
+- **Consequence:** store changes still go only through the gates the founder confirmed on 2026-12-08 (text, tags,
+  images auto; price up to 10 % and stock auto within a daily limit; everything else waits for the founder;
+  payments, refunds, orders and checkout refused). The separate write app (`SHOPIFY_WRITE_CLIENT_ID` / `_SECRET`)
+  is gone. TRESSAIR n8n workflows keep their published state; the system never publishes or unpublishes one by
+  itself. The founder also asked that Claude not invent tasks they did not ask for.
+
 ## 2026-12-08 — Fine-grained GitHub token for the agents (plan step C5)
 - **Decision:** the founder created a fine-grained token `ai-company-os agents` (owner Tressair, 90 days, until 2027-03-08) for `Tressair/ai-company-demo` only, with Contents and Pull requests read and write; it lives in the PC's `.env` as `GITHUB_TOKEN`.
 - **Reason:** the agents only push `agent/*` branches and open draft pull requests in the demo sandbox (the only project with a repository); `ai-company-os` is public, so reading it needs no token. The founder's own `gh` login could reach every repository.
@@ -64,5 +75,6 @@ Founder decisions that shape the system. Newest first. Each entry: date, decisio
 - **Decision:** Director and Strategy on OpenAI (GPT-6.2 Sol); Research and QA on Claude Sonnet 5.5; Developer on Claude Code with the founder's Pro subscription; Automation (n8n) still simulated.
 
 ## Standing rules
-- Tressair (its n8n system and Obsidian vault) is read-only and is never changed by this system.
+- ~~Tressair (its n8n system and Obsidian vault) is read-only and is never changed by this system.~~ Replaced
+  2026-12-08 (below): read and write everywhere, changes through the confirmed gates.
 - The founder enters all keys and passwords and makes all payments.

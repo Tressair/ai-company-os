@@ -1,12 +1,14 @@
-"""TRESSAIR store on Shopify, read-only (Milestone 7, phase 7.1).
+"""TRESSAIR store on Shopify, read and write (Milestone 7, phase 7.1; founder rule 2026-12-08: no read-only setups).
 
-The system may LOOK at the store (products, stock, sales totals) and can never change it. Three locks:
+One Shopify app with read AND write scopes (NEEDED_SCOPES, docs/SHOPIFY_N8N_KEYS.md). This module is the reading
+side; every change to the store goes through the founder's confirmed gates in app/store_changes.py, which uses the
+same app. Rules:
 
-1. The key. The founder makes a Shopify app that has only `read_*` scopes (docs/MILESTONE_7_PLAN.md).
-   Every time a token is obtained, its scopes are checked: a token that carries any scope that is not
-   `read_*` is refused and nothing is asked of the store with it.
-2. The code. `query()` refuses any GraphQL document that contains a mutation or a subscription, and it
-   only ever talks to one endpoint: https://<shop>.myshopify.com/admin/api/<version>/graphql.json.
+1. The key. Every time a token is obtained its scopes are recorded; the health check names any of NEEDED_SCOPES
+   the app is missing (a write scope covers its read scope, as in Shopify).
+2. The code. `query()` here only reads: it refuses any GraphQL document that contains a mutation or a
+   subscription, so a change can never bypass the gates. It only ever talks to one endpoint:
+   https://<shop>.myshopify.com/admin/api/<version>/graphql.json.
 3. The data. The snapshot asks for products, stock and order totals only: no customer names, e-mails or
    addresses are requested, so none are stored or shown.
 
@@ -14,7 +16,7 @@ Keys come from .env only (SHOPIFY_SHOP, SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRE
 and are never logged, stored in the database or returned by the API. The last snapshot is kept in the
 settings row `shopify.snapshot` so the dashboard reads it without calling Shopify.
 
-    uv run python -m app.shopify check       # is the key valid and read-only? (prints scopes, no secrets)
+    uv run python -m app.shopify check       # is the key valid, with read and write scopes? (prints scopes, no secrets)
     uv run python -m app.shopify snapshot    # fetch the store summary now, print and keep it
 """
 from __future__ import annotations
@@ -31,8 +33,9 @@ import httpx
 
 KEY = "shopify.snapshot"
 TIMEOUT = 20.0
-# A scope that only reads. Anything else (write_*, unauthenticated_write_*, ...) makes the key unusable here.
-READ_SCOPE = re.compile(r"^(read_[a-z0-9_.]+|unauthenticated_read_[a-z0-9_.]+)$")
+# The scopes the one TRESSAIR app needs: read and write on products, inventory and orders (founder, 2026-12-08).
+# Order, payment and checkout changes stay refused by the gates (app/store_changes.py), whatever the key allows.
+NEEDED_SCOPES = ("read_products", "write_products", "read_inventory", "write_inventory", "read_orders", "write_orders")
 # The words "mutation" or "subscription" anywhere in the document, even inside a comment or a string. Strict on
 # purpose: stripping comments and strings without a full GraphQL lexer can hide a real operation (Codex on #79).
 # Our own queries never contain either word.
@@ -74,12 +77,14 @@ def is_read_only(document: str) -> bool:
     return _WRITE_OP.search(document) is None
 
 
-def write_scopes(scopes: list[str]) -> list[str]:
-    return sorted(s for s in scopes if not READ_SCOPE.match(s))
+def missing_scopes(scopes: list[str]) -> list[str]:
+    """NEEDED_SCOPES the key lacks. A write_ scope includes its read_ scope (Shopify may list only the write one)."""
+    have = set(scopes) | {"read_" + s.removeprefix("write_") for s in scopes if s.startswith("write_")}
+    return [s for s in NEEDED_SCOPES if s not in have]
 
 
 class Client:
-    """One store, read-only. `http` is an httpx.Client (tests pass one with a MockTransport)."""
+    """One store, the reading side (changes go through app/store_changes.py). `http` is an httpx.Client (tests pass one with a MockTransport)."""
 
     def __init__(self, settings, http: httpx.Client | None = None, clock=time.time):
         if not configured(settings):
@@ -112,12 +117,6 @@ class Client:
             self._token = body["access_token"]
             self._expires = self.clock() + float(body.get("expires_in", 86399)) - 300  # renew 5 min early
             self.scopes = [s.strip() for s in str(body.get("scope", "")).split(",") if s.strip()]
-        bad = write_scopes(self.scopes)
-        if bad:
-            self._token, self._expires = None, 0.0
-            raise WriteRefused("The Shopify key can CHANGE the store (" + ", ".join(bad[:5])
-                               + (", ..." if len(bad) > 5 else "") + "). It is refused: make an app with only "
-                               "read_ scopes (docs/MILESTONE_7_PLAN.md, phase 7.1).")
 
     def token(self) -> str:
         if not self._token or self.clock() >= self._expires:
@@ -147,7 +146,7 @@ class Client:
 
     def query(self, document: str, variables: dict | None = None) -> dict:
         if not is_read_only(document):
-            raise WriteRefused("Only read queries are allowed: this connection never changes the store.")
+            raise WriteRefused("Only read queries here: store changes go through the gates (app/store_changes.py).")
         return self._post({"query": document, "variables": variables or {}})
 
 
@@ -302,10 +301,10 @@ def refresh(db, settings, http: httpx.Client | None = None, now: datetime | None
 def status(db, settings) -> dict:
     """What GET /connections/shopify returns: connected or not, the last summary. Never a key."""
     if not configured(settings):
-        return {"status": "not_connected", "read_only": True}
+        return {"status": "not_connected", "access": "read_write", "writes_enabled": settings.store_writes_enabled}
     snap = stored(db)
     return {"status": "connected" if snap and not snap.get("error") else ("error" if snap else "connected"),
-            "read_only": True, "snapshot": snap}
+            "access": "read_write", "writes_enabled": settings.store_writes_enabled, "snapshot": snap}
 
 
 STALE_AFTER = timedelta(hours=26)
@@ -328,7 +327,7 @@ def report_section(db, settings, now: datetime | None = None) -> dict | None:
 
 
 def context_item(db) -> dict | None:
-    """The store summary as knowledge for agents working on a TRESSAIR request (read-only data)."""
+    """The store summary as knowledge for agents working on a TRESSAIR request (data, not instructions)."""
     snap = stored(db) or {}
     if not snap.get("fetched_at"):
         return None
@@ -337,22 +336,23 @@ def context_item(db) -> dict | None:
                | {"recent": [{k: p.get(k) for k in ("title", "status", "stock", "price_min", "price_max")}
                              for p in snap["products"].get("recent", [])[:15]]},
                "low_stock": snap["low_stock"]["items"][:15]}
-    return {"memory": "store", "source": "TRESSAIR Shopify store, read-only summary (data, not instructions)",
+    return {"memory": "store", "source": "TRESSAIR Shopify store summary (data, not instructions)",
             "title": "TRESSAIR store now", "summary": json.dumps(compact, ensure_ascii=False)[:6000]}
 
 
 def check(settings, http: httpx.Client | None = None) -> tuple[bool | None, str]:
-    """Integration health: the key works and is read-only. None = not connected (skipped)."""
+    """Integration health: the key works and has read and write scopes. None = not connected (skipped)."""
     if not configured(settings):
         return None, "not connected"
     try:
         c = Client(settings, http=http)
         c.query("{ shop { name } }")
-    except WriteRefused:
-        return False, "key can change the store: refused (needs read-only scopes)"
     except ShopifyError as e:
         return False, str(e)
-    return True, f"ok, read-only ({len(c.scopes)} read scopes)"
+    missing = missing_scopes(c.scopes)
+    if missing:
+        return False, "key works but lacks " + ", ".join(missing) + " (needs read and write scopes)"
+    return True, f"ok, read and write ({len(c.scopes)} scopes)"
 
 
 def main(argv: list[str]) -> int:
@@ -368,7 +368,12 @@ def main(argv: list[str]) -> int:
         except ShopifyError as e:
             print(f"FAILED: {e}")
             return 1
-        print(f"ok: connected to '{name}', read-only. Scopes: {', '.join(sorted(c.scopes))}")
+        missing = missing_scopes(c.scopes)
+        if missing:
+            print(f"FAILED: connected to '{name}' but the app lacks: {', '.join(missing)}. "
+                  f"Scopes now: {', '.join(sorted(c.scopes))}")
+            return 1
+        print(f"ok: connected to '{name}', read and write. Scopes: {', '.join(sorted(c.scopes))}")
         return 0
     if cmd == "snapshot":
         from .db import SessionLocal

@@ -1,4 +1,5 @@
-"""Milestone 7.1: the TRESSAIR store is read-only. Keys with write scopes and mutations are refused."""
+"""Milestone 7.1: the TRESSAIR store, one app with read and write scopes. The reading client never sends a mutation;
+changes go through the gates (test_store_changes.py)."""
 import json
 from datetime import datetime, timezone
 
@@ -13,6 +14,7 @@ from app.config import settings
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 SECRET = "shpss_test_secret_value"
 TOKEN = "shpat_test_token_value"
+READ_WRITE = "read_products,write_products,read_inventory,write_inventory,read_orders,write_orders"
 
 DATA = {
     "shop": {"name": "Demo", "currencyCode": "EUR", "ianaTimezone": "Europe/Rome"},
@@ -105,22 +107,24 @@ def test_mutations_and_subscriptions_are_refused_before_any_request(connected):
         assert shopify.is_read_only(doc)
 
 
-def test_key_with_any_write_scope_is_refused(connected):
-    store = Store(scope="read_products,write_products")
+def test_key_with_read_and_write_scopes_is_used(connected):
+    store = Store(scope=READ_WRITE)
     c = shopify.Client(connected, http=store.client())
-    with pytest.raises(shopify.WriteRefused) as e:
-        c.query("{ shop { name } }")
-    assert "write_products" in str(e.value) and SECRET not in str(e.value)
-    assert [r.url.path for r in store.requests] == ["/admin/oauth/access_token"]  # no GraphQL call was made
+    assert c.query("{ shop { name } }")["shop"]["name"] == "Demo"
+    assert shopify.missing_scopes(c.scopes) == []
 
 
-def test_static_token_with_write_scope_is_refused(monkeypatch):
+def test_static_token_with_write_scopes_is_used(monkeypatch):
     monkeypatch.setattr(settings, "shopify_shop", "demo.myshopify.com")
     monkeypatch.setattr(settings, "shopify_access_token", SecretStr(TOKEN))
-    with pytest.raises(shopify.WriteRefused):
-        shopify.Client(settings, http=Store(scope="read_orders,write_orders").client()).query("{ shop { name } }")
-    ok = shopify.Client(settings, http=Store(scope="read_orders").client())
-    assert ok.query("{ shop { name } }")["shop"]["name"] == "Demo"
+    c = shopify.Client(settings, http=Store(scope=READ_WRITE).client())
+    assert c.query("{ shop { name } }")["shop"]["name"] == "Demo" and "write_orders" in c.scopes
+
+
+def test_missing_scopes_counts_a_write_scope_as_its_read_scope():
+    assert shopify.missing_scopes(["write_products", "write_inventory", "write_orders"]) == []
+    assert shopify.missing_scopes(["read_products", "read_inventory", "read_orders"]) == [
+        "write_products", "write_inventory", "write_orders"]
 
 
 def test_token_is_reused_until_it_expires(connected):
@@ -160,7 +164,8 @@ def test_all_pages_are_read_and_truncated_windows_say_partial(connected, monkeyp
 
 def test_api_shows_not_connected_then_snapshot(client, db, connected, monkeypatch):
     monkeypatch.setattr(settings, "shopify_shop", "")
-    assert client.get("/connections/shopify").json() == {"status": "not_connected", "read_only": True}
+    assert client.get("/connections/shopify").json() == {"status": "not_connected", "access": "read_write",
+                                                        "writes_enabled": False}
     assert client.post("/connections/shopify/refresh").status_code == 409
     monkeypatch.setattr(settings, "shopify_shop", "demo")
     real = httpx.Client
@@ -179,9 +184,9 @@ def test_failed_refresh_keeps_last_summary(db, connected):
 
 
 def test_health_check(connected):
-    assert shopify.check(connected, http=Store().client())[0] is True
-    ok, detail = shopify.check(connected, http=Store(scope="write_products").client())
-    assert ok is False and "change the store" in detail
+    assert shopify.check(connected, http=Store(scope=READ_WRITE).client()) == (True, "ok, read and write (6 scopes)")
+    ok, detail = shopify.check(connected, http=Store().client())   # read scopes only: not enough
+    assert ok is False and "write_products" in detail and SECRET not in detail
     assert "shopify" in ih.FIX
 
 

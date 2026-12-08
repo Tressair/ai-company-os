@@ -15,10 +15,10 @@ Over a daily limit, or when the current value cannot be read (so a price % canno
 the founder instead. Every change keeps the value it replaces (`before`) so the founder can undo it, and every
 step is in the audit log.
 
-Master switch: STORE_WRITES_ENABLED (off by default). While off, proposals are still recorded and judged; one that
-would apply by itself is kept as `held`, and approving one only records the decision. Writing also needs a
-SEPARATE Shopify app with write scopes (SHOPIFY_WRITE_CLIENT_ID / _SECRET); the read-only key of phase 7.1 stays
-read-only. The write client can send exactly three mutations: productUpdate, productVariantsBulkUpdate and
+Master switch: STORE_WRITES_ENABLED (ON by default since 2026-12-08: the founder wants read AND write, no read-only
+setups). Switched off, proposals are still recorded and judged; one that would apply by itself is kept as `held`,
+and approving one only records the decision. Writing uses the same Shopify app as app/shopify.py (one app with read
+and write scopes). The write client can send exactly three mutations: productUpdate, productVariantsBulkUpdate and
 inventorySetQuantities. Kind `other` is never sent by this system: once approved, the founder does it in Shopify.
 """
 from __future__ import annotations
@@ -149,7 +149,7 @@ _NONE = "gid://shopify/Product/0"
 
 
 def read_before(read_client, kind: str, change: dict) -> dict | None:
-    """The values the change would replace, read with the read-only key. None = unknown."""
+    """The values the change would replace, read from the store first. None = unknown."""
     if read_client is None or kind in ("other", "image"):
         return {} if kind == "image" else None
     v = {"p": change.get("product_id", _NONE), "v": change.get("variant_id", "gid://shopify/ProductVariant/0"),
@@ -235,29 +235,21 @@ mutation Stock($input: InventorySetQuantitiesInput!, $key: String!) {
 
 
 class WriteClient:
-    """The ONLY code that can change the store. Separate app and key; three mutations, nothing else."""
+    """The ONLY code that can change the store: three fixed mutations, nothing else, sent only after the gates.
+    Same Shopify app and key as the reading side (app/shopify.py)."""
 
     def __init__(self, settings, http: httpx.Client | None = None):
-        from .shopify import ShopifyError, shop_host
+        from .shopify import Client, ShopifyError, configured, shop_host
         if not settings.store_writes_enabled:
-            raise ShopifyError("Store writes are switched off (STORE_WRITES_ENABLED).")
-        if not (settings.shopify_write_client_id and settings.shopify_write_client_secret.get_secret_value()):
-            raise ShopifyError("The store write app is not set up (SHOPIFY_WRITE_CLIENT_ID / _SECRET).")
+            raise ShopifyError("Store writes are switched off (STORE_WRITES_ENABLED=false).")
+        if not configured(settings):
+            raise ShopifyError("Shopify is not connected: SHOPIFY_SHOP and the app's keys are not set in .env.")
         self.s, self.host = settings, shop_host(settings)
         self.http = http or httpx.Client(timeout=30.0)
-        self._token: str | None = None
+        self._key = Client(settings, http=self.http)  # token from the one app (client credentials or admin token)
 
     def _token_now(self) -> str:
-        from .shopify import ShopifyError
-        if self._token:
-            return self._token
-        r = self.http.post(f"https://{self.host}/admin/oauth/access_token", data={
-            "grant_type": "client_credentials", "client_id": self.s.shopify_write_client_id,
-            "client_secret": self.s.shopify_write_client_secret.get_secret_value()})
-        if r.status_code != 200:
-            raise ShopifyError(f"Shopify refused the write app (HTTP {r.status_code}).")
-        self._token = r.json()["access_token"]
-        return self._token
+        return self._key.token()
 
     def mutate(self, document: str, variables: dict) -> dict:
         from .shopify import ShopifyError
@@ -518,9 +510,14 @@ def recent(db, limit: int = 100) -> list[dict]:
     return [as_dict(r) for r in waiting] + [as_dict(r) for r in done]
 
 
+def _connected(settings) -> bool:
+    from .shopify import configured
+    return configured(settings)
+
+
 def rules(settings) -> dict:
     return {"writes_enabled": settings.store_writes_enabled,
-            "write_app_set": bool(settings.shopify_write_client_id),
+            "store_connected": _connected(settings),
             "auto_price_pct": settings.store_auto_price_pct,
             "daily_limits": {"content": settings.store_auto_daily_content, "price": settings.store_auto_daily_price,
                              "stock": settings.store_auto_daily_stock}}

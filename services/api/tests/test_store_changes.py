@@ -17,7 +17,7 @@ AI_TOKEN = "ai-proposal-token-value"
 
 
 class Read:
-    """Stand-in for the read-only client: current price 20.00, stock 7, title 'Old'."""
+    """Stand-in for the reading client: current price 20.00, stock 7, title 'Old'."""
     def query(self, doc, variables):
         assert "mutation" not in doc
         return {"product": {"title": "Old", "descriptionHtml": "<p>old</p>", "seo": {"title": None, "description": None},
@@ -47,8 +47,8 @@ class Shop:
 def writes(monkeypatch):
     monkeypatch.setattr(settings, "shopify_shop", "demo")
     monkeypatch.setattr(settings, "store_writes_enabled", True)
-    monkeypatch.setattr(settings, "shopify_write_client_id", "wid")
-    monkeypatch.setattr(settings, "shopify_write_client_secret", SecretStr(WRITE_SECRET))
+    monkeypatch.setattr(settings, "shopify_client_id", "cid")   # the one app, read and write
+    monkeypatch.setattr(settings, "shopify_client_secret", SecretStr(WRITE_SECRET))
     return settings
 
 
