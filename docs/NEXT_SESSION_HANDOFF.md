@@ -217,7 +217,7 @@ token when that step comes up; merge #34 after the confirmation run.
 
 ## Exact next step
 All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee1a`): 5.3 #36, 5.4 #44, 5.5 #50,
-5.6 #54, 5.7 #57 + #58, 5.8 #59. None needs a migration (live stays at 0007).
+5.6 #54, 5.7 #57 + #58, 5.8 #59. None needs a migration (live stays at 0007). Follow-up #55 (merge watch + free merge checklist for `pr.merged`, no migration) goes live with the same restart once merged.
 1. **PC restart onto `main`** (done by the PC's own session, one operator at a time): API, worker and scheduler, so
    5.6–5.8 go live. If the PC's `.env` sets `WORKER_KINDS`, add `review.followup` and `lessons.weekly`.
 2. **Founder switches (all off by default):** event rules on Operations (`vault.changed`, `pr.merged`); the
