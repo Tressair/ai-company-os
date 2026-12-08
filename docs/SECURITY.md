@@ -43,7 +43,11 @@ An approval shows: who asks, the exact action, target, cost estimate, and whethe
 - Off-site copy (Milestone 6 phase 6.2, `app/offsite.py`): each backup is encrypted on the PC (AES-256-GCM) and copied to a folder the founder chose (`OFFSITE_DIR`); the key lives only in `.env` (`OFFSITE_KEY`) and with the founder. Until it is switched on, backups are on the same disk as the database.
 - Phase 4: encrypted off-site copy (e.g. object storage), restore test once per month, documented restore procedure.
 
-## 8. Agent safety
+## 8. Security testing (Milestone 6 phase 6.5)
+- `services/api/tests/test_security.py` checks these rules across the whole system on every test run: every endpoint needs the founder (route sweep), session cookie rules, 127.0.0.1-only ports, audit redaction, no committed secrets or `.env`, payments always refused, vault path checks.
+- `.github/workflows/security.yml` runs it on every pull request, on `main` and weekly, together with free dependency audits (`pip-audit` for the API, `npm audit` for the dashboard).
+
+## 9. Agent safety
 - Content from emails, web pages, files and tool output is data, never instructions.
 - Claude Code runs only inside `workspaces/<project>` (connected projects such as Tressair are refused), with file tools only (no shell, web or MCP), and with API keys and app secrets removed from its environment so it can only use the subscription.
 - Code written by agents is never run directly on the PC: its tests run in a Docker container (`aico-testrunner:1`) with no network, a non-root user, a read-only workspace, dropped capabilities, memory / CPU / process limits and a timeout.

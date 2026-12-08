@@ -185,7 +185,7 @@ def tools(db: Session) -> dict:
             "background_runs": settings.background_runs,
         },
         # No MCP server is connected to any agent: Claude Code runs with MCP turned off on purpose
-        # (docs/SECURITY.md section 8). Connecting one is a founder decision.
+        # (docs/SECURITY.md section 9). Connecting one is a founder decision.
         "mcp_servers": [],
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

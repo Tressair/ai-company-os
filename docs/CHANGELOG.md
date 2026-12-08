@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-08 — Milestone 6 phase 6.5: security test suite and free security checks on every PR
+- New `tests/test_security.py` (20) checks the rules of docs/SECURITY.md across the whole system:
+  - a **route sweep**: every API endpoint (60+) refuses a caller without the founder token or session, except `/health`, `/auth/login` and `/auth/logout`; a new endpoint without the check fails the suite by itself;
+  - wrong tokens refused; session cookie httpOnly + SameSite=Strict; forged, expired and old-token cookies refused; a wrong sign-in is audited without the guess;
+  - every port in the compose files, the API task and the restore-test container is bound to 127.0.0.1;
+  - audit redaction of keys and secret-looking values;
+  - **committed-secret scan**: every tracked file is checked for API keys, GitHub tokens, AWS keys, Slack tokens and private keys, and no `.env` is tracked;
+  - payments refused for every agent even when granted; unknown actions need approval; vault paths stay inside Company-Brain; drill tooling never names the live database.
+- **Fixed**: audit redaction now also masks GitHub CLI / OAuth tokens (`gho_`, `ghu_`, `ghs_`, `ghr_`), not only `ghp_` personal tokens.
+- New workflow `.github/workflows/security.yml` (free, no token): the security suite, `pip-audit` of the API's locked dependencies and `npm audit` (runtime, high and critical) of the dashboard, on every pull request, on `main` and weekly (Monday 05:17 UTC) so new advisories are caught without a change. First run: no known vulnerabilities in either.
+
 ## 2026-12-08 — Milestone 6 phase 6.4: health history, disk space, log rotation
 - New `app/ops_history.py`. The watchdog writes one line per run (every 5 minutes) to `logs\health-history.jsonl`: database, API, worker and scheduler up or not, plus free disk space. Kept 30 days (a few hundred KB). A file, not a table, so it keeps working while PostgreSQL is down, and no migration.
 - **Uptime** per part over the last 24 hours and 7 days, and the moments something was down, in `GET /ops` → `history` and on the Operations page (**Health history** card, with the last 7 days of self-repairs and the ones that were told to the founder).
