@@ -26,4 +26,4 @@ def test_weekly_note_from_the_summaries(db):
     out = tressair_research.weekly_note(db, settings, now=datetime(2026, 12, 14, 7, tzinfo=timezone.utc))
     assert out["note"].startswith("Projects/")
     text = (settings.brain_dir / out["note"]).read_text(encoding="utf-8")
-    assert "2 orders, 9.00 EUR" in text and "Brush: 1" in text and "Waiting for the founder: 0" in text
+    assert "2 orders, 9.00 EUR" in text and "Brush: 1" in text and "Waiting for the founder (or being sent): 0" in text
