@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — Read and write, the rest: no "read-only" left on TRESSAIR
+- Migration 0009 (data only): the seeded TRESSAIR project description and the n8n integration mode no longer say
+  "read-only" on databases seeded before (shown on the Projects and MCP pages). Hand-edited rows are left alone.
+- GitHub page label for a connected business, `shopify.is_read_only` renamed `is_query_only`, AGENT_ROLES,
+  INTEGRATIONS, PROJECT_STATUS, MILESTONE_7_PLAN and the handoff say read and write.
+- Older entries below are kept as written (history).
+
 ## 2026-12-08 — Shopify and n8n: read and write, store writes on (founder rule: no read-only setups)
 - `app/shopify.py`: a key with write scopes is no longer refused. `NEEDED_SCOPES` = read and write on products,
   inventory and orders; the `shopify` health check and `python -m app.shopify check` name any that are missing

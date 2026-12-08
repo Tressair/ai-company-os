@@ -104,7 +104,7 @@ def test_mutations_and_subscriptions_are_refused_before_any_request(connected):
         c.query('query { products(query: "title:mutation") { nodes { id } } }')
     assert store.requests == []
     for doc in (shopify.SNAPSHOT_QUERY, shopify.ORDERS_QUERY, shopify.LOW_STOCK_QUERY):
-        assert shopify.is_read_only(doc)
+        assert shopify.is_query_only(doc)
 
 
 def test_key_with_read_and_write_scopes_is_used(connected):

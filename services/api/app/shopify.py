@@ -73,7 +73,7 @@ def shop_host(settings) -> str:
     return f"{shop}.myshopify.com"
 
 
-def is_read_only(document: str) -> bool:
+def is_query_only(document: str) -> bool:
     return _WRITE_OP.search(document) is None
 
 
@@ -145,7 +145,7 @@ class Client:
         return body.get("data") or {}
 
     def query(self, document: str, variables: dict | None = None) -> dict:
-        if not is_read_only(document):
+        if not is_query_only(document):
             raise WriteRefused("Only read queries here: store changes go through the gates (app/store_changes.py).")
         return self._post({"query": document, "variables": variables or {}})
 

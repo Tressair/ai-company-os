@@ -63,8 +63,8 @@ checks and PostgreSQL CI (#20, from #17) plus the cancel-versus-claim race fix (
 5. Alerts: the watchdog repairs broken parts itself; Windows pop-up only when a repair fails or repeats.
 6. Schedules: `brain-sync-nightly` on (since 2026-12-06), `daily-report` on.
 7. Phases 5.3–5.8 one at a time; local model allowed for 5.7.
-8. Milestone 6 = operational readiness; Shopify = Milestone 7 (read-only first; automated changes by any connected
-   AI later, behind safety gates; the founder still sets which changes may run without approval).
+8. Milestone 6 = operational readiness; Shopify = Milestone 7 (read and write since 2026-12-08; changes by any connected AI go through the
+   founder's confirmed gates).
 
 Still open: Shopify automation limits (M7), off-site backup target, remote access or cloud host. (The fine-grained
 GitHub token for the agents was created 2026-12-08: docs/SECURITY.md.)

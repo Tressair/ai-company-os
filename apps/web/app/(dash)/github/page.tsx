@@ -51,7 +51,7 @@ export default function GithubPage() {
                   <div className="min-w-0 flex-1">
                     <div className="text-slate-100">{p.name}</div>
                     <div className="truncate font-mono text-[11px] text-slate-500">
-                      {p.kind === "connected" ? "connected read-only: agents never push here" : p.repo ? `${p.repo} · base ${p.default_branch}` : "no repository"}
+                      {p.kind === "connected" ? "connected business (no code repository here)" : p.repo ? `${p.repo} · base ${p.default_branch}` : "no repository"}
                     </div>
                   </div>
                   {p.repo && (

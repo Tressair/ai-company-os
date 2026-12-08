@@ -29,7 +29,8 @@ open PRs, the project threads, `/ops` on the PC): notes go stale within hours.
 8. **Fine-grained GitHub token:** done, expires 2027-03-08 (the watchdog warns 14 days ahead).
 
 ### PC rollout for Milestone 7 (local PC session owns this)
-1. `git pull` on `main`; in `services/api`: `uv sync --locked`, then `uv run alembic upgrade head` (adds migration 0008).
+1. `git pull` on `main`; in `services/api`: `uv sync --locked`, then `uv run alembic upgrade head` (migrations 0008
+   and 0009; 0009 changes the TRESSAIR project and n8n rows from "read-only" to read and write).
 2. Restart worker, API and scheduler one at a time.
 3. When the founder hands over the values, add to `.env` (never in chat or the repo): `SHOPIFY_SHOP`,
    `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` (one app, read and write); `N8N_BASE_URL`, `N8N_API_KEY` (read and
@@ -338,10 +339,10 @@ All Milestone 5 directive phases are merged (2026-12-08 00:32 UTC, `main` `681ee
    no alerts.
    Remote access stays off (docs/REMOTE_ACCESS.md). Hosting: the founder chose to keep the PC (docs/HOSTING_OPTIONS.md).
    **Milestone 7 started 2026-12-08 (founder's go):** docs/MILESTONE_7_PLAN.md (TRESSAIR on Shopify + real n8n,
-   phases 7.1–7.6). 7.1 (read-only Shopify connection, `app/shopify.py`) is built; live once the founder makes the
-   read-only Dev Dashboard app and the PC session sets `SHOPIFY_SHOP` / `SHOPIFY_CLIENT_ID` / `SHOPIFY_CLIENT_SECRET`
+   phases 7.1–7.6). 7.1 (Shopify connection, `app/shopify.py`, read and write since #91) is built; live once the founder makes
+   the Dev Dashboard app (read and write scopes) and the PC session sets `SHOPIFY_SHOP` / `SHOPIFY_CLIENT_ID` / `SHOPIFY_CLIENT_SECRET`
    (steps in the plan). Every TRESSAIR n8n workflow was switched off on 2026-12-07; the system does not switch them on.
-   Phases 7.2–7.6 are built (daily routine, n8n read-only, approved n8n runs, gated store changes switched off with
+   Phases 7.2–7.6 are built (daily routine, n8n status, approved n8n runs, gated store changes, on by default since #91, with
    migration 0008, research templates and weekly note). The founder confirmed the store gates on 2026-12-08. The
    switches still owed are listed at the end of docs/MILESTONE_7_PLAN.md.
 5. Live talk time needs the founder's caps; the live stack already runs its code.
@@ -356,4 +357,5 @@ Already on (checked 2026-12-08 on `/ops`): `daily-report` (07:30 Europe/Rome, fi
 ## Rules to keep
 Repository is public: no secrets, personal data or Tressair data in commits. PRs open as drafts; since 2026-12-07 Claude merges its own PRs once CI is green (the founder does not merge). No
 installs or paid services without founder approval. Caps $40 / $5 / $1 are not changed by agents. Shopify (Milestone 7):
-read-only until phase 7.5 is built and the founder has confirmed the gates; payments always refused. Brand: TRESSAIR.
+read and write (founder rule 2026-12-08, no read-only setups); every change goes through the confirmed gates;
+payments always refused. Brand: TRESSAIR.
