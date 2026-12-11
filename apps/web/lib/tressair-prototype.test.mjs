@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STEPS, outcome } from "./tressair-prototype.ts";
+import { STEPS, briefAllowed, outcome } from "./tressair-prototype.ts";
 
 const indexOf = (key) => STEPS.findIndex((step) => step.key === key);
 
@@ -41,4 +41,25 @@ test("an accepted practice sample has no current step and no pending decision", 
   assert.equal(result.current, null);
   assert.equal(result.founderAccepted, true);
   assert.deepEqual(STEPS.map((_, index) => result.phase(index)), STEPS.map(() => "done"));
+});
+
+test("a revised assessment voids both earlier verdicts and holds the founder brief", () => {
+  const result = outcome("revised");
+  assert.equal(result.revision, 2);
+  assert.equal(result.current, "margin");
+  assert.equal(result.phase(indexOf("assessment")), "done");
+  assert.equal(result.phase(indexOf("margin")), "stale");
+  assert.equal(result.phase(indexOf("claims")), "stale");
+  assert.equal(result.phase(indexOf("decision")), "waiting");
+  assert.equal(result.brief, undefined);
+  assert.match(result.evidence(STEPS[indexOf("assessment")]), /Revision 2/);
+});
+
+test("the brief needs every review passed on the current revision", () => {
+  const pass1 = { revision: 1, verdict: "pass" };
+  assert.equal(briefAllowed(1, { margin: pass1, claims: pass1 }), true);
+  assert.equal(briefAllowed(2, { margin: pass1, claims: pass1 }), false);
+  assert.equal(briefAllowed(2, { margin: { revision: 2, verdict: "pass" }, claims: pass1 }), false);
+  assert.equal(briefAllowed(1, { margin: pass1, claims: { revision: 1, verdict: "fail" } }), false);
+  assert.equal(briefAllowed(1, { margin: pass1 }), false);
 });

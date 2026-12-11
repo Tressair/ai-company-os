@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button, Card, PageHeader, StatusBadge, inputCls } from "@/components/ui";
 import {
   ACCOUNTABLE_OWNER, COORDINATOR, OBJECTIVE, SCENARIOS, STEPS, outcome,
-  type ScenarioKey, type StepKey, type StepPhase,
+  type ReviewKey, type ScenarioKey, type StepKey, type StepPhase,
 } from "@/lib/tressair-prototype";
 
 const MODES = ["Plan", "Goal", "Practice"] as const;
@@ -20,6 +20,7 @@ const PHASE_LABELS: Record<StepPhase, { status: string; label: string }> = {
   blocked: { status: "blocked", label: "Blocked" },
   failed: { status: "failed", label: "Fail" },
   pending: { status: "awaiting_approval", label: "Decision pending" },
+  stale: { status: "todo", label: "Re-review needed" },
 };
 
 export default function TressairPrototypePage() {
@@ -94,6 +95,7 @@ export default function TressairPrototypePage() {
 
         <Card title="Founder decision">
           <div role="status" className="space-y-1 text-sm">
+            {result && <p className="text-slate-400">Assessment revision {result.revision}</p>}
             <p className="text-slate-300">Current step <strong className="ml-1 font-medium text-white">{current?.title ?? (result ? "Evaluation complete" : "Plan review")}</strong></p>
             <p className={`font-medium ${result?.founderAccepted ? "text-emerald-200" : "text-amber-100"}`}>{decisionStatus}</p>
             {result?.brief && <p className="text-slate-200">{result.brief}</p>}
@@ -128,6 +130,12 @@ export default function TressairPrototypePage() {
                   <p className="mt-2 text-sm text-slate-300">{step.expected}</p>
                   {step.dependsOn.length > 0 && (
                     <p className="mt-1 text-xs text-slate-400">After {step.dependsOn.map((key) => STEPS.find((item) => item.key === key)?.title).join(" and ")}</p>
+                  )}
+                  {reviewed && result?.reviews[step.key as ReviewKey] && (
+                    <p className="mt-1 text-xs text-slate-400">
+                      Reviewed revision {result.reviews[step.key as ReviewKey]!.revision} · {result.reviews[step.key as ReviewKey]!.verdict}
+                      {result.stale.has(step.key as ReviewKey) && ` · does not count for revision ${result.revision}`}
+                    </p>
                   )}
                   {evidence && <p className="mt-2 rounded-lg bg-white/5 px-3 py-2 text-sm text-slate-200">{evidence}</p>}
                 </li>
