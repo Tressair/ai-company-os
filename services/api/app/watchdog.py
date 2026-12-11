@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -368,7 +369,24 @@ def stray_roots(procs: list[dict[str, Any]], component: str, keep: set[int] = fr
             up = by_pid[pp]
     return sorted(tops)
 CONTAINER = "ai-company-postgres"
-DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
+DOCKER_DESKTOP = Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")  # the all-users install
+# Docker Desktop can also be installed for one user only (CoreBookR5 is: 2026-12-10 the watchdog could not
+# restart PostgreSQL because it looked only in Program Files). AICO_DOCKER_DESKTOP overrides both.
+DOCKER_DESKTOP_USER = (
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "DockerDesktop" / "Docker Desktop.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "DockerDesktop" / "frontend" / "Docker Desktop.exe",
+) if os.environ.get("LOCALAPPDATA") else ()
+
+
+def docker_desktop() -> Path | None:
+    """The Docker Desktop program to start, or None when it is not installed where we look."""
+    override = os.environ.get("AICO_DOCKER_DESKTOP")
+    for p in ([Path(override)] if override else []) + [DOCKER_DESKTOP, *DOCKER_DESKTOP_USER]:
+        if p.is_file():
+            return p
+    return None
+
+
 DOCKER_WAIT = 150  # seconds; the watchdog task may run 4 minutes in all
 DOCKER_FIRST_TRIES = (20, 25)  # the first look, with one retry, inside DOCKER_WAIT
 API_HEALTH = "http://127.0.0.1:8010/health"
@@ -643,9 +661,12 @@ class WindowsActions:
             left = deadline - self._clock()
             if left > 0 and self._docker_up(timeout=min(t, left)):
                 return
-        if not DOCKER_DESKTOP.exists():
-            raise RuntimeError(f"Docker is not running and Docker Desktop was not found at {DOCKER_DESKTOP}")
-        self._run(["cmd", "/c", "start", "", str(DOCKER_DESKTOP)], capture_output=True, text=True, timeout=30)
+        exe = docker_desktop()
+        if exe is None:
+            looked = ", ".join(str(p) for p in (DOCKER_DESKTOP, *DOCKER_DESKTOP_USER))
+            raise RuntimeError(f"Docker is not running and Docker Desktop was not found at {looked} "
+                               "(set AICO_DOCKER_DESKTOP to its path)")
+        self._run(["cmd", "/c", "start", "", str(exe)], capture_output=True, text=True, timeout=30)
         while True:
             left = deadline - self._clock()
             if left <= 0:

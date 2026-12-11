@@ -157,8 +157,31 @@ def test_docker_that_never_comes_up_is_escalated(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="did not answer"):
         w.repair("postgres")
     monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", tmp_path / "missing.exe")
+    monkeypatch.setattr(watchdog, "DOCKER_DESKTOP_USER", ())
+    monkeypatch.delenv("AICO_DOCKER_DESKTOP", raising=False)
     with pytest.raises(RuntimeError, match="not found"):
         w.repair("postgres")
+
+
+def test_a_per_user_docker_desktop_is_found(tmp_path, monkeypatch):
+    """2026-12-10 live: Docker Desktop was installed for one user only, so the watchdog said 'not found'
+    and PostgreSQL stayed down. The per-user install (and an explicit override) are now found too."""
+    user_exe = tmp_path / "Programs" / "DockerDesktop" / "Docker Desktop.exe"
+    user_exe.parent.mkdir(parents=True)
+    user_exe.write_text("")
+    monkeypatch.setattr(watchdog, "DOCKER_DESKTOP", tmp_path / "missing.exe")
+    monkeypatch.setattr(watchdog, "DOCKER_DESKTOP_USER", (user_exe,))
+    monkeypatch.delenv("AICO_DOCKER_DESKTOP", raising=False)
+    d = Docker()
+    w = watchdog.WindowsActions(session_factory=None, run=d, children=lambda p: [], sleep=lambda s: None)
+    w.repair("postgres")
+    assert ["cmd", "/c", "start", "", str(user_exe)] in d.calls
+
+    other = tmp_path / "elsewhere" / "Docker Desktop.exe"
+    other.parent.mkdir()
+    other.write_text("")
+    monkeypatch.setenv("AICO_DOCKER_DESKTOP", str(other))
+    assert watchdog.docker_desktop() == other
 
 
 # ---------- the agents' fine-grained GitHub token (plan step C5 follow-up) ----------
