@@ -9,8 +9,8 @@ here" below where the two differ. Check the live state again before you report s
 
 ### Where things stand
 1. **Milestones 5 and 6: done and live.** Nothing changed since 2026-12-08.
-2. **Milestone 7: live on the PC.** `main` and the live checkout are at `09853dc` (#93, skill playbooks and the
-   docs-only n8n help for the Developer, merged 2026-12-11). Alembic head 0009.
+2. **Milestone 7: live on the PC.** `main` is at `09853dc` (#93, skill playbooks and the
+   docs-only n8n help for the Developer, merged 2026-12-11); the API and worker still need a restart onto it. Alembic head 0009.
    - `shopify-refresh` and `n8n-refresh` run every hour and succeed. The founder switched them and `tressair-weekly`
      on from Operations on 2026-12-08 19:53 UTC.
    - Store writes are on through the confirmed gates (`STORE_WRITES_ENABLED` has no line in `.env`, so the default
