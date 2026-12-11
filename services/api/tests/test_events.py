@@ -144,3 +144,24 @@ def test_new_or_removed_notes_count_whatever_their_mtime(db):
     (root / "b.md").unlink()  # deleted (or renamed away)
     out = events.watch_vault(db, queue, time.time())
     assert out and jobs(db, "brain.sync") == 2
+
+
+def test_a_refused_note_does_not_restart_the_sync_every_minute(db):
+    """A note that looks like it holds a credential is refused by the sync and stays out of the index.
+    The watcher must not report it as changed on every tick (live: 118 identical events in 2.5 hours);
+    once the note is edited again it counts as changed once more."""
+    queue = events.queue_for(db)
+    root = brain.vault()
+    old = time.time() - 3600
+    _note(root / "ok.md", "# OK\nfine", old)
+    _note(root / "leak.md", "TEST_API_KEY=sk-ant-abcdefgh12345678\n", old)
+    events.set_rule(db, events.VAULT_CHANGED, True, "founder")
+    out = brain.sync_vault(db, "founder", allow_empty=False)
+    assert out["refused"] == ["leak.md"]
+    assert events.watch_vault(db, queue, time.time()) is None  # refused and untouched: nothing to do
+    assert events.watch_vault(db, queue, time.time() + 600) is None
+
+    edited = time.time() + 5
+    _note(root / "leak.md", "# Fixed\nthe value was removed", edited)
+    out = events.watch_vault(db, queue, edited + events.QUIET_S + 1)
+    assert out and out["job_kind"] == "brain.sync"
