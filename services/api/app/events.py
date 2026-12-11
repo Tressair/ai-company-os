@@ -153,13 +153,18 @@ def vault_changes(db: Session) -> tuple[list[str], float]:
     files = _vault_files(brain.vault())
     if not files:
         return [], 0.0  # an empty or missing vault never starts a sync (it would be refused anyway)
-    last_ok = db.scalar(select(AuditLog.ts).where(AuditLog.action == "brain.synced")
-                        .order_by(AuditLog.id.desc()).limit(1))
-    since = as_utc(last_ok).timestamp() if last_ok else 0.0
+    last = db.execute(select(AuditLog.ts, AuditLog.details).where(AuditLog.action == "brain.synced")
+                      .order_by(AuditLog.id.desc()).limit(1)).first()
+    since = as_utc(last[0]).timestamp() if last else 0.0
+    # notes the last sync refused (they look like they hold a credential) stay out of the index on
+    # purpose; they only count as changed again once edited after that sync
+    refused = set(((last[1] or {}).get("refused_paths") or []) if last else [])
     indexed = {p: max(since, as_utc(ts).timestamp() if ts else 0.0) for p, ts in db.execute(
         select(KnowledgeDoc.source_path, KnowledgeDoc.updated_at).where(KnowledgeDoc.source_path.is_not(None))).all()}
     # edited since indexed; new paths (imported or renamed notes keep an old mtime) count whatever their mtime
-    changed = sorted(rel for rel, mtime in files.items() if rel not in indexed or mtime > indexed[rel] + 2)
+    changed = sorted(rel for rel, mtime in files.items()
+                     if (rel not in indexed and not (rel in refused and mtime <= since + 2))
+                     or (rel in indexed and mtime > indexed[rel] + 2))
     removed = sorted(p for p in indexed if p not in files)  # deleted or renamed away: the index is stale
     newest = max((files[r] for r in changed if r in indexed), default=0.0)  # new paths need no quiet wait
     return changed + [f"(removed) {p}" for p in removed], newest

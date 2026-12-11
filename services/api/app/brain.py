@@ -685,8 +685,11 @@ def sync_vault(db: Session, actor: str = "system", allow_empty: bool = False) ->
                 db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
                 db.delete(doc)
         note_index(db)
-        record(db, actor, "brain.synced", "brain",
-               {k: (len(v) if isinstance(v, list) else v) for k, v in result.items()})
+        summary = {k: (len(v) if isinstance(v, list) else v) for k, v in result.items()}
+        # which notes were refused (paths only, never content): the vault watcher must not keep
+        # treating a refused note as "changed" until someone edits it again
+        summary["refused_paths"] = result["refused"][:200]
+        record(db, actor, "brain.synced", "brain", summary)
         db.commit()
     except Exception as e:  # e.g. the embedding model failed half-way: undo everything
         return _abort(db, actor, result, f"indexing failed ({type(e).__name__}: {str(e)[:200]})")
