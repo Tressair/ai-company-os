@@ -24,8 +24,8 @@ here" below where the two differ. Check the live state again before you report s
    run on 2026-12-11 18:00 proposed two memory notes (Engineering and Research, week 50). They wait for the founder's
    approval in the dashboard.
 5. **The daily report has not run since 2026-12-08.** The PC was off or asleep at 07:30 on 9, 10 and 11 December
-   (scheduler gaps in the audit log). `daily-report` skips missed runs by design, so no report was made. Whether to
-   change it to "run once" is the founder's call.
+   (scheduler gaps in the audit log). `daily-report` skipped missed runs, so no report was made. Founder's yes 2026-12-11:
+   it now uses `run_once` (one catch-up report when the PC wakes); live after the next scheduler restart.
 6. **Backups:** nightly DB backup, a weekly encrypted project snapshot (Saturdays 02:15) and a one-time check task for
    12 December 05:12 are registered. The details are in the local handoff notes, not in this repository.
 
@@ -38,7 +38,6 @@ here" below where the two differ. Check the live state again before you report s
 
 ### Open for the founder
 - Approve or reject the two weekly-lessons proposals.
-- Decide whether the daily report should catch up after the PC was off.
 - 7.4: whether to add `n8n` to `LIVE_PROVIDERS` and allow any workflow.
 - The old Claude project on the first account still holds 19 threads that are not fully archived. Reading them needs
   Claude in Chrome connected for this account, or the founder exports them.

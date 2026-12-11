@@ -25,7 +25,7 @@ DEFAULT_SCHEDULES: tuple[Schedule, ...] = (
     Schedule(key="brain-sync-nightly", kind="brain.sync", cron="15 3 * * *", tz="Europe/Rome",
              enabled=False, missed_run_policy="run_once"),
     Schedule(key="daily-report", kind="report.daily", cron="30 7 * * *", tz="Europe/Rome",
-             enabled=False, missed_run_policy="skip"),
+             enabled=False, missed_run_policy="run_once"),  # founder 2026-12-11: catch up after the PC was off
     Schedule(key="weekly-lessons", kind="lessons.weekly", cron="0 18 * * 5", tz="Europe/Rome",
              enabled=False, missed_run_policy="run_once"),  # phase 5.6: Friday 18:00, proposals only
     Schedule(key="shopify-refresh", kind="shopify.refresh", cron="5 * * * *", tz="Europe/Rome",
