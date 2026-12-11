@@ -102,6 +102,22 @@ def test_audit_redacts_secret_values(value):
     assert value not in str(out)
 
 
+@pytest.mark.parametrize("value", [
+    "sk-" + "ant-api03-abcdefghijklmnop",  # after a space
+    "key=" + "sk-" + "proj-abcdefghijklmnop", '"' + "sk-" + "abcdefghijklmnop" + '"', "(" + "gh" + "p_abcdefghijklmnop1234)",
+])
+def test_keys_after_punctuation_are_still_found(value):
+    assert audit.looks_secret(value)
+
+
+@pytest.mark.parametrize("text", [
+    "The first task-launched snapshot completed with exit 0",  # 'sk-launched' inside a word
+    "risk-assessment-for-the-quarter", "desk-booking-calendar-2026",
+])
+def test_ordinary_hyphenated_words_are_not_keys(text):
+    assert not audit.looks_secret(text)
+
+
 def test_audit_redacts_secret_keys():
     out = audit.redact({"api_key": "plain", "password": "p", "FOUNDER_TOKEN": "t", "schedule_key": "daily-report"})
     assert out["api_key"] != "plain" and out["password"] != "p" and out["FOUNDER_TOKEN"] != "t"

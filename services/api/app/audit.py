@@ -6,7 +6,9 @@ from sqlalchemy.orm import Session
 from .models import AuditLog
 
 _SECRET_KEY = re.compile(r"(token|secret|password|passwd|api_?key|authorization|credential)", re.I)
-_SECRET_VALUE = re.compile(r"(sk-[A-Za-z0-9_\-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|Bearer\s+\S+)")
+# The key prefixes must start a token: "task-launched" or "risk-assessment" are words, not keys.
+_SECRET_VALUE = re.compile(r"((?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{8,}|(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{8,}"
+                           r"|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{8,}|Bearer\s+\S+)")
 MASK = "***"
 
 
