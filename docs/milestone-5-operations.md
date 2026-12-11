@@ -31,7 +31,7 @@ listens on 127.0.0.1 only. Nothing is reachable from the internet.
   | Key | Kind | When (Europe/Rome) | If missed | Status |
   |---|---|---|---|---|
   | `brain-sync-nightly` | `brain.sync` | 03:15 every day (after the 03:00 backup) | `run_once` | disabled |
-  | `daily-report` | `report.daily` | 07:30 every day | `skip` | disabled |
+  | `daily-report` | `report.daily` | 07:30 every day | `run_once` (was `skip` until 2026-12-11) | disabled |
 
   A disabled schedule never creates a job. Turning one on later does not catch up the time it was off.
 - **One job per occurrence.** Each job's idempotency key is `schedule:<key>:<UTC time>`

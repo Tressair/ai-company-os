@@ -1,6 +1,6 @@
 # Project status (living summary)
 
-_Last updated 2026-12-07 (founder decisions, phase 5.3, watchdog). Older detail: docs/CURRENT_STATUS.md (phase 0 audit
+_Last updated 2026-12-11 (Milestone 7 live, schedules, paid OpenAI). Earlier update 2026-12-07. Older detail: docs/CURRENT_STATUS.md (phase 0 audit
 and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_SESSION_HANDOFF.md._
 
 ## Milestones
@@ -13,7 +13,7 @@ and milestones 1–4), docs/CHANGELOG.md (every change). Next steps: docs/NEXT_S
 | 4 — Command Center | done, merged | PRs #3, #4, #11, #12 |
 | 5 — Autonomous operations | **done, live** | live since 2026-12-06; 24-hour test passed (19/19, counted 2026-12-07); phases 5.3–5.8 merged (#36–#61) and live since 2026-12-08 |
 | 6 — Operational readiness (directive v3) | **done** (2026-12-08) | docs/MILESTONE_6_PLAN.md; PRs #63–#65, #67–#69 and this one; hosting stays on the PC (docs/HOSTING_OPTIONS.md) |
-| 7 — First business unit (Tressé / Shopify) | not started | built; one Shopify app with read and write, changes through the confirmed gates (2026-12-08) |
+| 7 — First business unit (TRESSAIR / Shopify + n8n) | **live** (2026-12-08, checked 2026-12-11) | PRs #79, #81–#85, #89, #91–#93; hourly Shopify and n8n refresh on; store writes on through the confirmed gates; 7.4 (starting n8n workflows) not switched on |
 
 ## Consolidation checkpoint (Milestones 3 and 4), verified 2026-12-05
 

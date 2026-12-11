@@ -139,9 +139,9 @@ vault's `Projects/` folder from the store and n8n summaries.
 
 | # | State | PR |
 |---|---|---|
-| 7.1 | merged; read and write since #91; live once the founder has made the app (read and write scopes) and the keys are in `.env` | #79, #91 |
-| 7.2 | merged; live with 7.1, then switch on `shopify-refresh` (Operations → Schedules) | #81 |
-| 7.3 | merged; live once the founder has made the n8n API key (read and write scopes, #91) and the PC session sets it | #82 |
-| 7.4 | merged; live with 7.3 once `n8n` is added to `LIVE_PROVIDERS` and the founder allows a workflow | #83 |
-| 7.5 | merged, switched off (migration 0008); live only when the founder says so and makes the write app | #84 |
+| 7.1 | merged and live: one app with read and write; hourly `shopify-refresh` succeeds (checked 2026-12-11) | #79, #91 |
+| 7.2 | merged and live: `shopify-refresh` on since 2026-12-08 | #81 |
+| 7.3 | merged and live: n8n key with read and write; hourly `n8n-refresh` succeeds (checked 2026-12-11) | #82 |
+| 7.4 | merged, **not live**: `n8n` is not in `LIVE_PROVIDERS` and no workflow is allowed (founder decides) | #83 |
+| 7.5 | merged and live: store writes on by default through the confirmed gates since #89; first gated change applied 2026-12-11 | #84 |
 | 7.6 | merged; research templates on Projects, weekly vault note (`tressair-weekly`, ships off). **Milestone 7 closed in code 2026-12-08** | #85 |

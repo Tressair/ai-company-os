@@ -2,7 +2,47 @@
 
 _Read this first in a new session, then resume from "Exact next step". Update it at every checkpoint._
 
-## Start here (2026-12-08 ~12:00 Europe/Rome)
+## Start here (2026-12-11 ~20:30 Europe/Rome)
+
+Checked against the live PC database, GitHub and the local sessions on 2026-12-11. It replaces the 2026-12-08 "Start
+here" below where the two differ. Check the live state again before you report status.
+
+### Where things stand
+1. **Milestones 5 and 6: done and live.** Nothing changed since 2026-12-08.
+2. **Milestone 7: live on the PC.** `main` is at `09853dc` (#93, skill playbooks and the
+   docs-only n8n help for the Developer, merged 2026-12-11); the API and worker still need a restart onto it. Alembic head 0009.
+   - `shopify-refresh` and `n8n-refresh` run every hour and succeed. The founder switched them and `tressair-weekly`
+     on from Operations on 2026-12-08 19:53 UTC.
+   - Store writes are on through the confirmed gates (`STORE_WRITES_ENABLED` has no line in `.env`, so the default
+     applies). The first gated store change was applied on 2026-12-11 at the founder's go.
+   - Phase 7.4 is still not live: `n8n` is not in `LIVE_PROVIDERS`, and no workflow is allowed. Every TRESSAIR n8n
+     workflow stays unpublished until the founder decides.
+3. **Paid OpenAI: on** since 2026-12-08 ~20:58 (founder: "Switch on the OpenAI"). `LIVE_PROVIDERS=anthropic,openai,
+   claude-code`. OpenAI has made 3 calls since then ($0.04, last on 2026-12-08). Month to date all models: about $1.49
+   of the $40 cap.
+4. **`weekly-lessons` is on.** The founder switched it on from Operations on 2026-12-08 16:27 UTC (audit log). Its first
+   run on 2026-12-11 18:00 proposed two memory notes (Engineering and Research, week 50). They wait for the founder's
+   approval in the dashboard.
+5. **The daily report has not run since 2026-12-08.** The PC was off or asleep at 07:30 on 9, 10 and 11 December
+   (scheduler gaps in the audit log). `daily-report` skipped missed runs, so no report was made. Founder's yes 2026-12-11:
+   it now uses `run_once` (one catch-up report when the PC wakes); live after the next scheduler restart.
+6. **Backups:** nightly DB backup, a weekly encrypted project snapshot (Saturdays 02:15) and a one-time check task for
+   12 December 05:12 are registered. The details are in the local handoff notes, not in this repository.
+
+### Work in progress elsewhere (do not duplicate)
+- The coordinator's "Catch up on Claude Code work" thread carries out the approved store page and n8n archive work.
+- A local session ("ChatGPT pinned chats review") reviewed the pinned ChatGPT chats and is updating the Codex TRESSAIR
+  workflow prototype onto current `main` as the screen design for the Founder-to-Execution Bridge.
+- Agreed order from that review: prototype to a draft PR, then the Bridge (approval binding before work is queued),
+  then self-improvement and adaptive agents, then a Claude Code versus Codex comparison.
+
+### Open for the founder
+- Approve or reject the two weekly-lessons proposals.
+- 7.4: whether to add `n8n` to `LIVE_PROVIDERS` and allow any workflow.
+- The old Claude project on the first account still holds 19 threads that are not fully archived. Reading them needs
+  Claude in Chrome connected for this account, or the founder exports them.
+
+## Start here (2026-12-08 ~12:00 Europe/Rome, superseded where the 2026-12-11 section differs)
 
 This section is complete on its own: a new chat can resume from it without asking the founder again. The older
 sections below are the detailed history; the Obsidian note `Codex-Handoff\Current Handoff.md` has the same text. Before reporting any status, check the live state first (git log on `main`,
