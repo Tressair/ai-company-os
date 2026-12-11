@@ -114,7 +114,7 @@ function EmergencyStop({ s, onDone }: { s: OpsStatus; onDone: () => void }) {
 }
 
 // Action types an agent can be given (app/policy.py ACTION_RISK). "payment" is never grantable.
-const ACTIONS = ["read", "create_task", "write_file", "run_tests", "send_message", "trigger_workflow", "push_remote",
+const ACTIONS = ["read", "create_task", "write_file", "run_tests", "n8n_docs", "send_message", "trigger_workflow", "push_remote",
   "paid_api_call", "deploy", "publish", "delete_data", "change_permissions"];
 const NEEDS_APPROVAL = new Set(["send_message", "trigger_workflow", "push_remote", "paid_api_call", "deploy", "publish",
   "delete_data", "change_permissions"]);

@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 
 from pydantic import SecretStr
@@ -35,6 +37,15 @@ class Settings(BaseSettings):
     claude_code_exe: str = "claude"
     claude_code_timeout_s: int = 900
     workspaces_dir: Path = PROJECT_ROOT / "workspaces"
+    # n8n-mcp (github.com/czlonkowski/n8n-mcp) in documentation-only mode: node docs and validation, no
+    # n8n API key, so it cannot reach any n8n instance. Given to the Developer only with the "n8n_docs"
+    # permission. Space-separated command; on Windows the npm shim needs "cmd /c n8n-mcp".
+    n8n_docs_mcp_command: str = "cmd /c n8n-mcp" if sys.platform == "win32" else "n8n-mcp"
+
+    # Skill playbooks (app/skills.py): SKILL.md folders read from here and added to agent prompts.
+    skills_enabled: bool = True
+    # expanduser, not Path.home(): a process started with a bare environment has no home and must still start.
+    skills_dir: Path = Path(os.path.expanduser("~")) / ".claude" / "skills"
     # Fine-grained GitHub token for the agents' git and gh calls (only the agent repositories, Contents and
     # Pull requests). Read from .env only, never logged, never given to Claude Code. Empty = the founder's
     # own git / gh login is used.

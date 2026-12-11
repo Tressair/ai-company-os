@@ -47,7 +47,8 @@ export default function McpPage() {
         <Stat label="Agents on real models" value={d ? `${live} / ${d.agents.length}` : "…"} tone="good" />
         <Stat label="Need attention" value={d ? problems.length : "…"} tone={problems.length ? "warn" : "good"}
           hint={problems.length ? problems.map((a) => a.key).join(", ") : d ? "no connection problems" : ""} />
-        <Stat label="MCP servers for agents" value={d ? d.mcp_servers.length : "…"} tone="muted" hint="none connected, on purpose" accent="violet" />
+        <Stat label="MCP servers for agents" value={d ? d.mcp_servers.length : "…"} tone="muted"
+          hint={d?.mcp_servers.length ? "n8n documentation only" : "Configured per agent"} accent="violet" />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-5">

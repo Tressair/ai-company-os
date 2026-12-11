@@ -135,7 +135,8 @@ TOOLS = {
     "anthropic": "Claude models through the Anthropic API",
     "openai": "OpenAI models through the OpenAI API",
     "claude-code": "Claude Code on this PC with your subscription: file tools only (Read, Edit, Write, Glob, Grep), "
-                   "no shell, no web, no MCP servers, only inside workspaces/<project>",
+                   "no shell, no web, no MCP servers except n8n documentation with the n8n_docs permission, "
+                   "only inside workspaces/<project>",
     "n8n": "n8n: runs only workflows on the founder's allow-list, each run approved first (Milestone 7.4)",
     "mock": "simulated agent (free, for tests and previews)",
 }
@@ -169,6 +170,17 @@ def _provider_state(provider: str) -> str:
     return "not connected"
 
 
+def _mcp_servers(agents) -> list[dict]:
+    users = [a.key for a in agents
+             if a.model_provider == "claude-code" and "n8n_docs" in (a.permissions or {}).get("actions", [])]
+    if not users:
+        return []
+    parts = settings.n8n_docs_mcp_command.split()
+    executable = parts[2] if len(parts) >= 3 and parts[:2] == ["cmd", "/c"] else next(iter(parts), "")
+    return [{"name": "n8n-docs", "package": "n8n-mcp", "mode": "documentation only (no n8n API key)",
+             "agents": users, "installed": bool(executable and shutil.which(executable))}]
+
+
 def tools(db: Session) -> dict:
     integrations = db.scalars(select(Integration).order_by(Integration.id)).all()
     agents = db.scalars(select(Agent).order_by(Agent.id)).all()
@@ -189,8 +201,8 @@ def tools(db: Session) -> dict:
             "embeddings": settings.embeddings_enabled,
             "background_runs": settings.background_runs,
         },
-        # No MCP server is connected to any agent: Claude Code runs with MCP turned off on purpose
-        # (docs/SECURITY.md section 9). Connecting one is a founder decision.
-        "mcp_servers": [],
+        # Claude Code runs with MCP turned off (docs/SECURITY.md section 9), except n8n-mcp in
+        # documentation-only mode for agents the founder gave the "n8n_docs" permission.
+        "mcp_servers": _mcp_servers(agents),
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
