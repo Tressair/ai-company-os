@@ -32,15 +32,22 @@ here" below where the two differ. Check the live state again before you report s
 ### Work in progress elsewhere (do not duplicate)
 - The coordinator's "Catch up on Claude Code work" thread carries out the approved store page and n8n archive work.
 - A local session ("ChatGPT pinned chats review") reviewed the pinned ChatGPT chats and is updating the Codex TRESSAIR
-  workflow prototype onto current `main` as the screen design for the Founder-to-Execution Bridge.
+  workflow prototype onto current `main` as the screen design for the Founder-to-Execution Bridge (merged as #94).
 - Agreed order from that review: prototype to a draft PR, then the Bridge (approval binding before work is queued),
   then self-improvement and adaptive agents, then a Claude Code versus Codex comparison.
 
 ### Open for the founder
-- Approve or reject the two weekly-lessons proposals.
+- Weekly lessons: done. The founder approved both week-50 proposals (Engineering, Research) on 2026-12-11; they are in `Lessons-Learned/`.
 - 7.4: whether to add `n8n` to `LIVE_PROVIDERS` and allow any workflow.
-- The old Claude project on the first account still holds 19 threads that are not fully archived. Reading them needs
-  Claude in Chrome connected for this account, or the founder exports them.
+- The old Claude project on the first account (19 threads) can't be read from this account: Claude in Chrome and the
+  claude.ai page share one sign-in. Checked against the recovered project chat (messages 2–137), the local session logs
+  and `main`: every thread's work is merged or done, except the n8n rework below. Nothing else is missing.
+
+### n8n workflow rework (founder, 2026-12-08)
+- The founder asked for the TRESSAIR n8n workflows to be improved and reprogrammed, starting Saturday 12 December after
+  the 05:00 usage reset. The audit plan found: about a third invisible to the agents, half still naming a retired
+  product, and some webhooks that anyone with the address can trigger. Six workflows were archived on 2026-12-11 with
+  backups first. The rest of the rework has not started. Publishing any workflow still waits for the founder.
 
 ## Start here (2026-12-08 ~12:00 Europe/Rome, superseded where the 2026-12-11 section differs)
 
