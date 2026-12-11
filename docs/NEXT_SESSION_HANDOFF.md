@@ -37,7 +37,7 @@ here" below where the two differ. Check the live state again before you report s
   then self-improvement and adaptive agents, then a Claude Code versus Codex comparison.
 
 ### Open for the founder
-- Approve or reject the two weekly-lessons proposals.
+- Weekly lessons: done. The founder approved both week-50 proposals (Engineering, Research) on 2026-12-11; they are in `Lessons-Learned/`.
 - 7.4: whether to add `n8n` to `LIVE_PROVIDERS` and allow any workflow.
 - The old Claude project on the first account (19 threads) can't be read from this account: Claude in Chrome and the
   claude.ai page share one sign-in. Checked against the recovered project chat (messages 2–137), the local session logs
