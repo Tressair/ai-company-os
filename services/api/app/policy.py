@@ -14,6 +14,8 @@ ACTION_RISK: dict[str, str] = {
     "create_task": WRITE_INTERNAL,
     "write_file": WRITE_INTERNAL,
     "run_tests": WRITE_INTERNAL,
+    # Developer only: n8n node documentation and workflow validation (n8n-mcp, no n8n key, no instance).
+    "n8n_docs": READ,
     "send_message": EXTERNAL,
     "trigger_workflow": EXTERNAL,
     "push_remote": EXTERNAL,

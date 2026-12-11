@@ -2,7 +2,10 @@
 
 Safety:
 - runs only inside workspaces/<project_key>; connected projects (e.g. Tressair) are refused;
-- file tools only (Read, Edit, Write, Glob, Grep): no shell, no web, no MCP servers;
+- file tools only (Read, Edit, Write, Glob, Grep): no shell, no web. MCP servers from the founder's own
+  Claude settings are never loaded (--strict-mcp-config). The one exception is n8n-mcp in documentation-only
+  mode (node docs and validation, no n8n API key, so it cannot reach any n8n instance), and only for an
+  agent with the "n8n_docs" permission, with its read-only tools listed one by one;
 - provider keys and app secrets are removed from its environment, so it uses the founder's
   Claude subscription login and can never bill the API key by accident;
 - prompt passed on stdin, hard timeout, JSON result parsed.
@@ -11,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .. import gitflow, testrunner
@@ -28,6 +32,11 @@ STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "N8N
 STRIP_PREFIXES = ("SHOPIFY_", "N8N_", "OFFSITE_", "CLAUDE_CODE_", "CLAUDE_AGENT_SDK_", "CLAUDECODE", "CLAUDE_PID",
                   "USE_LOCAL_OAUTH",
                   "USE_STAGING_OAUTH")
+# n8n-mcp documentation tools (github.com/czlonkowski/n8n-mcp). Without N8N_API_URL / N8N_API_KEY it offers
+# only these; the n8n_* management tools need a key and are not listed, so they stay refused even if one leaked.
+N8N_DOCS_SERVER = "n8n-docs"
+N8N_DOCS_TOOLS = ("tools_documentation", "search_nodes", "get_node", "validate_node", "validate_workflow",
+                  "search_templates", "get_template")
 SAFE_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -73,6 +82,23 @@ def clean_env(environ) -> dict:
             if k not in STRIP_ENV and not k.upper().startswith(STRIP_PREFIXES)}
 
 
+def n8n_docs_config() -> dict:
+    """MCP config for n8n-mcp in documentation-only mode: no n8n address or key, telemetry off."""
+    parts = settings.n8n_docs_mcp_command.split()
+    if not parts:
+        raise NotConfigured("The n8n documentation MCP command is empty")
+    command, *args = parts
+    return {"mcpServers": {N8N_DOCS_SERVER: {
+        "type": "stdio", "command": command, "args": args,
+        "env": {"MCP_MODE": "stdio", "LOG_LEVEL": "error", "DISABLE_CONSOLE_OUTPUT": "true",
+                "N8N_MCP_TELEMETRY_DISABLED": "true", "N8N_API_URL": "", "N8N_API_KEY": ""},
+    }}}
+
+
+def n8n_docs_tools() -> str:
+    return ",".join(f"mcp__{N8N_DOCS_SERVER}__{t}" for t in N8N_DOCS_TOOLS)
+
+
 class ClaudeCodeRunner:
     name = "claude-code"
 
@@ -99,7 +125,7 @@ class ClaudeCodeRunner:
     def execute(self, agent: dict, task: dict, context: list[dict]) -> dict:
         cwd = self.workspace(task)
         prompt = (
-            prompts.work_system(agent)
+            prompts.work_system(agent, task)
             + "\n\nWork only inside the current folder. Put tests in test_*.py files (pytest). After you "
               "finish, every test in this folder is run automatically in an isolated container (Python "
               "3.12 + pytest only, no network, no extra packages, read-only folder), and QA sees the real "
@@ -115,17 +141,35 @@ class ClaudeCodeRunner:
                                    gitflow.branch_name(task.get("root_id", 0), task.get("step_key", "work")),
                                    git=self._git)
         before = snapshot(cwd)
+        # Runner tools follow agents.permissions (policy.RUNNER_TOOLS). No "permissions" key = an older
+        # caller that predates the check: keep the old behaviour (everything on, except n8n docs, which
+        # is opt-in only).
+        perms = agent.get("permissions")
+        may = (lambda a: True) if perms is None else (lambda a: a in perms)
+        n8n_docs = perms is not None and "n8n_docs" in perms
+        tools = ALLOWED_TOOLS + ("," + n8n_docs_tools() if n8n_docs else "")
         cmd = [settings.claude_code_exe, "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
-               "--allowedTools", ALLOWED_TOOLS, "--no-session-persistence"]
+               "--allowedTools", tools, "--no-session-persistence", "--strict-mcp-config"]
         if agent.get("model_id") and agent["model_id"] != "local":
             cmd += ["--model", agent["model_id"]]
+        mcp_file = None
         try:
+            if n8n_docs:  # outside the workspace, so it is never committed or shown to QA
+                mcp_config = n8n_docs_config()
+                with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="aico-mcp-", delete=False,
+                                                 encoding="utf-8") as f:
+                    mcp_file = f.name
+                    json.dump(mcp_config, f)
+                cmd += ["--mcp-config", mcp_file]
             proc = self._run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                              cwd=str(cwd), env=env, timeout=settings.claude_code_timeout_s)
         except FileNotFoundError:
             raise NotConfigured(f"Claude Code CLI '{settings.claude_code_exe}' was not found") from None
         except subprocess.TimeoutExpired:
             raise AdapterError(f"Claude Code timed out after {settings.claude_code_timeout_s}s") from None
+        finally:
+            if mcp_file:
+                Path(mcp_file).unlink(missing_ok=True)
         try:
             out = json.loads(proc.stdout)
         except (TypeError, json.JSONDecodeError):
@@ -146,10 +190,6 @@ class ClaudeCodeRunner:
         changed = changed_files(before, snapshot(cwd))
         if prep is not None and prep.continued:  # rework round: QA must see the whole branch, not just this round
             changed = sorted(set(changed) | set(gitflow.branch_files(cwd, prep, git=self._git)))
-        # Runner tools follow agents.permissions (policy.RUNNER_TOOLS). No "permissions" key = an older
-        # caller that predates the check: keep the old behaviour (everything on).
-        perms = agent.get("permissions")
-        may = (lambda a: True) if perms is None else (lambda a: a in perms)
         if may("run_tests"):
             tests = self._run_tests(cwd)  # isolated container: the code is actually executed before QA
             status = ("tests PASSED" if tests.passed else "tests FAILED") if tests.ran else "tests not run"

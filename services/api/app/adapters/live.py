@@ -55,7 +55,7 @@ class _JSONAdapter:
         return prompts.to_steps(data)
 
     def execute(self, agent: dict, task: dict, context: list[dict]) -> dict:
-        data = self._run(agent, prompts.work_system(agent), prompts.work_user(task, context),
+        data = self._run(agent, prompts.work_system(agent, task), prompts.work_user(task, context),
                          prompts.WORK_SCHEMA, WORK_MAX_TOKENS)
         return {"summary": data["summary"], "body": data["body"], "simulated": False,
                 "proposed_notes": list(data.get("proposed_notes") or [])}

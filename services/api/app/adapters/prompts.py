@@ -5,7 +5,7 @@ of null and are converted back here.
 """
 import json
 
-from .. import policy
+from .. import policy, skills
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -152,7 +152,12 @@ REVIEW_CITATIONS = (
 )
 
 
-def work_system(agent: dict) -> str:
+def work_system(agent: dict, task: dict | None = None) -> str:
+    """System prompt for a work step. With the task, the agent's best-matching skill playbooks are added."""
+    return _work_system(agent) + skills.for_task(agent, task)
+
+
+def _work_system(agent: dict) -> str:
     return (
         f"{COMMON}\n\nYou are the {agent['name']}. Role: {agent.get('role', '')}\n"
         "Do the task you are given. Return a one-paragraph summary for the next agent and the full "
