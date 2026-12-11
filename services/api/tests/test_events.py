@@ -165,3 +165,33 @@ def test_a_refused_note_does_not_restart_the_sync_every_minute(db):
     _note(root / "leak.md", "# Fixed\nthe value was removed", edited)
     out = events.watch_vault(db, queue, edited + events.QUIET_S + 1)
     assert out and out["job_kind"] == "brain.sync"
+
+
+def test_an_indexed_note_that_gains_a_key_leaves_the_index_and_stays_quiet(db):
+    """Follow-up to #96: a note that was indexed and later gets a credential pasted in is refused by the next
+    sync and removed from the index. After that sync the watcher must stay quiet until the note is edited again."""
+    from datetime import datetime, timezone
+
+    from app.models import AuditLog
+    from sqlalchemy import select
+
+    queue = events.queue_for(db)
+    root = brain.vault()
+    old = time.time() - 3600
+    _note(root / "ok.md", "# OK\nfine", old)
+    _note(root / "later.md", "# Later\nclean for now", old)
+    events.set_rule(db, events.VAULT_CHANGED, True, "founder")
+    brain.sync_vault(db, "founder")
+
+    edited = time.time() + 5
+    _note(root / "later.md", "TEST_API_KEY=sk-ant-abcdefgh12345678\n", edited)
+    out = events.watch_vault(db, queue, edited + events.QUIET_S + 1)
+    assert out and out["job_kind"] == "brain.sync"
+
+    res = brain.sync_vault(db, "founder")
+    assert res["refused"] == ["later.md"] and res["removed"] == ["later.md"]
+    # live, that sync runs after the quiet wait, so after the edit: move its audit time there
+    row = db.scalars(select(AuditLog).where(AuditLog.action == "brain.synced").order_by(AuditLog.id.desc())).first()
+    row.ts = datetime.fromtimestamp(edited + events.QUIET_S + 1, timezone.utc)
+    db.commit()
+    assert events.watch_vault(db, queue, edited + events.QUIET_S + 700) is None
