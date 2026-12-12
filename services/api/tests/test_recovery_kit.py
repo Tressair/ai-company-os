@@ -109,3 +109,22 @@ def test_concurrent_snapshot_is_refused_and_interrupted_owner_releases_lock(tmp_
         snapshot.main()
     monkeypatch.setattr(snapshot, "run_snapshot", lambda: 0)
     assert snapshot.main() == 0
+
+
+def test_snapshot_streams_members_and_detects_modified_content(monkeypatch):
+    data = b"sample" * 100_000
+    plain, manifest = project_zip({"large": data})
+    original = zipfile.ZipFile.read
+
+    def metadata_only(self, name, *args, **kwargs):
+        assert name == "manifest-sha256.json"
+        return original(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", metadata_only)
+    snapshot.verify_zip(plain, manifest)
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("large", data[:-1] + b"!")
+        archive.writestr("manifest-sha256.json", json.dumps(manifest))
+    with pytest.raises(ValueError, match="Snapshot member digest mismatch"):
+        snapshot.verify_zip(stream.getvalue(), manifest)
