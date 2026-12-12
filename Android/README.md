@@ -1,9 +1,7 @@
-# Android monitor
+# CoreBook Watch
 
-Build the test client with JDK 17, Android SDK 35 and Gradle 8.9 using `gradle -p Android assembleDebug` from the repository root.
+Separate test app. Connect over Tailscale, allow notifications and wait for LIVE. Choose Remember to encrypt pairing details on this device using Android Keystore and request a periodic network job. Forget removes the saved pairing and cancels checks. Reconnecting manually also clears the previous schedule.
 
-Connect the phone to the same private Tailscale network as your monitor. Enter the full machine DNS name without a scheme, port or path. Enter the 16-character session code locally. The app keeps the code in memory and stores only the DNS name. Never paste the code into issues or logs.
+Foreground checks run every five seconds. Background checks request a 15-minute interval. Android may defer them for battery, idle or network reasons. No external push service. Reopen after force stop. A PC code change requires pairing again.
 
-Check that sample times change over mobile data. Test disconnection by stopping the monitor. Alerts require the app to stay in the foreground and notification permission to be granted. A thermal zone reading is distinct from a CPU package reading. This app has no remote control commands.
-
-Debug builds are for testing only. Separate build runs can produce different signing keys.
+Build with Gradle 8.9, JDK 17 and Android SDK 35. Debug certificates change between builds.

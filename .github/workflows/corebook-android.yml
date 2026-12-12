@@ -1,7 +1,7 @@
 name: Android monitor build
 on:
   push:
-    branches: [codex/corebook-android-v2]
+    branches: [codex/corebook-android-v3]
     paths: ['Android/**', '.github/workflows/corebook-android.yml']
 permissions:
   contents: read
@@ -27,12 +27,12 @@ jobs:
           APK=$(find Android/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -s "$APK"
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify "$APK"
-          cp "$APK" CoreBook-debug.apk
-          sha256sum CoreBook-debug.apk > SHA256.txt
+          cp "$APK" CoreBook-Watch.apk
+          sha256sum CoreBook-Watch.apk > SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: CoreBook-Android
           path: |
-            CoreBook-debug.apk
+            CoreBook-Watch.apk
             SHA256.txt
-          retention-days: 3
+          retention-days: 14

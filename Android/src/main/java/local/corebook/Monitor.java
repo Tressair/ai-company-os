@@ -35,7 +35,7 @@ public class Monitor extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(44,72,44,32);
         TextView title=new TextView(this);
-        title.setText("CoreBook  /  Live monitor");
+        title.setText("CoreBook Watch");
         title.setTextSize(24);
         box.addView(title);
         EditText host=new EditText(this), key=new EditText(this);
@@ -53,23 +53,46 @@ public class Monitor extends Activity {
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("pc","PC warnings",NotificationManager.IMPORTANCE_DEFAULT));
         Button enable=new Button(this);
-        enable.setText("Allow alerts while viewing");
+        enable.setText("Allow notifications");
         enable.setOnClickListener(v->{
             if(Build.VERSION.SDK_INT>=33)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},41);
             else Toast.makeText(this,"Check notification settings for CoreBook",Toast.LENGTH_SHORT).show();
         });
         box.addView(enable);
+        Button save=new Button(this),clear=new Button(this);
+        save.setText("Remember connection + periodic checks");
+        clear.setText("Forget connection and stop checks");
+        box.addView(save);box.addView(clear);
+        TextView info=new TextView(this);
+        info.setText("Connect first. Optional checks run about every 15 minutes or later. Android may delay them. Keep Tailscale connected.");
+        box.addView(info);
+        save.setOnClickListener(v->{
+            if(token==null || !status.getText().toString().startsWith("LIVE")){info.setText("Wait for a live reading first.");return;}
+            if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){info.setText("Allow notifications first.");return;}
+            try{Watch.save(this,address,token);info.setText("Periodic checks enabled. Pairing saved on this device.");}
+            catch(Exception e){info.setText("Unable to enable checks. Try again.");}
+        });
+        clear.setOnClickListener(v->{
+            generation++; token=null; address=null; key.setText("");host.setText("");
+            getPreferences(0).edit().clear().apply();Watch.clear(this);alert("");
+            status.setText("");info.setText("Connection forgotten. Checks stopped.");
+        });
         status=new TextView(this); status.setTextSize(18);
         box.addView(status);
         ScrollView scroll=new ScrollView(this); scroll.addView(box); setContentView(scroll);
+        try{
+            String[] pair=Watch.load(this);
+            if(pair!=null){address=pair[0];token=pair[1];info.setText("Saved connection · "+Watch.last(this));}
+        }catch(Exception e){info.setText("Pair again to restore checks.");}
         button.setOnClickListener(v->{
             String h=host.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
             String k=key.getText().toString().trim();
             if(!h.matches("[a-z0-9-]+\\.[a-z0-9-]+\\.ts\\.net")||!k.matches("[0-9a-f]{16}")){
                 status.setText("Enter the PC DNS name only and its 16-character code.");return;
             }
+            Watch.clear(this);info.setText("After connecting, tap Remember to enable periodic checks.");
             getPreferences(0).edit().putString("host",h).apply();
-            address="https://"+h+":8443/metrics"; token=k; key.setText("");
+            address="https://"+h+":8443/metrics?latest=1"; token=k; key.setText("");
             generation++; status.setText("Connecting..."); poll(generation);
         });
     }
@@ -84,7 +107,7 @@ public class Monitor extends Activity {
             boolean retry=true;
             try{
                 conn=(HttpURLConnection)new URL(endpoint).openConnection();
-                conn.setConnectTimeout(5000);conn.setReadTimeout(5000);
+                conn.setRequestProperty("User-Agent","CoreBookWatch/3 Android");conn.setConnectTimeout(5000);conn.setReadTimeout(5000);
                 conn.setInstanceFollowRedirects(false);conn.setUseCaches(false);
                 conn.setRequestProperty("Authorization","Bearer "+secret);
                 if(conn.getResponseCode()==401){message="Enter the current PC session code.";retry=false;}
