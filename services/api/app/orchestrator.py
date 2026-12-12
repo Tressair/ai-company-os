@@ -872,6 +872,43 @@ class Orchestrator:
                 t.depends_on = [review_key if k == task.step_key else k for k in t.depends_on]
         self.db.add_all([rework, re_review])
         record(self.db, "agent:director", "task.rework", f"task:{target.id}", {"round": r, "issues": issues})
+        self._carry_reviews_to(target, task, work_key, r, root, by_key)
+
+    def _carry_reviews_to(self, target: Task, failed: Task, work_key: str, r: int, root: Task,
+                          by_key: dict[str, Task]) -> None:
+        """Bridge E: a verdict counts only for the version of the work it reviewed. When one reviewer
+        fails a step that other reviewers also check, the rework is new work: a reviewer that already
+        passed the old version reviews the rework again (its old verdict stays in the log, marked
+        superseded), and a reviewer that has not run yet reviews the rework instead of the old version.
+        No final report until every reviewer passes the current version."""
+        for other in list(by_key.values()):
+            if other.kind != "review" or other.id == failed.id or other.reviews_key != target.step_key:
+                continue
+            if other.status == "todo" and not other.attempts:
+                other.reviews_key = work_key
+                other.depends_on = [work_key if k == target.step_key else k for k in (other.depends_on or [])]
+                if work_key not in other.depends_on:
+                    other.depends_on = [*other.depends_on, work_key]
+                record(self.db, "agent:director", "review.retargeted", f"task:{other.id}",
+                       {"from": target.step_key, "to": work_key})
+                continue
+            if other.status != "done":
+                continue
+            new_key = f"{other.step_key.split('#')[0]}#{r}"
+            if new_key in by_key:
+                continue
+            again = Task(
+                project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=new_key,
+                title=f"Re-review (round {r}): {other.title.split(': ', 1)[-1]}"[:300],
+                description=other.description, assignee_agent_id=other.assignee_agent_id,
+                depends_on=[work_key], kind="review", reviews_key=work_key, round=r, priority=root.priority)
+            for t in by_key.values():
+                if other.step_key in (t.depends_on or []):
+                    t.depends_on = [new_key if k == other.step_key else k for k in t.depends_on]
+            self.db.add(again)
+            by_key[new_key] = again
+            record(self.db, "agent:director", "review.superseded", f"task:{other.id}",
+                   {"verdict": other.result_summary[:20], "reviewed": target.step_key, "again_as": new_key})
 
     def _handle_error(self, task: Task, root: Task, error: Exception) -> None:
         task.attempts += 1
