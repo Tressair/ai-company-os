@@ -178,9 +178,27 @@ def publish(folder, name, encrypted, digest):
 
 def main():
     LOCAL.mkdir(exist_ok=True)
+    # Keep the file. The OS releases its lock on close, even after a forced stop.
+    with (LOCAL / "snapshot.lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            print(f"Snapshot lock unavailable ({type(error).__name__})", file=sys.stderr)
+            return 2
+        return run_snapshot()
+
+
+def run_snapshot():
     handler = RotatingFileHandler(LOCAL / "snapshot.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(handlers=[handler, logging.StreamHandler()], level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    logging.info("BEGIN stage=configuration")
     stage = "configuration"
     try:
         if os.name != "nt" or DRIVE is None or not DRIVE.is_dir():

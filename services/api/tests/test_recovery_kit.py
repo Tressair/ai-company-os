@@ -91,3 +91,21 @@ def test_machine_specific_settings_come_from_the_local_config(tmp_path):
                    encoding="utf-8")
     assert snapshot.local_config(cfg)["extra_project_folders"] == ["Documents/Other"]
     assert snapshot.PROJECT_PREFIXES[0] == snapshot.claude_project_name(snapshot.ROOT)
+
+
+def test_concurrent_snapshot_is_refused_and_interrupted_owner_releases_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(snapshot, "LOCAL", tmp_path)
+    calls = []
+
+    def interrupted():
+        calls.append(1)
+        if len(calls) > 1:
+            pytest.fail("overlapping snapshot entered capture")
+        assert snapshot.main() == 2
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(snapshot, "run_snapshot", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        snapshot.main()
+    monkeypatch.setattr(snapshot, "run_snapshot", lambda: 0)
+    assert snapshot.main() == 0
