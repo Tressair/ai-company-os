@@ -30,3 +30,6 @@ workspaces/
 /reliability/
 # Service logs and the watchdog repair history (scheduled tasks on the PC)
 /logs/
+
+# Machine-specific backup settings (drive folder, other project folders)
+infra/backup.local.json

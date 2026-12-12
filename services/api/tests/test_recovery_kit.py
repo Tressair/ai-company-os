@@ -80,3 +80,14 @@ def test_claude_project_name_matches_claude_code():
 @pytest.mark.parametrize("name", [".env", ".env.local", "credentials.json", "api_token.txt", "my-secret.md"])
 def test_snapshot_skips_secret_looking_files(name):
     assert not snapshot.allowed(name)
+
+
+def test_machine_specific_settings_come_from_the_local_config(tmp_path):
+    """The Drive folder and other projects are not in the public repository: they come from
+    infra/backup.local.json, and without it the snapshot has no Drive target and only this project."""
+    assert snapshot.local_config(tmp_path / "missing.json") == {}
+    cfg = tmp_path / "backup.local.json"
+    cfg.write_text(json.dumps({"drive_folder": "X:/backups", "extra_project_folders": ["Documents/Other"]}),
+                   encoding="utf-8")
+    assert snapshot.local_config(cfg)["extra_project_folders"] == ["Documents/Other"]
+    assert snapshot.PROJECT_PREFIXES[0] == snapshot.claude_project_name(snapshot.ROOT)
