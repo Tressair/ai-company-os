@@ -33,7 +33,10 @@ class N8nRunner:
         entry = (agent.get("workflows") or {}).get(key)
         if not entry:  # the orchestrator already refused this; checked again right before the call
             raise NonRetryableError(f"n8n workflow '{key}' is not on the allow-list.")
-        payload = {"source": "ai-company-os", "request_id": task.get("root_id"), "task_id": task.get("id"),
+        # Stable for this step across retries and restarts, so the workflow can drop a repeat delivery.
+        idem = f"aico:{task.get('root_id')}:{task.get('id')}:{task.get('step_key') or ''}"
+        payload = {"source": "ai-company-os", "idempotency_key": idem,
+                   "request_id": task.get("root_id"), "task_id": task.get("id"),
                    "request": str(task.get("request", ""))[:2000], "step": task.get("title"),
                    "details": str(task.get("description", ""))[:2000]}
         name = entry.get("name") or key

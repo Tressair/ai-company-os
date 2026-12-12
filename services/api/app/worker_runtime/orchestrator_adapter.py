@@ -47,6 +47,12 @@ class RunOutcome:
     recovered: int = 0
 
 
+def _external_effect(t: Task) -> bool:
+    """A step whose call acts outside this system (an n8n workflow trigger)."""
+    return (t.action or {}).get("type") == "trigger_workflow" or (
+        t.assignee is not None and t.assignee.model_provider == "n8n")
+
+
 def recover_interrupted(orch: Orchestrator, root: Task, actor: str) -> int:
     """Steps left `in_progress` by a worker that died. The caller holds the request lock, so no
     other worker is running them. Each recovery counts as an attempt, so a step that keeps killing
@@ -59,7 +65,14 @@ def recover_interrupted(orch: Orchestrator, root: Task, actor: str) -> int:
         count += 1
         record(db, actor, "task.recovered", f"task:{t.id}",
                {"root": root.id, "step": t.step_key, "attempt": t.attempts})
-        if t.attempts > settings.max_task_retries:
+        if _external_effect(t):
+            # It may already have triggered the workflow before the worker died: never replay it on our own.
+            t.status = "failed"
+            t.result_summary = ("Interrupted while triggering an n8n workflow: it may have run. Check its "
+                                "executions in n8n, then Resume to run it again only if it did not.")
+            record(db, actor, "task.effect_uncertain", f"task:{t.id}", {"root": root.id, "step": t.step_key})
+            orch._block_root(root, f"'{t.title}' was interrupted while triggering n8n; it may have run.")
+        elif t.attempts > settings.max_task_retries:
             t.status = "failed"
             t.result_summary = f"Interrupted {t.attempts} times (worker stopped mid-step)."
             orch._block_root(root, f"'{t.title}' was interrupted {t.attempts} times.")
