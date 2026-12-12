@@ -139,3 +139,11 @@ def test_editing_a_running_plan_needs_a_fresh_start(client, db):
 def test_revision_must_be_positive(client):
     root_id, _ = _waiting(client)
     assert client.post(f"/tasks/{root_id}/start", json={"plan_revision": 0}).status_code == 422
+
+
+def test_a_request_without_plan_review_records_the_founders_go(client, db):
+    from app.models import Approval
+    root = client.post("/requests", json={"text": "Write the FAQ"}).json()
+    [a] = db.scalars(select(Approval).where(Approval.task_id == root["id"], Approval.action_type == "plan.start"))
+    assert a.status == "approved" and a.details == {"plan_revision": 1, "source": "founder_request"}
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "review"

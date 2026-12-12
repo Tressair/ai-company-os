@@ -125,9 +125,11 @@ def test_lost_launch_is_relaunched_after_the_grace_period(client, db, engine, qu
     rid = _lost(client, db, engine, queue, clock)
     assert _sweep(db, engine, queue, clock, minutes=0) is None  # just started: left alone
     assert _sweep(db, engine, queue, clock) == {"relaunched": [rid], "blocked": []}
-    queued = [j for j in _jobs(db) if j.state == "queued" and j.payload == {"root_id": rid, "plan_revision": 1}]
-    assert len(queued) == 1
-    assert [e.details for e in _audit(db, "request.relaunched")] == [{"attempt": 1}]
+    approval_id = _audit(db, "plan.started")[-1].details["approval_id"]
+    queued = [j for j in _jobs(db) if j.state == "queued"
+              and j.payload == {"root_id": rid, "plan_revision": 1, "approval_id": approval_id}]
+    assert len(queued) == 1  # the relaunch is bound to the exact approval it runs under
+    assert [e.details for e in _audit(db, "request.relaunched")] == [{"attempt": 1, "approval_id": approval_id}]
     assert _sweep(db, engine, queue, clock) is None  # it has a job now
 
     assert _worker(engine, queue, clock).run_once().outcome == "finished"
@@ -202,3 +204,58 @@ def test_sweep_does_not_revive_an_unstarted_revision(client, db, engine, queue, 
     db.execute(Task.__table__.update().where(Task.id == rid).values(plan_revision=2))
     db.commit()  # revision 2 was never started by the founder
     assert _sweep(db, engine, queue, clock) is None
+
+
+def test_relaunch_keeps_the_approval_and_revoking_it_stops_the_work(client, db, engine, queue, clock, queue_mode):
+    """Codex checkpoint 12 Dec: the scheduler relaunches a lost Start, then the approval is revoked before a
+    worker picks the job up. The relaunch carries the exact approval; on pickup it is re-checked, nothing
+    runs, and the request goes back to plan review (a state the founder can act on), never left in
+    progress with nothing running, and never retried on its own."""
+    rid = _lost(client, db, engine, queue, clock)
+    assert _sweep(db, engine, queue, clock)["relaunched"] == [rid]
+    a = db.scalar(select(Approval).where(Approval.task_id == rid, Approval.action_type == "plan.start"))
+    relaunched = [j for j in _jobs(db) if j.state == "queued" and (j.payload or {}).get("root_id") == rid]
+    assert len(relaunched) == 1 and relaunched[0].payload["approval_id"] == a.id
+    a.status = "rejected"
+    db.commit()
+
+    assert _worker(engine, queue, clock).run_once().action == "completed"
+    db.expire_all()
+    root = db.get(Task, rid)
+    steps = list(db.scalars(select(Task).where(Task.root_id == rid, Task.id != rid)))
+    assert steps and all(s.status == "todo" for s in steps)  # no child work ran
+    assert root.status == "plan_review" and root.plan_revision == 2
+    assert _audit(db, "job.superseded") and _audit(db, "plan.reauthorization_required")
+    db.commit()
+    assert _sweep(db, engine, queue, clock, minutes=60) is None  # nothing retries revoked work
+    db.expire_all()
+    assert db.get(Task, rid).status == "plan_review"
+    assert [j for j in _jobs(db) if j.state == "queued"] == []
+    db.commit()
+
+    # the founder's way forward: Start the new revision, which runs under its own fresh approval
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 2}).status_code == 200
+    _worker(engine, queue, clock).run_once()
+    db.expire_all()
+    assert db.get(Task, rid).status == "review"
+    db.commit()
+
+
+def test_a_run_without_its_approval_goes_back_to_plan_review(client, db, engine, queue, clock, queue_mode):
+    """Any run path (here a job without an approval id, as from resume or unpause) is checked by the run
+    itself: a revoked approval stops it and returns the request to plan review."""
+    rid = _planned(client, db, engine, queue, clock)
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 200
+    db.expire_all()
+    for j in _jobs(db):
+        if j.state == "queued":
+            j.payload = {"root_id": rid}  # an unbound job, as older paths create
+    a = db.scalar(select(Approval).where(Approval.task_id == rid, Approval.action_type == "plan.start"))
+    a.status = "rejected"
+    db.commit()
+    _worker(engine, queue, clock).run_once()
+    db.expire_all()
+    assert db.get(Task, rid).status == "plan_review"
+    assert all(t.status == "todo" for t in db.scalars(select(Task).where(Task.root_id == rid, Task.id != rid)))
+    assert _audit(db, "run.unauthorized")
+    db.commit()

@@ -44,15 +44,9 @@ def runnable(db: Session, root_id: int, paused_agents: dict) -> bool:
 
 
 def _authorized(db: Session, root: Task) -> bool:
-    """A request that went through plan review is relaunched only under an approved plan.start of its
-    current revision. (Requests without plan review have no such decision yet; see the spec's single
-    approval pathway.)"""
-    starts = list(db.scalars(select(Approval).where(Approval.task_id == root.id,
-                                                    Approval.action_type == "plan.start")))
-    if not starts and root.plan_revision in (None, 1):
-        return True
-    rev = root.plan_revision or 1
-    return any(a.status == "approved" and (a.details or {}).get("plan_revision") == rev for a in starts)
+    """Relaunch only what may run: the same check every run makes (Orchestrator._step)."""
+    from ..orchestrator import Orchestrator, run_blocker
+    return not run_blocker(db, root, Orchestrator(db, launcher=lambda *_a, **_k: None)._wants_plan_review(root))
 
 
 def sweep_lost_launches(db: Session, queue: JobQueue, lock: RootLock, now: datetime | None = None,
@@ -84,8 +78,17 @@ def sweep_lost_launches(db: Session, queue: JobQueue, lock: RootLock, now: datet
             db.commit()
             blocked.append(root.id)
             continue
-        queue.enqueue(request_job(root.id, plan_revision=root.plan_revision or 1))
-        record(db, "system:scheduler", "request.relaunched", f"task:{root.id}", {"attempt": tries + 1})
+        rev = root.plan_revision or 1
+        approval_id = db.scalar(select(Approval.id).where(
+            Approval.task_id == root.id, Approval.action_type == "plan.start", Approval.status == "approved")
+            .order_by(Approval.id.desc()).limit(1))
+        approval = db.get(Approval, approval_id) if approval_id else None
+        if approval is not None and (approval.details or {}).get("plan_revision") != rev:
+            approval = None
+        # the relaunch keeps the exact approval it runs under; the worker re-checks it on pickup
+        queue.enqueue(request_job(root.id, plan_revision=rev, approval_id=approval.id if approval else None))
+        record(db, "system:scheduler", "request.relaunched", f"task:{root.id}",
+               {"attempt": tries + 1, **({"approval_id": approval.id} if approval else {})})
         db.commit()
         relaunched.append(root.id)
     return {"relaunched": relaunched, "blocked": blocked} if relaunched or blocked else None

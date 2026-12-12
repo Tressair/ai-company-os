@@ -22,10 +22,13 @@ from .worker import REQUEST_RUN
 DEFAULT_MAX_ATTEMPTS = 5  # crashes, pauses (policy "requeue") and "busy" retries each use one
 
 
-def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS, plan_revision: int | None = None) -> JobSpec:
+def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS, plan_revision: int | None = None,
+                approval_id: int | None = None) -> JobSpec:
     payload = {"root_id": int(root_id)}
     if plan_revision is not None:
         payload["plan_revision"] = int(plan_revision)
+    if approval_id is not None:
+        payload["approval_id"] = int(approval_id)
     return JobSpec(kind=REQUEST_RUN, idempotency_key=f"{REQUEST_RUN}:{root_id}:{uuid.uuid4().hex}",
                    payload=payload, max_attempts=max_attempts)
 

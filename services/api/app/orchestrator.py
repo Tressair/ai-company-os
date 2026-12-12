@@ -97,6 +97,29 @@ def _live_providers() -> set[str] | None:
     return settings.live_provider_set() if settings.model_mode == "live" else None
 
 
+def run_blocker(db: Session, root: Task, review_plan: bool) -> str:
+    """Why this request may not run now ('' = it may). A run needs an approved plan.start for the
+    current plan revision: from the founder's Start, or for a request sent without plan review, from
+    the request itself. A review-plan request may only be planned before that. Requests from before
+    these approvals existed keep running at revision 1 (see below)."""
+    rev = root.plan_revision or 1
+    starts = list(db.scalars(select(Approval).where(Approval.task_id == root.id,
+                                                    Approval.action_type == "plan.start")))
+    if any(a.status == "approved" and (a.details or {}).get("plan_revision") == rev for a in starts):
+        return ""
+    if not starts and rev == 1:
+        # Rows from before migration 0010 have no plan.start approval: a no-review request ran on its
+        # submit, a reviewed one on the founder's Start, which was only audited (plan.started) then.
+        if not review_plan:
+            return ""
+        if db.scalar(select(AuditLog.id).where(AuditLog.action == "plan.started",
+                                               AuditLog.target == f"task:{root.id}").limit(1)):
+            return ""
+    if review_plan:
+        return "" if root.status == "todo" else f"revision {rev} was not started by the founder"
+    return f"no founder approval for revision {rev}"
+
+
 class Orchestrator:
     def __init__(self, db: Session, adapter: ModelAdapter | None = None, launcher=None):
         """`launcher(root_id)` runs a request after submit / approve / resume / unpause. Default: run it
@@ -163,6 +186,13 @@ class Orchestrator:
                   payload={"review_plan": True} if review_plan else None)
         record(self.db, actor, "request.submitted", f"task:{root.id}",
                {"project": project.key, **({"review_plan": True} if review_plan else {})})
+        if not review_plan:
+            # Single approval pathway: a request the founder sends without plan review is itself the
+            # founder's go for revision 1. It is recorded like a Start, so every run checks the same thing.
+            self.db.add(Approval(task_id=root.id, requested_by=actor, action_type="plan.start", status="approved",
+                                 risk="low", decided_by=actor, decided_at=utcnow(), expires_at=utcnow(),
+                                 details={"plan_revision": 1, "source": "founder_request"},
+                                 dedupe_key=f"plan.start:{root.id}:1"))
         self.db.commit()
         self._launch(root.id)
         return root
@@ -580,6 +610,20 @@ class Orchestrator:
         self.db.commit()
         raise ConflictError(message)
 
+    def require_reauthorization(self, root: Task, reason: str, actor: str = "system") -> None:
+        """A request that may not run (its approval was revoked or never given) is not left in progress
+        with nothing running: it goes back to plan review under a new revision, which the founder sees
+        and can Start again. Finished steps keep their results; nothing is retried on its own."""
+        if root.status not in ("todo", "in_progress", "blocked"):
+            return
+        was, rev = root.status, (root.plan_revision or 1) + 1
+        self.db.execute(update(Task).where(Task.id == root.id).values(status="plan_review", plan_revision=rev))
+        self.db.refresh(root)
+        record(self.db, actor, "plan.reauthorization_required", f"task:{root.id}",
+               {"was": was, "plan_revision": rev, "reason": reason[:300]})
+        self._msg(root, actor, "error", f"Stopped before running: {reason}. Review the plan and press Start "
+                  "to run it again.", to_agent="founder")
+
     def continue_all(self) -> list[int]:
         """Run every request that is waiting to run (used after unpausing)."""
         roots = list(self.db.scalars(select(Task.id).where(
@@ -593,6 +637,14 @@ class Orchestrator:
             return False  # global pause: nothing new starts, no model call is sent
         root = self.db.get(Task, root_id)
         if root is None or root.status in ROOT_STOPPED:
+            return False
+        why = run_blocker(self.db, root, self._wants_plan_review(root))
+        if why:
+            # Every way a request can run (worker job, resume, unpause, relaunch, approval) ends here:
+            # nothing runs without the founder's go for the current plan revision.
+            record(self.db, "system", "run.unauthorized", f"task:{root.id}",
+                   {"plan_revision": root.plan_revision or 1, "reason": why})
+            self.require_reauthorization(root, why)
             return False
         paused_agents = control.agent_pauses(self.db)
         if root.status == "todo":

@@ -128,7 +128,7 @@ def test_rejected_approval_blocks_request(client):
 
 def test_approval_expires(client, db):
     root = submit(client, "Deploy the site")
-    approval = db.scalars(select(Approval)).one()
+    approval = db.scalars(select(Approval).where(Approval.action_type != "plan.start")).one()
     approval.expires_at = utcnow() - timedelta(minutes=1)
     db.commit()
     # the expired approval blocks the request, which becomes one escalation for the founder (phase 5.4)

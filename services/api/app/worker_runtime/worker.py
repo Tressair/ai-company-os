@@ -312,7 +312,12 @@ class Worker:
                 a = db.get(Approval, payload["approval_id"])
                 if (a is None or a.task_id != root_id or a.action_type != "plan.start" or a.status != "approved"
                         or (a.details or {}).get("plan_revision") != payload["plan_revision"]):
-                    return "the approval this job runs under is gone or no longer approved"
+                    why = "the approval this job runs under is gone or no longer approved"
+                    # never left in progress with nothing running: back to plan review for a fresh Start
+                    from ..orchestrator import Orchestrator
+                    Orchestrator(db, launcher=lambda *_a, **_k: None).require_reauthorization(root, why)
+                    db.commit()
+                    return why
             return ""
         finally:
             db.close()
