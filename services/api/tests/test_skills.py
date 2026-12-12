@@ -139,3 +139,43 @@ def test_n8n_docs_is_a_grantable_read_permission(client, db):
     assert [s["name"] for s in data["mcp_servers"]] == ["n8n-docs"]
     assert data["mcp_servers"][0]["agents"] == ["developer"]
     assert db.query(Agent).filter_by(key="developer").one().permissions["actions"][-1] == "n8n_docs"
+
+
+# ---------- the Director routes n8n docs work to the agent that holds the tools (run #54, 2026-12-12) ----------
+def test_director_is_not_offered_tool_permissions_as_step_actions():
+    text = prompts.plan_system([{"key": "developer", "role": "Code", "tools": ["n8n_docs"]},
+                                {"key": "research", "role": "Analysis"}])
+    action_line = next(line for line in text.splitlines() if line.startswith("- action_type"))
+    assert "n8n_docs" not in action_line and "write_file" in action_line
+    dev_line = next(line for line in text.splitlines() if line.startswith("- developer:"))
+    research_line = next(line for line in text.splitlines() if line.startswith("- research:"))
+    assert "validate_workflow" in dev_line and "validate_workflow" not in research_line
+
+
+def test_a_planned_tool_permission_never_becomes_a_step_action():
+    steps = prompts.to_steps({"steps": [{"key": "validate", "agent": "research", "title": "t", "description": "",
+                                         "depends_on": [], "kind": "work", "reviews": "",
+                                         "action_type": "n8n_docs", "workflow": ""}]})
+    assert "action" not in steps[0]
+
+
+def test_planner_sees_which_agent_holds_the_n8n_docs_tools(db):
+    from app.models import Project
+    from app.orchestrator import Orchestrator
+    dev = db.query(Agent).filter_by(key="developer").one()
+    dev.permissions = {"actions": [*dev.permissions["actions"], "n8n_docs"]}
+    db.commit()
+    seen = {}
+
+    class Planner:
+        name = "planner"
+
+        def plan(self, request, agents):
+            seen.update({a["key"]: a for a in agents})
+            raise RuntimeError("stop after planning")
+
+    Orchestrator(db, adapter=Planner()).submit_request(db.query(Project).filter_by(key="os").one(), "Check n8n")
+    assert seen["developer"]["tools"] == ["n8n_docs"]
+    dev_line = prompts.plan_system(list(seen.values())).split("- developer:")[1].split("\n")[0]
+    assert "validate_node" in dev_line
+    assert not seen["research"].get("tools")
