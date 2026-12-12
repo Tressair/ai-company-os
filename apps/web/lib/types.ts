@@ -398,6 +398,9 @@ export interface Plan {
   running_now: boolean;
   steps: PlanStep[];
   changes: { added: string[]; removed: string[]; changed: string[] } | null;
+  /** Start sends this back: a yes counts only for the revision shown (Founder-to-Execution Bridge). */
+  plan_revision: number;
+  plan_digest: string;
 }
 
 export interface ModelUsageRow {

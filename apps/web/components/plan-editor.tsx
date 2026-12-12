@@ -91,7 +91,13 @@ export function PlanEditor({ rootId, onChanged }: { rootId: number; onChanged?: 
   }
   function start() {
     act.run(async () => {
-      await api(`/tasks/${rootId}/start`, { method: "POST", json: { note } });
+      try {
+        // Bound to the revision on screen: if the plan changed meanwhile the server says so (409) and nothing starts.
+        await api(`/tasks/${rootId}/start`, { method: "POST", json: { note, plan_revision: p!.plan_revision } });
+      } catch (e) {
+        plan.refresh(); // show the plan as it is now, so the founder reviews what would actually run
+        throw e;
+      }
       setNote("");
       plan.refresh();
       onChanged?.();
@@ -112,7 +118,8 @@ export function PlanEditor({ rootId, onChanged }: { rootId: number; onChanged?: 
       )}>
       {waiting && !editing && (
         <p className="mb-3 text-sm text-amber-100/90">
-          The Director planned this request and nothing has run yet. Change what you want, then press <b>Start</b>.
+          The Director planned this request and nothing has run yet (plan revision {p.plan_revision}). Change what
+          you want, then press <b>Start</b>: it starts exactly this revision.
         </p>
       )}
       {editing && (

@@ -26,4 +26,18 @@ def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSp
 def make_launcher(queue: JobQueue, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> Callable[[int], None]:
     def launch(root_id: int) -> None:
         queue.enqueue(request_job(root_id, max_attempts))
+
+    def enqueue_in(session, root_id: int, key: str) -> None:
+        """Queue the run inside the caller's transaction under a fixed key (Founder-to-Execution Bridge:
+        Start and its run commit together, and a repeated Start finds the same job). Only the SQL queue
+        shares the database; any other queue falls back to a normal enqueue with that key."""
+        spec = JobSpec(kind=REQUEST_RUN, idempotency_key=key, payload={"root_id": int(root_id)},
+                       max_attempts=max_attempts)
+        from ..job_queue.queue import SqlJobQueue, enqueue_in_session
+        if isinstance(queue, SqlJobQueue):
+            enqueue_in_session(session, spec)
+        else:
+            queue.enqueue(spec)
+
+    launch.enqueue_in = enqueue_in  # type: ignore[attr-defined]
     return launch

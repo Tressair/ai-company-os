@@ -56,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     watch = vault_watcher(rt.session_factory, rt.queue)  # phase 5.5: vault.changed -> brain.sync (rule off by default)
     from ..merge_review import merge_watcher
     merges = merge_watcher(rt.session_factory, rt.queue)  # new merges on main -> pr.merged (same rule switch)
+    from ..worker_runtime.relaunch import relaunch_sweeper
+    relaunch = relaunch_sweeper(rt.session_factory, rt.queue)  # Bridge: approved requests whose launch got lost
 
     if a.once:
         print(json.dumps(sched.tick().as_dict(), indent=2))
@@ -82,6 +84,12 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("merge watch %s", json.dumps(mw))
         except Exception:
             log.exception("merge watch failed; retrying next interval")
+        try:  # separate again: the schedules keep running if the sweep hits a problem
+            rl = relaunch()
+            if rl:
+                log.info("relaunched %s", json.dumps(rl))
+        except Exception:
+            log.exception("relaunch sweep failed; retrying next interval")
         stop.wait(a.interval)
     log.info("scheduler stopped")
     return 0

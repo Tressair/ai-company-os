@@ -1,7 +1,15 @@
 # Founder-to-Execution Bridge: spec
 
-Status: **spec only**, written 2026-12-11 against `main` at `59c2de9`. No code has changed yet.
-Implementation starts after the 12 Dec 05:07 resume / 05:12 receipt check (Execution-Backlog), so two sessions don't build it twice.
+Status: **implemented** (branch `claude/founder-execution-bridge`, 12 Dec), apart from design D (founder decision, unchanged: Option 1).
+Spec first written 2026-12-11 against `main` at `59c2de9`.
+
+What was built, in short:
+- **Revision**: derived, no migration: 1 + the number of `plan.edited` rows for the request (written in the same transaction as the edit). `GET /tasks/{id}/plan` returns `plan_revision` and `plan_digest`.
+- **Start** (`POST /tasks/{id}/start`, body `plan_revision`) takes the request lock, checks the revision (409 if changed), moves the request out of `plan_review` with a conditional update, and writes an approved `plan.start` approval holding revision and digest. Without a revision it still works for one release and is audited `plan.started_unbound`.
+- **Queue mode** queues the run in the same transaction (`job_queue.queue.enqueue_in_session`) under `request.run:{root}:start:{revision}`.
+- **Lost-launch sweep** `worker_runtime/relaunch.py`, called each scheduler tick: once per request state, never while paused, never for a request that only waits for an approval. Audited `request.relaunched`.
+- **Revision-bound reviews**: when reviewed work is edited or redone, its reviews go back to `todo` with the verdict cleared (`review.reset`).
+- Tests: `services/api/tests/test_founder_execution_bridge.py` (the six acceptance tests below, plus edge cases).
 
 ## Goal
 

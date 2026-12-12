@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import time
+import uuid
 
 from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -485,9 +486,11 @@ def _plan_out(db: Session, root_id: int, changes: dict | None = None) -> schemas
     except OrchestratorError as e:
         raise HTTPException(404, str(e))
     from .orchestrator import PLAN_EDITABLE
+    orch = _orchestrator(db)
     return schemas.PlanOut(root_id=root.id, status=root.status, steps=steps, changes=changes,
                            editable=root.status in PLAN_EDITABLE and bool(steps),
-                           running_now=_running_now(db, root.id))
+                           running_now=_running_now(db, root.id),
+                           plan_revision=orch.plan_revision(root.id), plan_digest=orch.plan_digest(steps))
 
 
 @app.get("/tasks/{task_id}/plan", response_model=schemas.PlanOut)
@@ -520,15 +523,21 @@ def edit_plan(task_id: int, body: schemas.PlanIn, db: Session = Depends(get_db),
 
 
 @app.post("/tasks/{task_id}/start", response_model=schemas.TaskDetail)
-def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+def start_task(task_id: int, body: schemas.StartIn, db: Session = Depends(get_db),
                actor: str = Depends(require_founder)):
-    """Founder reviewed the plan: the request starts running."""
+    """Founder reviewed the plan: the request starts running. Bound to the plan revision the founder saw
+    (409 if it changed); takes the same request lock as the plan editor, so no edit lands in between."""
+    lock, owner = _request_lock(db), f"api:plan-start:{actor}:{uuid.uuid4().hex[:8]}"  # unique: two Starts never share it
+    if not lock.acquire(task_id, owner, PLAN_EDIT_LOCK_S):
+        raise HTTPException(409, "the plan is being edited or a step is running; reload and try again")
     try:
-        root = _orchestrator(db).start(task_id, actor=actor, note=body.note)
+        root = _orchestrator(db).start(task_id, actor=actor, note=body.note, plan_revision=body.plan_revision)
     except ConflictError as e:
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
         raise HTTPException(404, str(e))
+    finally:
+        lock.release(task_id, owner)
     db.refresh(root)
     return _task_detail(db, root)
 

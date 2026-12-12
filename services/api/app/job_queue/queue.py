@@ -73,6 +73,26 @@ def schema_problem(bind) -> str | None:
 _NO_LEASE = {"lease_token": None, "lease_owner": None, "lease_expires_at": None, "leased_at": None}
 
 
+def enqueue_in_session(session: Session, spec: JobSpec, now: datetime | None = None) -> None:
+    """Add a job inside the caller's open transaction, so it commits (or rolls back) together with the
+    caller's own changes: e.g. the founder's Start and the run it queues. Same idempotency rule as
+    `SqlJobQueue.enqueue`: an existing key is left as it is. The caller commits."""
+    if not spec.kind or not spec.idempotency_key:
+        raise ValueError("kind and idempotency_key are required")
+    if spec.max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    now = now or datetime.now(timezone.utc)
+    values = dict(kind=spec.kind, idempotency_key=spec.idempotency_key, payload=dict(spec.payload),
+                  state=JobState.QUEUED.value, due_at=to_utc(spec.due_at) or now, attempts=0,
+                  max_attempts=spec.max_attempts, created_at=now, updated_at=now)
+    dialect = session.get_bind().dialect.name
+    if dialect in ("postgresql", "sqlite"):
+        ins = (postgresql if dialect == "postgresql" else sqlite).insert(JobRow).values(**values)
+        session.execute(ins.on_conflict_do_nothing(index_elements=["idempotency_key"]))
+    elif session.scalar(select(JobRow.id).where(JobRow.idempotency_key == spec.idempotency_key)) is None:  # pragma: no cover
+        session.add(JobRow(**values))
+
+
 class SqlJobQueue:
     """`JobQueue` backed by the `jobs` table. Built for PostgreSQL; also runs on SQLite for unit tests
     (there SKIP LOCKED does not exist, so concurrent claims rely on the conditional update alone)."""

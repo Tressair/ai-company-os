@@ -140,6 +140,8 @@ class PlanOut(BaseModel):
     running_now: bool
     steps: list[PlanStepOut]
     changes: dict | None = None
+    plan_revision: int = 1   # Start must send this back; a changed plan gets a new revision
+    plan_digest: str = ""    # sha256 of exactly what is shown and approved
 
 
 class DecisionIn(BaseModel):
@@ -149,6 +151,13 @@ class DecisionIn(BaseModel):
 
 class AcceptIn(BaseModel):
     note: str = Field(default="", max_length=2000)
+
+
+class StartIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+    # The plan revision the founder reviewed. A different current revision -> 409, nothing starts.
+    # Optional for one release (older clients); a Start without it is audited as plan.started_unbound.
+    plan_revision: int | None = Field(default=None, ge=1)
 
 
 class ResumeIn(BaseModel):
