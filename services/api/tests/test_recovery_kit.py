@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import zipfile
 from pathlib import Path, PureWindowsPath
 
@@ -128,3 +129,25 @@ def test_snapshot_streams_members_and_detects_modified_content(monkeypatch):
         archive.writestr("manifest-sha256.json", json.dumps(manifest))
     with pytest.raises(ValueError, match="Snapshot member digest mismatch"):
         snapshot.verify_zip(stream.getvalue(), manifest)
+
+
+probe = load("test_signed_out_backup_dependencies")
+
+
+def test_signed_out_probe_finds_the_offsite_folder_from_env_and_reads_the_newest_copy(tmp_path, monkeypatch):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    env = tmp_path / ".env"
+    env.write_text(f'OFFSITE_KEY=not-read\nOFFSITE_DIR="{drive}"\n', encoding="utf-8")
+    monkeypatch.delenv("OFFSITE_DIR", raising=False)
+    assert probe.offsite_dir(env) == drive
+    assert probe.offsite_dir(tmp_path / "missing.env") is None
+    assert not probe.drive_readable(None) and not probe.drive_readable(drive)
+    (drive / "aico_1.dump.enc").write_bytes(b"AICOENC1" + b"\0" * 20)
+    assert probe.drive_readable(drive)
+    (drive / "aico_2.dump.enc").write_bytes(b"NOTMAGIC")
+    later = (drive / "aico_1.dump.enc").stat().st_mtime + 10
+    os.utime(drive / "aico_2.dump.enc", (later, later))
+    assert not probe.drive_readable(drive)  # only the newest copy counts
+    monkeypatch.setenv("OFFSITE_DIR", str(tmp_path / "other"))
+    assert probe.offsite_dir(env) == tmp_path / "other"
