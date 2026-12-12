@@ -58,6 +58,27 @@ def _isolated_settings(monkeypatch, tmp_path):
     embeddings.set_embedder(None)
 
 
+_checked_servers: dict[str, str] = {}
+
+
+def _shared_server(eng) -> str:
+    """Tests may only use a disposable PostgreSQL server: one that holds nothing but test databases.
+    2026-12-12: a test run against a throwaway database on the live server made the live PostgreSQL stop
+    answering for 18 minutes (the watchdog restarted it). A database name with "test" in it is not enough;
+    the whole server must be a test server (GitHub CI's, or a container started just for the tests)."""
+    key = f"{eng.url.host}:{eng.url.port}"
+    if key not in _checked_servers:
+        with eng.connect() as conn:
+            others = [r[0] for r in conn.exec_driver_sql(
+                "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' "
+                "AND strpos(lower(datname), 'test') = 0 ORDER BY datname")]
+        _checked_servers[key] = "" if not others else (
+            f"refusing to run tests on PostgreSQL server {key}: it also holds {', '.join(others)}, so it is not "
+            "a disposable test server (production is never a test environment). Use GitHub CI's postgres-tests, "
+            "or a container started only for the tests.")
+    return _checked_servers[key]
+
+
 @pytest.fixture()
 def engine(tmp_path):
     url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
@@ -69,6 +90,10 @@ def engine(tmp_path):
         # Safety: the suite drops every table, so never run it against a real database.
         raise RuntimeError(f"refusing to run tests on database {eng.url.database!r}: name must contain 'test'")
     if eng.dialect.name == "postgresql":
+        problem = _shared_server(eng)
+        if problem:
+            eng.dispose()
+            raise RuntimeError(problem)
         with eng.begin() as conn:
             conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
     Base.metadata.drop_all(eng)
