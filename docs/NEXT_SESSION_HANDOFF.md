@@ -55,6 +55,40 @@ here" below where the two differ. Check the live state again before you report s
   said it starts there on Saturday 05:00. Check that thread before starting the same work from this account, so it
   isn't done twice.
 
+### Gaps found (2026-12-12 ~01:50, checked on the live PC and `main`)
+What AI Company OS still lacks. Founder-gated items are marked; the rest is repo work any session can pick up.
+
+**Backups**
+- The weekly encrypted snapshot (`infra/project_snapshot.py`), the recovery script (`infra/recover_encrypted_backup.py`),
+  its test and `infra/RECOVERY-KIT.md` run on the PC but are not in the repository, so CI never tests them and a
+  rebuilt PC would not have them. Add them (no secrets, no paths) in a PR.
+- Only one restore test has ever run (2026-12-08). The watchdog queues the next one after 30 days; nothing tests the
+  encrypted snapshot restore on a schedule.
+- The off-site copy is made by the watchdog after each backup, not by the backup task: 4 catch-up uploads in 3 days.
+  It works, but a backup can sit without an off-site copy for up to ~3 hours.
+- The one-time "December 12 backup checkpoint" task (05:12) has not run yet. Check its result after 05:12.
+
+**Schedules**
+- Every schedule needs the PC awake. It was off or asleep at 07:30 on 9–11 December, so the daily report missed three
+  days. `daily-report` now catches up once (`run_once`); confirm today's 07:30 run. There is no wake timer or power
+  setting that keeps the PC on (founder's call: change power settings, or accept catch-up runs).
+- `shopify-refresh` and `n8n-refresh` still use `skip`, which is right for hourly refreshes.
+
+**Tests**
+- The dashboard (`apps/web`) has one test file (the prototype). No page or component tests and no dashboard test job in CI.
+- No end-to-end test runs the scheduler, worker and a real schedule together after a restart (only unit tests and the
+  M5 restart acceptance test).
+
+**Docs**
+- This handoff still carries the superseded 2026-12-08 "Start here" and long checkpoint history below. Trim it to the
+  current state and move the history to `docs/CHANGELOG.md`.
+- The backup and off-site setup is only in local notes (see the Backups item above).
+
+**Live state**
+- The live PC folder is on the branch of PR #102 (research notes), not on `main`. Its services run that code. Merge
+  or switch back to `main` before the next restart.
+- 7.4 (n8n live) and the n8n workflow rework are still open (see the sections above; both founder-gated).
+
 ## Start here (2026-12-08 ~12:00 Europe/Rome, superseded where the 2026-12-11 section differs)
 
 This section is complete on its own: a new chat can resume from it without asking the founder again. The older
