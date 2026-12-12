@@ -71,7 +71,7 @@ def _shared_server(eng) -> str:
         with eng.connect() as conn:
             others = [r[0] for r in conn.exec_driver_sql(
                 "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' "
-                "AND datname NOT ILIKE '%test%' ORDER BY datname")]
+                "AND strpos(lower(datname), 'test') = 0 ORDER BY datname")]
         _checked_servers[key] = "" if not others else (
             f"refusing to run tests on PostgreSQL server {key}: it also holds {', '.join(others)}, so it is not "
             "a disposable test server (production is never a test environment). Use GitHub CI's postgres-tests, "
