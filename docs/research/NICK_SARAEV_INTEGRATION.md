@@ -137,5 +137,6 @@ for workflows (n8n stays the integration layer). Cold-email material is referenc
 
 ## Next checkpoint
 
-When the Bridge's A-E are merged, the founder picks which of B1-B6 go next (recommendation: B1 + B3 + B4,
-because they cut founder review time and make results countable). Nothing here starts before that.
+**Founder decision 2026-12-12:** after the Bridge's A-E are merged, B1 (waiting-on-founder list), B3 (binary
+pre-founder checks) and B4 (outcome line in the final report) come next. B2, B5 and B6 wait for a later pick.
+Nothing here starts before A-E are merged.
