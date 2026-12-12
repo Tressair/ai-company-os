@@ -39,15 +39,21 @@ here" below where the two differ. Check the live state again before you report s
 ### Open for the founder
 - Weekly lessons: done. The founder approved both week-50 proposals (Engineering, Research) on 2026-12-11; they are in `Lessons-Learned/`.
 - 7.4: whether to add `n8n` to `LIVE_PROVIDERS` and allow any workflow.
-- The old Claude project on the first account (19 threads) can't be read from this account: Claude in Chrome and the
-  claude.ai page share one sign-in. Checked against the recovered project chat (messages 2–137), the local session logs
-  and `main`: every thread's work is merged or done, except the n8n rework below. Nothing else is missing.
+- The old Claude project on the first account: all 19 threads and the project chat (to message 137) were read on
+  2026-12-11. Every thread's work is merged or done, except the n8n rework below. The agents' fine-grained GitHub token
+  (thread "Plan remaining work") is set on the PC.
 
 ### n8n workflow rework (founder, 2026-12-08)
 - The founder asked for the TRESSAIR n8n workflows to be improved and reprogrammed, starting Saturday 12 December after
   the 05:00 usage reset. The audit plan found: about a third invisible to the agents, half still naming a retired
   product, and some webhooks that anyone with the address can trigger. Six workflows were archived on 2026-12-11 with
   backups first. The rest of the rework has not started. Publishing any workflow still waits for the founder.
+- The plan's "new things to build": one product profile that every workflow reads (no product name inside a workflow),
+  a daily retired-words check, run reports from n8n to the dashboard, a Workflow QA agent, and a rebuilt WhatsApp
+  support flow for the current product.
+- The thread that owns this ("Improve the 35 TRESSAIR n8n workflows") is in the old project on the first account and
+  said it starts there on Saturday 05:00. Check that thread before starting the same work from this account, so it
+  isn't done twice.
 
 ## Start here (2026-12-08 ~12:00 Europe/Rome, superseded where the 2026-12-11 section differs)
 
