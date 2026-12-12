@@ -93,7 +93,7 @@ def test_fresh_database_upgrades_to_head(db_url):
         indexes = {tuple(i["column_names"]) for i in inspect(engine).get_indexes("jobs") if i.get("unique")}
         assert ("idempotency_key",) in uniques | indexes
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0010"
         _queue_round_trip(engine)
     finally:
         engine.dispose()

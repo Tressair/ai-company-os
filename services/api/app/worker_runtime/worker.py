@@ -231,6 +231,16 @@ class Worker:
                 l, f"request {root_id} is being run by another worker", retryable=True,
                 retry_in_seconds=self.cfg.busy_retry_s))
 
+        stale = self._superseded(job.payload, root_id)
+        if stale:
+            # The job was bound to a plan revision / approval that no longer holds (the plan was edited
+            # or the decision is gone): run nothing; the founder's next Start brings its own job.
+            self._audit("job.superseded", f"task:{root_id}", {"job": job.id, "reason": stale})
+            report = self._finish(lease, "completed", lambda l: self.queue.complete(
+                l, {"outcome": "superseded", "reason": stale}))
+            self.root_lock.release(root_id, owner)
+            return report
+
         def renew_lock() -> bool:
             # also tell the health check this worker is alive: a long step (Claude Code may take 15 min)
             # must not look like a dead worker
@@ -284,6 +294,33 @@ class Worker:
         finally:
             db.close()
         return self._finish(lease, "completed", lambda l: self.queue.complete(l, result))
+
+    def _superseded(self, payload: dict, root_id: int) -> str:
+        """Bridge: a job that carries `plan_revision` (and `approval_id`) runs only if the request is still
+        on that revision and the approval is still an approved plan.start for it. '' = fine to run."""
+        if "plan_revision" not in payload:
+            return ""
+        from ..models import Approval, Task
+        db = self.sessions()
+        try:
+            root = db.get(Task, root_id)
+            if root is None:
+                return ""  # the run reports not_found itself
+            if (root.plan_revision or 1) != payload["plan_revision"]:
+                return f"plan is at revision {root.plan_revision}, job was for {payload['plan_revision']}"
+            if "approval_id" in payload:
+                a = db.get(Approval, payload["approval_id"])
+                if (a is None or a.task_id != root_id or a.action_type != "plan.start" or a.status != "approved"
+                        or (a.details or {}).get("plan_revision") != payload["plan_revision"]):
+                    why = "the approval this job runs under is gone or no longer approved"
+                    # never left in progress with nothing running: back to plan review for a fresh Start
+                    from ..orchestrator import Orchestrator
+                    Orchestrator(db, launcher=lambda *_a, **_k: None).require_reauthorization(root, why)
+                    db.commit()
+                    return why
+            return ""
+        finally:
+            db.close()
 
     # ---------- results ----------
     def _report(self, keeper: LeaseKeeper, out: oa.RunOutcome) -> JobReport:

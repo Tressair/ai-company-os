@@ -28,6 +28,11 @@ def _isolated_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "skills_dir", tmp_path / "skills")  # never the founder's installed skills
     monkeypatch.setattr(settings, "embeddings_enabled", False)  # never load the real model in tests
     monkeypatch.setattr(settings, "background_runs", False)  # requests run inline, so tests see results at once
+    # The worker and scheduler entry points wait for the app's own database (app.db.engine, from .env) before
+    # anything else. Tests must never contact it (on the PC that is the live PostgreSQL): answer at once.
+    # test_wait_for_database.py imports the real function directly, so it still tests it.
+    import app.db
+    monkeypatch.setattr(app.db, "wait_for_database", lambda *args, **kwargs: True)
     monkeypatch.setattr(settings, "model_mode", "mock")  # MODEL_MODE=live in .env must never reach a test
     # never the real backups folder; one fresh backup, so /ops health is not about backups unless a test says so
     backup_dir = tmp_path / "backups"

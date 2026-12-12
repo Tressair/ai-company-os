@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { useLiveData } from "@/lib/live";
 import type { Agent, AuditEvent, Plan, PlanStep } from "@/lib/types";
 import { Button, Card, ErrorNote, StatusBadge, cx, inputCls, useAction } from "@/components/ui";
@@ -91,7 +91,14 @@ export function PlanEditor({ rootId, onChanged }: { rootId: number; onChanged?: 
   }
   function start() {
     act.run(async () => {
-      await api(`/tasks/${rootId}/start`, { method: "POST", json: { note } });
+      // Start approves the revision shown here. If the plan changed meanwhile the API says 409: reload
+      // it so the founder reviews the new version, and show why nothing started.
+      try {
+        await api(`/tasks/${rootId}/start`, { method: "POST", json: { note, plan_revision: p?.plan_revision } });
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) plan.refresh();
+        throw e;
+      }
       setNote("");
       plan.refresh();
       onChanged?.();

@@ -158,11 +158,16 @@ def test_hung_step_raises_job_held_too_long_while_lease_and_worker_stay_fresh(db
     runner.start()
     try:
         assert entered.wait(20), "the step never started"
-        start = q.renewals
         before_limit = after_limit = None
         for n in range(1, LIMIT // 50 + 2):  # 50 s at a time (inside the 300 s lease), past the limit
+            renewed = q.renewals
             clock.advance(50)
-            assert wait_for(lambda: q.renewals, start + n), "the lease thread stopped renewing"
+            # Wait for one full beat *after* the clock moved: the lease renewed again and the worker's
+            # liveness stamped with the new time. The thread beats every 5 ms, so a plain renewal count
+            # runs far ahead of the loop; on a busy PC a beat can fail ("database is locked") and the
+            # check then saw a liveness stamp from several advances ago (2026-12-12: worker.stale 500 s).
+            assert wait_for(lambda: q.renewals, renewed + 1), "the lease thread stopped renewing"
+            assert wait_for(lambda: int(hb.last.get("w1") == clock()), 1), "the worker stopped reporting alive"
             report = evaluate(q.stats(), hb.last, clock(), paused=False)
             if n * 50 == LIMIT - 100:  # 43 min 20 s in
                 before_limit = report

@@ -26,10 +26,10 @@ def test_review_plan_waits_for_start(client, db):
     assert [s["key"] for s in plan["steps"]] == ["research", "build", "qa"]
     assert not any(s["locked"] for s in plan["steps"])
 
-    started = client.post(f"/tasks/{root['id']}/start", json={"note": "looks good"})
+    started = client.post(f"/tasks/{root['id']}/start", json={"note": "looks good", "plan_revision": 1})
     assert started.status_code == 200 and started.json()["status"] == "review"
     assert len(_audit(db, "plan.started")) == 1
-    assert client.post(f"/tasks/{root['id']}/start", json={}).status_code == 409  # only once
+    assert client.post(f"/tasks/{root['id']}/start", json={"plan_revision": 1}).status_code == 409  # only once
 
 
 def test_without_review_plan_the_request_runs_at_once(client):
@@ -57,7 +57,7 @@ def test_edit_before_start_changes_adds_and_removes_steps(client, db):
     edits = _audit(db, "plan.edited")
     assert len(edits) == 1 and edits[0].details["removed"] == ["build", "qa"] and edits[0].details["note"] == "smaller plan"
 
-    done = client.post(f"/tasks/{root['id']}/start", json={}).json()
+    done = client.post(f"/tasks/{root['id']}/start", json={"plan_revision": out["plan_revision"]}).json()
     assert done["status"] == "review"
     assert {t["step_key"]: t["status"] for t in done["subtasks"]} == {"research": "done", "write": "done", "check": "done"}
 
@@ -86,10 +86,14 @@ def test_started_finished_and_gated_steps_are_locked(client, db):
     r = client.put(f"/tasks/{root['id']}/plan", json={"steps": renamed})
     assert r.status_code == 409 and "cannot be changed" in r.json()["detail"]
 
-    # adding a step after the gated one is fine; it runs once the founder approves the deploy
+    # adding a step after the gated one is fine, but the running request now needs a fresh Start of the
+    # new revision before anything more runs; then the new step runs once the founder approves the deploy
     steps.append({"key": "announce", "agent": "strategy", "title": "Write the announcement", "description": "",
                   "depends_on": ["release"], "kind": "work", "reviews": None})
-    assert client.put(f"/tasks/{root['id']}/plan", json={"steps": steps}).status_code == 200
+    edited = client.put(f"/tasks/{root['id']}/plan", json={"steps": steps})
+    assert edited.status_code == 200 and edited.json()["status"] == "plan_review"
+    assert _audit(db, "plan.reapproval_required")[0].details == {"was": "in_progress", "plan_revision": 2}
+    assert client.post(f"/tasks/{root['id']}/start", json={"plan_revision": 2}).status_code == 200
     approval = client.get("/approvals").json()[0]
     client.post(f"/approvals/{approval['id']}/decision", json={"decision": "approve"})
     detail = client.get(f"/tasks/{root['id']}").json()
@@ -154,7 +158,7 @@ def test_no_edit_while_a_step_is_running(client, monkeypatch):
 
 def test_plan_endpoints_need_sign_in_and_unknown_request_is_404(client):
     assert client.get("/tasks/99999/plan").status_code == 404
-    assert client.post("/tasks/99999/start", json={}).status_code == 404
+    assert client.post("/tasks/99999/start", json={"plan_revision": 1}).status_code == 404
     assert client.get("/tasks/1/plan", headers={"Authorization": ""}).status_code == 401
 
 

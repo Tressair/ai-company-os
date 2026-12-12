@@ -21,7 +21,7 @@ from .. import gitflow, testrunner
 from ..audit import redact
 from ..config import settings
 from . import prompts
-from .base import AdapterError, NotConfigured
+from .base import AdapterError, NotConfigured, UsageLimitReached
 
 ALLOWED_TOOLS = "Read,Edit,Write,Glob,Grep"
 STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "N8N_API_KEY", "DATABASE_URL",
@@ -75,6 +75,18 @@ def files_section(root: Path, paths: list[str]) -> str:
         cut = "" if len(shown) == len(text) else f"\n… ({len(text) - len(shown)} more characters not shown)"
         parts.append(f"\n### {rel}\n```\n{shown}\n```{cut}")
     return "\n".join(parts)
+
+
+_USAGE_LIMIT = ("hit your", "usage limit", "out of usage credits", "limit reached", "limit · resets")
+
+
+def usage_limit_check(text: str) -> None:
+    """Claude's subscription usage limit (e.g. "You've hit your 5-hour limit · resets 6:30am"): the run
+    stops at once and is not retried; the founder resumes the request after the reset."""
+    low = text.lower()
+    if any(s in low for s in _USAGE_LIMIT):
+        raise UsageLimitReached(f"Claude usage limit reached: {text.strip()[:200]}. Resume the request "
+                                "after the limit resets.")
 
 
 def clean_env(environ) -> dict:
@@ -174,6 +186,7 @@ class ClaudeCodeRunner:
         try:
             out = json.loads(proc.stdout)
         except (TypeError, json.JSONDecodeError):
+            usage_limit_check(proc.stderr or proc.stdout or "")
             raise AdapterError(f"Claude Code exit {proc.returncode}: {(proc.stderr or proc.stdout or '')[:300]}") \
                 from None
         u = out.get("usage") or {}
@@ -186,6 +199,7 @@ class ClaudeCodeRunner:
         self.meter.record(agent["key"], self.name, agent.get("model_id") or "local", usage, cost=0.0,
                           note=f"subscription; list-price equivalent ${float(out.get('total_cost_usd') or 0):.4f}")
         if proc.returncode != 0 or out.get("is_error"):
+            usage_limit_check(str(out.get("result", "")))
             raise AdapterError(f"Claude Code reported an error: {str(out.get('result', ''))[:300]}")
         result = str(out.get("result", "")).strip()
         changed = changed_files(before, snapshot(cwd))
