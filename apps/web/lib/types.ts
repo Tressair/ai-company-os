@@ -398,6 +398,8 @@ export interface Plan {
   running_now: boolean;
   steps: PlanStep[];
   changes: { added: string[]; removed: string[]; changed: string[] } | null;
+  plan_revision: number;
+  plan_digest: string;
 }
 
 export interface ModelUsageRow {

@@ -140,6 +140,8 @@ class PlanOut(BaseModel):
     running_now: bool
     steps: list[PlanStepOut]
     changes: dict | None = None
+    plan_revision: int = 1
+    plan_digest: str = ""
 
 
 class DecisionIn(BaseModel):
@@ -149,6 +151,7 @@ class DecisionIn(BaseModel):
 
 class AcceptIn(BaseModel):
     note: str = Field(default="", max_length=2000)
+    plan_revision: int | None = Field(default=None, ge=1)  # the revision the founder reviewed
 
 
 class ResumeIn(BaseModel):

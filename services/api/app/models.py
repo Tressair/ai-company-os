@@ -72,6 +72,7 @@ class Task(Base):
     depends_on: Mapped[list] = mapped_column(JSON, default=list)
     action: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    plan_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # root only: founder edits + 1
     result_summary: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -160,6 +161,8 @@ class Approval(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Set for decisions that may be recorded only once, e.g. "plan.start:{root}:{revision}".
+    dedupe_key: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True)
 
     task: Mapped[Task] = relationship(Task)
 
