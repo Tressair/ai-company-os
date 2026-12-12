@@ -1,6 +1,12 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public body?: unknown) {
+  status: number;
+  body?: unknown;
+
+  // Plain fields, not constructor parameter properties, so Node can run the tests by stripping types only.
+  constructor(status: number, message: string, body?: unknown) {
     super(message);
+    this.status = status;
+    this.body = body;
   }
 }
 
