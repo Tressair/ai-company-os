@@ -151,3 +151,90 @@ def test_signed_out_probe_finds_the_offsite_folder_from_env_and_reads_the_newest
     assert not probe.drive_readable(drive)  # only the newest copy counts
     monkeypatch.setenv("OFFSITE_DIR", str(tmp_path / "other"))
     assert probe.offsite_dir(env) == tmp_path / "other"
+
+
+def snapshot_sandbox(tmp_path, monkeypatch):
+    """A tiny home folder and git repository for build_zip (the real one reads ~/.claude and the live checkout)."""
+    import subprocess
+
+    home, root = tmp_path / "home", tmp_path / "repo"
+    history = home / ".claude" / "projects" / "proj-x"
+    history.mkdir(parents=True)
+    (history / "session.jsonl").write_bytes(b'{"a": 1}\n' * 5000)
+    (root / "infra").mkdir(parents=True)
+    (root / "infra" / "tool.py").write_text("print('hi')\n", encoding="utf-8")
+    for args in (["init", "-q"], ["add", "."],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(snapshot, "ROOT", root)
+    monkeypatch.setattr(snapshot, "PROJECT_PREFIXES", ("proj-x",))
+    monkeypatch.setattr(snapshot, "trusted_file", lambda path: True)  # Windows-only attribute check
+
+
+def test_build_zip_streams_files_and_bundle_and_verifies(tmp_path, monkeypatch):
+    snapshot_sandbox(tmp_path, monkeypatch)
+    plain, manifest = snapshot.build_zip()
+    assert isinstance(plain, memoryview) and plain.readonly  # no copy of the archive
+    data = bytes(plain)
+    plain.release()
+    snapshot.verify_zip(data, manifest)
+    assert "claude/projects/proj-x/session.jsonl" in manifest
+    assert "project/infra/tool.py" in manifest
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.read("project/repository.bundle").startswith(b"# v")  # a git bundle header
+        member = archive.read("claude/projects/proj-x/session.jsonl")
+    assert hashlib.sha256(member).hexdigest() == manifest["claude/projects/proj-x/session.jsonl"]
+    key = offsite.make_key()
+    name = "aico-project-claude-20261212-120000-abcd1234.zip.enc"
+    assert recovery.recover(offsite.encrypt(data, key, name), name, key) == data
+
+
+def test_build_zip_enforces_the_input_limit_while_streaming(tmp_path, monkeypatch):
+    snapshot_sandbox(tmp_path, monkeypatch)
+    monkeypatch.setattr(snapshot, "MAX_INPUT_BYTES", 30_000)  # the history file alone is 45,000 bytes
+    with pytest.raises(ValueError, match="input limit"):
+        snapshot.build_zip()
+
+
+def test_offsite_format_unchanged_both_ways():
+    """encrypt/decrypt now write into one buffer; files made the old way must still read, and vice versa."""
+    import base64
+    import os
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    name, data = "aico_2026-12-01_030000.dump.enc", os.urandom(4096)
+    raw = base64.urlsafe_b64decode(KEY)
+    nonce = os.urandom(12)
+    old_style = offsite.MAGIC + nonce + AESGCM(raw).encrypt(nonce, data, offsite.MAGIC + name.encode())
+    assert offsite.decrypt(old_style, KEY, name) == data
+    new_style = offsite.encrypt(data, KEY, name)
+    assert AESGCM(raw).decrypt(bytes(new_style[8:20]), bytes(new_style[20:]), offsite.MAGIC + name.encode()) == data
+    assert len(new_style) == len(old_style)
+
+
+def test_a_stalled_git_bundle_is_killed_at_the_deadline(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import time
+
+    snapshot_sandbox(tmp_path, monkeypatch)
+    real_popen = subprocess.Popen
+    stalled = []
+
+    def popen(cmd, *args, **kwargs):
+        if "bundle" in cmd:  # writes a little, then hangs like a stuck git
+            cmd = [sys.executable, "-c", "import sys, time; sys.stdout.write('x'); sys.stdout.flush(); time.sleep(60)"]
+            process = real_popen(cmd, *args, **kwargs)
+            stalled.append(process)
+            return process
+        return real_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(snapshot.subprocess, "Popen", popen)
+    monkeypatch.setattr(snapshot, "GIT_TIMEOUT_S", 1)
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        snapshot.build_zip()
+    assert time.monotonic() - started < 30
+    assert stalled and stalled[0].poll() is not None  # killed and reaped
