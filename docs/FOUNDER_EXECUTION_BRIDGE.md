@@ -69,3 +69,11 @@ Nothing the founder hasn't approved runs or spends, and an approval is valid onl
 - Whether the PR #94 prototype page becomes the front end for this, or stays a demo.
 
 Merging and deploying stay founder decisions. Nothing here changes live workflows, the store, or spend caps.
+
+## Research input (2026-12-12, after A-E)
+
+The founder's Nick Saraev research (see `docs/research/NICK_SARAEV_INTEGRATION.md`, "Bridge additions") suggests
+a next slice once A-E are merged: one "waiting on founder" list (B1), phone notification for it (B2), binary
+pre-founder checks in the QA step (B3), an outcome line in the final report (B4), quick capture from the phone
+(B5) and transcript-to-plan input (B6). None of these change A-E or their acceptance tests; the founder picks
+which go next.
