@@ -57,6 +57,8 @@ unchanged. These are the next slice, each small:
   waiting, done. We have most of these (`plan_review`, `in_progress`, `review`); what is missing is one clear
   list of *everything waiting on the founder* (plans, approvals, escalations, finished reports) so they can
   batch-review two or three times a day instead of watching runs.
+  *API built (read only): `GET /founder/waiting` in `services/api/app/founder_queue.py`. The dashboard
+  page and phone badge follow after the Bridge PR lands, since it also edits the dashboard types.*
 - **B2. Phone push when something waits on the founder.** The research is clear that founder review speed is
   the bottleneck. The phone app exists; it needs a notification when B1's list grows. Must stay tailnet-only;
   no third-party push service without the founder's yes (cost/approval rule).
