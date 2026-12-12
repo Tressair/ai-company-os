@@ -1,5 +1,5 @@
 from ..config import settings
-from .base import AdapterError, BudgetExceeded, ModelAdapter, ModelRefusal, NonRetryableError, NotConfigured
+from .base import AdapterError, BudgetExceeded, ModelAdapter, ModelRefusal, NonRetryableError, NotConfigured, UsageLimitReached
 from .claude_code import ClaudeCodeRunner
 from .live import AnthropicAdapter, OpenAIAdapter
 from .mock import MockAdapter
@@ -55,5 +55,5 @@ def get_adapter(meter=None) -> ModelAdapter:
 
 __all__ = [
     "AdapterError", "AnthropicAdapter", "BudgetExceeded", "ClaudeCodeRunner", "MockAdapter", "ModelAdapter",
-    "ModelRefusal", "N8nRunner", "NonRetryableError", "NotConfigured", "OpenAIAdapter", "RoutedAdapter", "get_adapter",
+    "ModelRefusal", "N8nRunner", "NonRetryableError", "NotConfigured", "OpenAIAdapter", "RoutedAdapter", "UsageLimitReached", "get_adapter",
 ]

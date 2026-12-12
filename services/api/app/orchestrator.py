@@ -5,10 +5,12 @@ Everything goes through the database (tasks, messages, approvals, audit_log), so
 person can see the full history. Phase 1 runs synchronously; Phase 2 moves this into a
 LangGraph graph with checkpoints behind the same public methods.
 """
+import hashlib
 import json
 from datetime import timedelta
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import brain, control, knowledge, policy, routing
@@ -95,6 +97,29 @@ def _live_providers() -> set[str] | None:
     return settings.live_provider_set() if settings.model_mode == "live" else None
 
 
+def run_blocker(db: Session, root: Task, review_plan: bool) -> str:
+    """Why this request may not run now ('' = it may). A run needs an approved plan.start for the
+    current plan revision: from the founder's Start, or for a request sent without plan review, from
+    the request itself. A review-plan request may only be planned before that. Requests from before
+    these approvals existed keep running at revision 1 (see below)."""
+    rev = root.plan_revision or 1
+    starts = list(db.scalars(select(Approval).where(Approval.task_id == root.id,
+                                                    Approval.action_type == "plan.start")))
+    if any(a.status == "approved" and (a.details or {}).get("plan_revision") == rev for a in starts):
+        return ""
+    if not starts and rev == 1:
+        # Rows from before migration 0010 have no plan.start approval: a no-review request ran on its
+        # submit, a reviewed one on the founder's Start, which was only audited (plan.started) then.
+        if not review_plan:
+            return ""
+        if db.scalar(select(AuditLog.id).where(AuditLog.action == "plan.started",
+                                               AuditLog.target == f"task:{root.id}").limit(1)):
+            return ""
+    if review_plan:
+        return "" if root.status == "todo" else f"revision {rev} was not started by the founder"
+    return f"no founder approval for revision {rev}"
+
+
 class Orchestrator:
     def __init__(self, db: Session, adapter: ModelAdapter | None = None, launcher=None):
         """`launcher(root_id)` runs a request after submit / approve / resume / unpause. Default: run it
@@ -161,6 +186,13 @@ class Orchestrator:
                   payload={"review_plan": True} if review_plan else None)
         record(self.db, actor, "request.submitted", f"task:{root.id}",
                {"project": project.key, **({"review_plan": True} if review_plan else {})})
+        if not review_plan:
+            # Single approval pathway: a request the founder sends without plan review is itself the
+            # founder's go for revision 1. It is recorded like a Start, so every run checks the same thing.
+            self.db.add(Approval(task_id=root.id, requested_by=actor, action_type="plan.start", status="approved",
+                                 risk="low", decided_by=actor, decided_at=utcnow(), expires_at=utcnow(),
+                                 details={"plan_revision": 1, "source": "founder_request"},
+                                 dedupe_key=f"plan.start:{root.id}:1"))
         self.db.commit()
         self._launch(root.id)
         return root
@@ -303,6 +335,16 @@ class Orchestrator:
             if t.status in ("failed", "in_progress") or t.step_key in redo:
                 t.status, t.attempts = "todo", 0
                 retried.append(t.id)
+        # Bridge E: work that runs again is a new version, so a review that passed the old version does
+        # not count for it. Such a review runs again (its old verdict stays in the log as superseded).
+        redone = {t.step_key for t in children if t.step_key in redo and t.kind != "review"}
+        for other in children:
+            if other.kind == "review" and other.reviews_key in redone and other.status == "done":
+                record(self.db, actor, "review.superseded", f"task:{other.id}",
+                       {"verdict": other.result_summary[:20], "reviewed": other.reviews_key,
+                        "again_as": other.step_key, "reason": "redo"})
+                other.status, other.attempts, other.result_summary = "todo", 0, ""
+                retried.append(other.id)
         root.status = "in_progress" if children else "todo"
         self._close_escalations(root, actor, f"resumed. {note}".strip())
         self._msg(root, actor, "instruction", f"Resumed by founder. {note}".strip(), to_agent="director")
@@ -363,6 +405,23 @@ class Orchestrator:
 
     # ---------- the loop ----------
     # ---------- plan editing (founder) ----------
+    @staticmethod
+    def plan_digest(steps: list[dict], scope: dict | None = None) -> str:
+        """sha256 of what the founder approves: the scope (business unit, per-request spending cap) and each
+        step's key, agent, kind, dependencies, reviewed step, approval gate / write target, title and
+        instructions, in plan order. Status and lock state are left out."""
+        body = [[s["key"], s["agent"], s["kind"], list(s["depends_on"] or []), s["reviews"] or None,
+                 s["action"], s["title"], s["description"]] for s in steps]
+        payload = {"scope": scope or {}, "steps": body}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+
+    def plan_scope(self, root: Task) -> dict:
+        """What else the founder approves with the steps: which business unit, and its spending cap."""
+        from .budget import get_caps
+        project = self.db.get(Project, root.project_id)
+        return {"business_unit": project.key if project else None,
+                "per_request_cap_usd": float(get_caps(self.db).get("per_request_usd", 0.0))}
+
     def plan_of(self, root_id: int) -> tuple[Task, list[dict]]:
         """The request's plan as editable steps (in dependency order), each with `locked` and why."""
         root = self.db.get(Task, root_id)
@@ -458,30 +517,112 @@ class Orchestrator:
                                  title=n["title"][:300], description=n["description"],
                                  assignee_agent_id=agent_ids[n["agent"]], depends_on=n["depends_on"],
                                  kind=n["kind"], reviews_key=n["reviews"], action=None, priority=root.priority))
+        # Same transaction as the step changes: a Start bound to the old revision can no longer pass.
+        new_revision = (root.plan_revision or 1) + 1
+        self.db.execute(update(Task).where(Task.id == root.id).values(plan_revision=Task.plan_revision + 1))
         diff = {"added": added, "removed": removed, "changed": changed}
         summary = "; ".join(f"{k}: {', '.join(v)}" for k, v in diff.items() if v)
+        was = root.status
+        if was in ("in_progress", "blocked"):
+            # The approval the request ran under was for the old plan: nothing more runs until the founder
+            # starts the new revision (steps that already ran are locked and keep their results).
+            self.db.execute(update(Task).where(Task.id == root.id).values(status="plan_review"))
+            record(self.db, actor, "plan.reapproval_required", f"task:{root.id}",
+                   {"was": was, "plan_revision": new_revision})
         self._msg(root, actor, "instruction", f"Plan edited by the founder ({summary}). {note}".strip(),
                   to_agent="director", payload={"plan_edit": diff})
-        record(self.db, actor, "plan.edited", f"task:{root.id}", {**diff, "note": note[:500]})
+        record(self.db, actor, "plan.edited", f"task:{root.id}", {**diff, "note": note[:500],
+                                                                  "plan_revision": new_revision})
         self.db.commit()
         self.db.expire_all()
-        if root.status == "in_progress":
-            self._launch(root.id)  # new or changed steps may be runnable now
         return diff
 
-    def start(self, root_id: int, actor: str = "founder", note: str = "") -> Task:
-        """Founder reviewed the plan: the request starts running."""
+    def start(self, root_id: int, plan_revision: int, actor: str = "founder", note: str = "") -> Task:
+        """Founder reviewed the plan: the request starts running.
+
+        With `plan_revision`, Start approves exactly that revision: if the plan changed since the founder
+        looked, nothing starts (ConflictError, audited as plan.start_rejected). The decision is kept as an
+        approved `plan.start` Approval holding the revision and digest; its unique dedupe key means two
+        racing Starts record one decision and launch once. Every refusal is audited as plan.start_rejected."""
         root = self.db.get(Task, root_id)
         if root is None or root.kind != "root":
             raise OrchestratorError("request not found")
+        if not isinstance(plan_revision, int) or isinstance(plan_revision, bool) or plan_revision < 1:
+            raise OrchestratorError("plan_revision is required")
+        current = root.plan_revision or 1
         if root.status != "plan_review":
-            raise ConflictError(f"request is '{root.status}', only a plan waiting for review can be started")
-        root.status = "in_progress"
-        self._msg(root, actor, "instruction", f"Plan approved by the founder. {note}".strip(), to_agent="director")
-        record(self.db, actor, "plan.started", f"task:{root.id}", {"note": note[:500]})
-        self.db.commit()
-        self._launch(root.id)
+            self._reject_start(root, actor, plan_revision, current, "not_waiting",
+                               f"request is '{root.status}', only a plan waiting for review can be started")
+        if plan_revision != current:
+            self._reject_start(root, actor, plan_revision, current, "stale")
+        _, steps = self.plan_of(root_id)
+        scope = self.plan_scope(root)
+        digest = self.plan_digest(steps, scope)
+        # Conditional: only one caller moves the request out of plan_review, and only on this revision.
+        res = self.db.execute(update(Task).where(Task.id == root.id, Task.status == "plan_review",
+                                                 Task.plan_revision == current).values(status="in_progress"))
+        if res.rowcount != 1:
+            self.db.rollback()
+            self.db.expire_all()
+            root = self.db.get(Task, root_id)
+            if root.status != "plan_review":
+                self._reject_start(root, actor, plan_revision, root.plan_revision or 1, "not_waiting",
+                                   f"request is '{root.status}', only a plan waiting for review can be started")
+            self._reject_start(root, actor, plan_revision, root.plan_revision or 1, "stale")
+        now = utcnow()
+        approval = Approval(task_id=root.id, requested_by="director", action_type="plan.start", risk="low",
+                            details={"plan_revision": current, "plan_digest": digest, "steps": len(steps),
+                                     "scope": scope},
+                            status="approved", decided_by=actor, decided_at=now, note=note[:2000],
+                            expires_at=now, dedupe_key=f"plan.start:{root.id}:{current}")
+        self.db.add(approval)
+        try:
+            self.db.flush()  # the unique dedupe key decides here if another Start won the race
+        except IntegrityError:
+            self.db.rollback()
+            self._reject_start(self.db.get(Task, root_id), actor, plan_revision, current, "already_started",
+                               "this plan revision was already started")
+        self._msg(root, actor, "instruction", f"Plan approved by the founder (revision {current}). {note}".strip(),
+                  to_agent="director")
+        details = {"note": note[:500], "plan_revision": current, "plan_digest": digest}
+        details["approval_id"] = approval.id
+        in_tx = getattr(self._launch, "enqueue_in", None)  # queue mode: the job is saved with the decision
+        if in_tx is not None:
+            in_tx(self.db, root.id, current, approval.id)
+            details["job_key"] = f"request.run:{root.id}:start:{current}"
+        record(self.db, actor, "plan.started", f"task:{root.id}", details)
+        try:
+            self.db.commit()
+        except IntegrityError:  # another Start recorded this revision first
+            self.db.rollback()
+            self._reject_start(self.db.get(Task, root_id), actor, plan_revision, current, "already_started",
+                               "this plan revision was already started")
+        self.db.expire_all()
+        root = self.db.get(Task, root_id)
+        if in_tx is None:  # thread / inline mode: run after the commit, as before
+            self._launch(root.id)
         return root
+
+    def _reject_start(self, root: Task, actor: str, asked: int, current: int, reason: str,
+                      message: str = "the plan changed since you looked; review it again") -> None:
+        record(self.db, actor, "plan.start_rejected", f"task:{root.id}",
+               {"asked_revision": asked, "plan_revision": current, "reason": reason})
+        self.db.commit()
+        raise ConflictError(message)
+
+    def require_reauthorization(self, root: Task, reason: str, actor: str = "system") -> None:
+        """A request that may not run (its approval was revoked or never given) is not left in progress
+        with nothing running: it goes back to plan review under a new revision, which the founder sees
+        and can Start again. Finished steps keep their results; nothing is retried on its own."""
+        if root.status not in ("todo", "in_progress", "blocked"):
+            return
+        was, rev = root.status, (root.plan_revision or 1) + 1
+        self.db.execute(update(Task).where(Task.id == root.id).values(status="plan_review", plan_revision=rev))
+        self.db.refresh(root)
+        record(self.db, actor, "plan.reauthorization_required", f"task:{root.id}",
+               {"was": was, "plan_revision": rev, "reason": reason[:300]})
+        self._msg(root, actor, "error", f"Stopped before running: {reason}. Review the plan and press Start "
+                  "to run it again.", to_agent="founder")
 
     def continue_all(self) -> list[int]:
         """Run every request that is waiting to run (used after unpausing)."""
@@ -496,6 +637,14 @@ class Orchestrator:
             return False  # global pause: nothing new starts, no model call is sent
         root = self.db.get(Task, root_id)
         if root is None or root.status in ROOT_STOPPED:
+            return False
+        why = run_blocker(self.db, root, self._wants_plan_review(root))
+        if why:
+            # Every way a request can run (worker job, resume, unpause, relaunch, approval) ends here:
+            # nothing runs without the founder's go for the current plan revision.
+            record(self.db, "system", "run.unauthorized", f"task:{root.id}",
+                   {"plan_revision": root.plan_revision or 1, "reason": why})
+            self.require_reauthorization(root, why)
             return False
         paused_agents = control.agent_pauses(self.db)
         if root.status == "todo":
@@ -807,6 +956,43 @@ class Orchestrator:
                 t.depends_on = [review_key if k == task.step_key else k for k in t.depends_on]
         self.db.add_all([rework, re_review])
         record(self.db, "agent:director", "task.rework", f"task:{target.id}", {"round": r, "issues": issues})
+        self._carry_reviews_to(target, task, work_key, r, root, by_key)
+
+    def _carry_reviews_to(self, target: Task, failed: Task, work_key: str, r: int, root: Task,
+                          by_key: dict[str, Task]) -> None:
+        """Bridge E: a verdict counts only for the version of the work it reviewed. When one reviewer
+        fails a step that other reviewers also check, the rework is new work: a reviewer that already
+        passed the old version reviews the rework again (its old verdict stays in the log, marked
+        superseded), and a reviewer that has not run yet reviews the rework instead of the old version.
+        No final report until every reviewer passes the current version."""
+        for other in list(by_key.values()):
+            if other.kind != "review" or other.id == failed.id or other.reviews_key != target.step_key:
+                continue
+            if other.status == "todo" and not other.attempts:
+                other.reviews_key = work_key
+                other.depends_on = [work_key if k == target.step_key else k for k in (other.depends_on or [])]
+                if work_key not in other.depends_on:
+                    other.depends_on = [*other.depends_on, work_key]
+                record(self.db, "agent:director", "review.retargeted", f"task:{other.id}",
+                       {"from": target.step_key, "to": work_key})
+                continue
+            if other.status != "done":
+                continue
+            new_key = f"{other.step_key.split('#')[0]}#{r}"
+            if new_key in by_key:
+                continue
+            again = Task(
+                project_id=root.project_id, parent_id=root.id, root_id=root.id, step_key=new_key,
+                title=f"Re-review (round {r}): {other.title.split(': ', 1)[-1]}"[:300],
+                description=other.description, assignee_agent_id=other.assignee_agent_id,
+                depends_on=[work_key], kind="review", reviews_key=work_key, round=r, priority=root.priority)
+            for t in by_key.values():
+                if other.step_key in (t.depends_on or []):
+                    t.depends_on = [new_key if k == other.step_key else k for k in t.depends_on]
+            self.db.add(again)
+            by_key[new_key] = again
+            record(self.db, "agent:director", "review.superseded", f"task:{other.id}",
+                   {"verdict": other.result_summary[:20], "reviewed": target.step_key, "again_as": new_key})
 
     def _handle_error(self, task: Task, root: Task, error: Exception) -> None:
         task.attempts += 1

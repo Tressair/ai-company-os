@@ -21,6 +21,11 @@ class OutputTruncated(NonRetryableError):
     """The answer hit the output limit: an identical retry would be cut off again and cost the same."""
 
 
+class UsageLimitReached(NonRetryableError):
+    """The provider's usage limit is used up (e.g. Claude's 5-hour limit). Retrying before it resets
+    only records more failures: the request is blocked, and the founder resumes it after the reset."""
+
+
 class NotConfigured(NonRetryableError):
     """A key, model or tool needed for a live call is missing."""
 

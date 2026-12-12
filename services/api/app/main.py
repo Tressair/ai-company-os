@@ -487,7 +487,9 @@ def _plan_out(db: Session, root_id: int, changes: dict | None = None) -> schemas
     from .orchestrator import PLAN_EDITABLE
     return schemas.PlanOut(root_id=root.id, status=root.status, steps=steps, changes=changes,
                            editable=root.status in PLAN_EDITABLE and bool(steps),
-                           running_now=_running_now(db, root.id))
+                           running_now=_running_now(db, root.id),
+                           plan_revision=root.plan_revision or 1,
+                           plan_digest=Orchestrator.plan_digest(steps, _orchestrator(db).plan_scope(root)))
 
 
 @app.get("/tasks/{task_id}/plan", response_model=schemas.PlanOut)
@@ -520,15 +522,26 @@ def edit_plan(task_id: int, body: schemas.PlanIn, db: Session = Depends(get_db),
 
 
 @app.post("/tasks/{task_id}/start", response_model=schemas.TaskDetail)
-def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+def start_task(task_id: int, body: schemas.StartIn, db: Session = Depends(get_db),
                actor: str = Depends(require_founder)):
-    """Founder reviewed the plan: the request starts running."""
+    """Founder reviewed the plan: the request starts running. With `plan_revision`, only that revision
+    starts: 409 if the plan changed since the founder looked."""
+    # Same request lock as a plan edit: an edit and a Start of the same request never interleave.
+    lock, owner = _request_lock(db), f"api:plan-start:{actor}"
+    if not lock.acquire(task_id, owner, PLAN_EDIT_LOCK_S):
+        from .audit import record
+        record(db, actor, "plan.start_rejected", f"task:{task_id}",
+               {"asked_revision": body.plan_revision, "reason": "busy"})
+        db.commit()
+        raise HTTPException(409, "the plan is being edited or run right now; try again in a moment")
     try:
-        root = _orchestrator(db).start(task_id, actor=actor, note=body.note)
+        root = _orchestrator(db).start(task_id, body.plan_revision, actor=actor, note=body.note)
     except ConflictError as e:
         raise HTTPException(409, str(e))
     except OrchestratorError as e:
         raise HTTPException(404, str(e))
+    finally:
+        lock.release(task_id, owner)
     db.refresh(root)
     return _task_detail(db, root)
 

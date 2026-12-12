@@ -111,6 +111,8 @@ const LABELS: Record<string, string> = {
   "plan.ready_for_review": "Plan waiting for your review",
   "plan.edited": "Plan edited by founder",
   "plan.started": "Plan started by founder",
+  "plan.started_unbound": "Plan started without a revision",
+  "plan.start_rejected": "Start refused: the plan had changed",
   "system.paused": "System paused",
   "system.unpaused": "System resumed",
   "budget.changed": "Budget caps changed",
