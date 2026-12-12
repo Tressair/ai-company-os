@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STEPS, briefAllowed, outcome } from "./tressair-prototype.ts";
+import { SCENARIOS, STEPS, briefAllowed, outcome } from "./tressair-prototype.ts";
 
 const indexOf = (key) => STEPS.findIndex((step) => step.key === key);
 
@@ -62,4 +62,23 @@ test("the brief needs every review passed on the current revision", () => {
   assert.equal(briefAllowed(2, { margin: { revision: 2, verdict: "pass" }, claims: pass1 }), false);
   assert.equal(briefAllowed(1, { margin: pass1, claims: { revision: 1, verdict: "fail" } }), false);
   assert.equal(briefAllowed(1, { margin: pass1 }), false);
+});
+
+test("an accepted sample cannot carry its decision across an assessment edit", () => {
+  const prior = SCENARIOS.accepted;
+  try {
+    SCENARIOS.accepted = { ...prior, revision: 2 };
+    const result = outcome("accepted");
+    assert.ok(!result.founderAccepted);
+    assert.equal(result.brief, undefined);
+    assert.equal(result.current, "margin");
+    assert.equal(result.phase(indexOf("decision")), "waiting");
+    assert.doesNotMatch(result.summary, /accepted/);
+    const pass = { revision: 2, verdict: "pass" };
+    SCENARIOS.accepted = { ...prior, revision: 2, reviews: { margin: pass, claims: pass } };
+    assert.equal(outcome("accepted").founderAccepted, false);
+    assert.equal(outcome("accepted").current, "decision");
+  } finally {
+    SCENARIOS.accepted = prior;
+  }
 });

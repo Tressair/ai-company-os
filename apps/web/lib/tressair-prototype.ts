@@ -69,7 +69,7 @@ export const REVIEW_KEYS: readonly ReviewKey[] = ["margin", "claims"];
 interface Scenario {
   label: string;
   hold?: Hold;
-  founderAccepted?: true;
+  acceptedRevision?: number;
   /** Current assessment revision. Defaults to 1. */
   revision?: number;
   reviews?: Reviews;
@@ -89,7 +89,7 @@ export const SCENARIOS = {
     reviews: { margin: { revision: 1, verdict: "pass" }, claims: { revision: 1, verdict: "fail" } },
   },
   revised: {
-    label: "Assessment revised · both reviews redone",
+    label: "Assessment revised · both reviews required again",
     revision: 2,
     hold: { step: "margin", reason: "rereview", detail: "P-03 · The Product Lead revised the assessment to revision 2 after C-02. The Finance pass and the Claims fail were given on revision 1, so neither counts. Finance and Claims must both review revision 2 before a founder brief can exist." },
     reviews: { margin: { revision: 1, verdict: "pass" }, claims: { revision: 1, verdict: "fail" } },
@@ -98,7 +98,7 @@ export const SCENARIOS = {
     label: "Sample budget reached",
     hold: { step: "demand", reason: "budget", detail: "The fixture has $0 remaining on a $1 request cap. Stop before starting demand research." },
   },
-  accepted: { label: "Founder accepts the brief", founderAccepted: true, reviews: BOTH_PASS },
+  accepted: { label: "Founder accepts the brief", acceptedRevision: 1, reviews: BOTH_PASS },
 } satisfies Record<string, Scenario>;
 
 export type ScenarioKey = keyof typeof SCENARIOS;
@@ -111,9 +111,13 @@ export function briefAllowed(revision: number, reviews: Reviews): boolean {
 
 export function outcome(key: ScenarioKey) {
   const scenario: Scenario = SCENARIOS[key];
-  const { hold, founderAccepted } = scenario;
   const revision = scenario.revision ?? 1;
   const reviews: Reviews = scenario.reviews ?? {};
+  const missing = REVIEW_KEYS.find((k) => reviews[k]?.revision !== revision || reviews[k]?.verdict !== "pass");
+  const hold: Hold | undefined = scenario.hold ?? (missing ? {
+    step: missing, reason: "review", detail: "Both independent reviews must pass on the current assessment.",
+  } : undefined);
+  const founderAccepted = !hold && scenario.acceptedRevision === revision;
   const stale = new Set(REVIEW_KEYS.filter((k) => reviews[k] && reviews[k]!.revision !== revision));
   const current = founderAccepted ? null : hold?.step ?? "decision";
   const currentIndex = STEPS.findIndex((step) => step.key === current);
