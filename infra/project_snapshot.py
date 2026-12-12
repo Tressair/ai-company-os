@@ -149,8 +149,9 @@ def verify_zip(plain, manifest):
         if json.loads(archive.read("manifest-sha256.json")) != manifest:
             raise ValueError("Manifest content mismatch")
         for name, digest in manifest.items():
-            if sha256(archive.read(name)) != digest:
-                raise ValueError("Snapshot member digest mismatch")
+            with archive.open(name) as member:
+                if hashlib.file_digest(member, "sha256").hexdigest() != digest:
+                    raise ValueError("Snapshot member digest mismatch")
 
 
 def publish(folder, name, encrypted, digest):
