@@ -30,6 +30,12 @@ ACTION_RISK: dict[str, str] = {
 
 APPROVAL_RISKS = {EXTERNAL, IRREVERSIBLE}
 
+# Permissions that unlock tools inside an agent's own run, not a step action the Director can plan:
+# a planned step with one of these as its action is refused for any agent without it (2026-12-12, run #54).
+TOOL_PERMISSIONS = frozenset({"n8n_docs"})
+# What the Director may put in a step's action_type.
+PLANNABLE_ACTIONS = tuple(sorted(a for a in ACTION_RISK if a not in TOOL_PERMISSIONS))
+
 
 @dataclass(frozen=True)
 class Decision:
