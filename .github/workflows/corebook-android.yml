@@ -1,0 +1,38 @@
+name: Android monitor build
+on:
+  push:
+    branches: [codex/corebook-android-v2]
+    paths: ['Android/**', '.github/workflows/corebook-android.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - run: gradle -p Android --no-daemon assembleDebug
+      - name: Verify test APK
+        run: |
+          APK=$(find Android/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -s "$APK"
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify "$APK"
+          cp "$APK" CoreBook-debug.apk
+          sha256sum CoreBook-debug.apk > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoreBook-Android
+          path: |
+            CoreBook-debug.apk
+            SHA256.txt
+          retention-days: 3
