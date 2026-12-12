@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # n8n API key, so it cannot reach any n8n instance. Given to the Developer only with the "n8n_docs"
     # permission. Space-separated command; on Windows the npm shim needs "cmd /c n8n-mcp".
     n8n_docs_mcp_command: str = "cmd /c n8n-mcp" if sys.platform == "win32" else "n8n-mcp"
+    # How long Claude Code waits for that server to start (its MCP_TIMEOUT, ms). Its default is 30 s, but
+    # n8n-mcp on sql.js (no native SQLite build on this PC) took ~94 s to start on 2026-12-12 (request #60).
+    n8n_docs_mcp_timeout_ms: int = 180_000
 
     # Skill playbooks (app/skills.py): SKILL.md folders read from here and added to agent prompts.
     skills_enabled: bool = True
