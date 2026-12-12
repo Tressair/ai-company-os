@@ -151,6 +151,10 @@ class DecisionIn(BaseModel):
 
 class AcceptIn(BaseModel):
     note: str = Field(default="", max_length=2000)
+
+
+class StartIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
     plan_revision: int = Field(ge=1)  # the revision the founder reviewed: required, Start fails closed without it
 
 

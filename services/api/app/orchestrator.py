@@ -305,6 +305,16 @@ class Orchestrator:
             if t.status in ("failed", "in_progress") or t.step_key in redo:
                 t.status, t.attempts = "todo", 0
                 retried.append(t.id)
+        # Bridge E: work that runs again is a new version, so a review that passed the old version does
+        # not count for it. Such a review runs again (its old verdict stays in the log as superseded).
+        redone = {t.step_key for t in children if t.step_key in redo and t.kind != "review"}
+        for other in children:
+            if other.kind == "review" and other.reviews_key in redone and other.status == "done":
+                record(self.db, actor, "review.superseded", f"task:{other.id}",
+                       {"verdict": other.result_summary[:20], "reviewed": other.reviews_key,
+                        "again_as": other.step_key, "reason": "redo"})
+                other.status, other.attempts, other.result_summary = "todo", 0, ""
+                retried.append(other.id)
         root.status = "in_progress" if children else "todo"
         self._close_escalations(root, actor, f"resumed. {note}".strip())
         self._msg(root, actor, "instruction", f"Resumed by founder. {note}".strip(), to_agent="director")
