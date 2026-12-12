@@ -99,6 +99,7 @@ def test_developer_without_permission_gets_no_mcp(db, monkeypatch, tmp_path):
     cap: dict = {}
     ClaudeCodeRunner(Meter(db), run=_run(cap)).execute({**DEV, "permissions": ["write_file"]}, TASK, [])
     assert "--strict-mcp-config" in cap["cmd"] and "--mcp-config" not in cap["cmd"]
+    assert "MCP_TIMEOUT" not in cap["env"]
     assert "mcp__" not in cap["cmd"][cap["cmd"].index("--allowedTools") + 1]
     cap.clear()
     ClaudeCodeRunner(Meter(db), run=_run(cap)).execute(DEV, TASK, [])  # older caller, no permissions key
@@ -120,6 +121,7 @@ def test_developer_with_n8n_docs_gets_docs_only_server(db, monkeypatch, tmp_path
     assert server["env"]["N8N_API_KEY"] == "" and server["env"]["N8N_API_URL"] == ""
     assert server["env"]["N8N_MCP_TELEMETRY_DISABLED"] == "true"
     assert "N8N_API_KEY" not in cap["env"]
+    assert cap["env"]["MCP_TIMEOUT"] == str(settings.n8n_docs_mcp_timeout_ms)  # slow sql.js start (#60)
     assert not cap["mcp_path"].exists()  # temp config removed after the run
     assert (tmp_path / "ws" / "os").resolve() not in cap["mcp_path"].resolve().parents
 
