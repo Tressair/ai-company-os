@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from . import (analytics, brain, budget, connections, control, conversation, escalations, knowledge, ops,
                n8n, n8n_actions, policy, pricing, runner, schemas, shopify, store_changes, tressair_research, tressair_status, workflow)
 from . import events as eventbus
+from . import founder_queue
 from .audit import looks_secret, record
 from .config import settings
 from .db import get_db
@@ -605,6 +606,11 @@ def list_system_escalations(all: bool = False, db: Session = Depends(get_db), _:
     Blocked requests are escalated as `escalation` approvals instead (GET /approvals)."""
     return escalations.system_escalations(db, include_acknowledged=all)
 
+
+@app.get("/founder/waiting")
+def founder_waiting(db: Session = Depends(get_db), _: str = Depends(require_founder)):
+    """Bridge B1: everything waiting on the founder in one list, oldest first (read only)."""
+    return founder_queue.waiting(db)
 
 @app.post("/escalations/system/{audit_id}/acknowledge")
 def acknowledge_system_escalation(audit_id: int, db: Session = Depends(get_db), actor: str = Depends(require_founder)):
