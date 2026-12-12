@@ -6,6 +6,10 @@ Every launch gets a fresh idempotency key: a request that was already run must b
 later (after an approval, a resume or unpausing). A duplicate job is harmless: the request lock
 lets only one worker run a request at a time, and running a request that has nothing left to do
 finishes at once without any model call.
+
+The one exception is the founder's Start (Bridge, section C): its job is added inside the Start
+transaction (`launch.enqueue_in`) with the key `request.run:{root}:start:{revision}`, so the
+approval and the job are saved together and a repeated Start can never add a second job.
 """
 from __future__ import annotations
 
@@ -23,7 +27,17 @@ def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSp
                    payload={"root_id": int(root_id)}, max_attempts=max_attempts)
 
 
+def start_job(root_id: int, plan_revision: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSpec:
+    """The job of the founder's Start of one plan revision: one per (request, revision)."""
+    return JobSpec(kind=REQUEST_RUN, idempotency_key=f"{REQUEST_RUN}:{root_id}:start:{int(plan_revision)}",
+                   payload={"root_id": int(root_id)}, max_attempts=max_attempts)
+
+
 def make_launcher(queue: JobQueue, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> Callable[[int], None]:
     def launch(root_id: int) -> None:
         queue.enqueue(request_job(root_id, max_attempts))
+    if hasattr(queue, "enqueue_in"):
+        def enqueue_in(session, root_id: int, plan_revision: int) -> None:
+            queue.enqueue_in(session, start_job(root_id, plan_revision, max_attempts))
+        launch.enqueue_in = enqueue_in  # type: ignore[attr-defined]
     return launch

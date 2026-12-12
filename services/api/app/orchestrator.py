@@ -519,9 +519,18 @@ class Orchestrator:
                             status="approved", decided_by=actor, decided_at=now, note=note[:2000],
                             expires_at=now, dedupe_key=f"plan.start:{root.id}:{current}")
         self.db.add(approval)
+        try:
+            self.db.flush()  # the unique dedupe key decides here if another Start won the race
+        except IntegrityError:
+            self.db.rollback()
+            raise ConflictError("this plan revision was already started")
         self._msg(root, actor, "instruction", f"Plan approved by the founder (revision {current}). {note}".strip(),
                   to_agent="director")
         details = {"note": note[:500], "plan_revision": current, "plan_digest": digest}
+        in_tx = getattr(self._launch, "enqueue_in", None)  # queue mode: the job is saved with the decision
+        if in_tx is not None:
+            in_tx(self.db, root.id, current)
+            details["job_key"] = f"request.run:{root.id}:start:{current}"
         record(self.db, actor, "plan.started", f"task:{root.id}", details)
         if plan_revision is None:  # an older client: started, but not bound to the revision it showed
             record(self.db, actor, "plan.started_unbound", f"task:{root.id}", {"plan_revision": current})
@@ -532,7 +541,8 @@ class Orchestrator:
             raise ConflictError("this plan revision was already started")
         self.db.expire_all()
         root = self.db.get(Task, root_id)
-        self._launch(root.id)
+        if in_tx is None:  # thread / inline mode: run after the commit, as before
+            self._launch(root.id)
         return root
 
     def _reject_start(self, root: Task, actor: str, asked: int, current: int) -> None:

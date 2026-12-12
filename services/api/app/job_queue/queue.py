@@ -95,21 +95,34 @@ class SqlJobQueue:
             raise ValueError("kind and idempotency_key are required")
         if spec.max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
+        with self._sessions() as s, s.begin():
+            self._insert(s, spec)
+            row = s.scalars(select(JobRow).where(JobRow.idempotency_key == spec.idempotency_key)).one()
+            return row_to_job(row)
+
+    def enqueue_in(self, session: Session, spec: JobSpec) -> None:
+        """Add a job inside the caller's open transaction (same database): it exists only if the caller
+        commits, so a decision and the job it launches are saved together or not at all. Same key rule
+        as enqueue(): an existing job with this key is left as it is."""
+        if not spec.kind or not spec.idempotency_key:
+            raise ValueError("kind and idempotency_key are required")
+        if spec.max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        self._insert(session, spec)
+
+    def _insert(self, s: Session, spec: JobSpec) -> None:
         now = self._now()
         values = dict(kind=spec.kind, idempotency_key=spec.idempotency_key, payload=dict(spec.payload),
                       state=JobState.QUEUED.value, due_at=to_utc(spec.due_at) or now, attempts=0,
                       max_attempts=spec.max_attempts, created_at=now, updated_at=now)
-        with self._sessions() as s, s.begin():
-            dialect = s.get_bind().dialect.name
-            if dialect in ("postgresql", "sqlite"):
-                ins = (postgresql if dialect == "postgresql" else sqlite).insert(JobRow).values(**values)
-                s.execute(ins.on_conflict_do_nothing(index_elements=["idempotency_key"]))
-            else:  # pragma: no cover - other databases are not supported, but keep a correct fallback
-                if s.scalar(select(JobRow.id).where(JobRow.idempotency_key == spec.idempotency_key)) is None:
-                    s.add(JobRow(**values))
-                    s.flush()
-            row = s.scalars(select(JobRow).where(JobRow.idempotency_key == spec.idempotency_key)).one()
-            return row_to_job(row)
+        dialect = s.get_bind().dialect.name
+        if dialect in ("postgresql", "sqlite"):
+            ins = (postgresql if dialect == "postgresql" else sqlite).insert(JobRow).values(**values)
+            s.execute(ins.on_conflict_do_nothing(index_elements=["idempotency_key"]))
+        else:  # pragma: no cover - other databases are not supported, but keep a correct fallback
+            if s.scalar(select(JobRow.id).where(JobRow.idempotency_key == spec.idempotency_key)) is None:
+                s.add(JobRow(**values))
+                s.flush()
 
     def cancel(self, job_id: int, reason: str) -> Job:
         """Stop a job that has not finished. A worker holding its lease gets StaleLease on its next

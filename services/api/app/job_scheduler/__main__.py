@@ -56,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     watch = vault_watcher(rt.session_factory, rt.queue)  # phase 5.5: vault.changed -> brain.sync (rule off by default)
     from ..merge_review import merge_watcher
     merges = merge_watcher(rt.session_factory, rt.queue)  # new merges on main -> pr.merged (same rule switch)
+    from ..worker_runtime.relaunch import relaunch_watcher
+    lost = relaunch_watcher(rt.session_factory, rt.queue)  # Bridge C: running requests whose job was lost
 
     if a.once:
         print(json.dumps(sched.tick().as_dict(), indent=2))
@@ -76,6 +78,12 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("event %s", json.dumps(ev))
         except Exception:  # keep running: a database blip must not kill the 24/7 process
             log.exception("tick failed; retrying next interval")
+        try:  # separate, like the merge watch below
+            rl = lost()
+            if rl:
+                log.info("relaunch %s", json.dumps(rl))
+        except Exception:
+            log.exception("relaunch sweep failed; retrying next interval")
         try:  # separate: a git or network problem must never stop the schedules or the vault watcher
             mw = merges()
             if mw:

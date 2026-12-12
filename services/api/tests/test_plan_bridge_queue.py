@@ -1,0 +1,167 @@
+"""Founder-to-Execution Bridge, section C, in queue mode: the founder's Start and its job are saved
+in one transaction, a repeated Start can't add a job, and the scheduler relaunches a running request
+whose job was lost (after a grace period, at most twice, then the request is blocked for the founder)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app import control, runner
+from app.config import settings
+from app.job_queue import JobRow, SqlJobQueue
+from app.models import Approval, AuditLog, Task, utcnow
+from app.worker_runtime import Worker, WorkerSettings
+from app.worker_runtime.relaunch import sweep_lost_launches
+from app.worker_runtime.root_lock import RootLock
+
+from worker_helpers import sessions
+
+
+class Clock:
+    def __init__(self):
+        self.now = datetime.now(timezone.utc) + timedelta(seconds=60)  # API jobs (real time) are due
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture()
+def clock():
+    return Clock()
+
+
+@pytest.fixture()
+def queue(engine, clock):
+    return SqlJobQueue(sessions(engine), now=clock)
+
+
+@pytest.fixture()
+def queue_mode(monkeypatch, engine):
+    monkeypatch.setattr(settings, "background_runs", True)
+    monkeypatch.setattr(settings, "run_mode", "queue")
+    monkeypatch.setattr(runner, "session_factory", sessions(engine))
+
+
+def _worker(engine, queue, clock) -> Worker:
+    return Worker(queue, sessions(engine), WorkerSettings(id="w1", poll_s=0.01),
+                  root_lock=RootLock(sessions(engine), clock=clock), heartbeat_thread=False)
+
+
+def _jobs(db) -> list[JobRow]:
+    db.expire_all()
+    rows = list(db.scalars(select(JobRow).order_by(JobRow.id)))
+    db.commit()  # end the read (SQLite: an open read blocks the worker's writes)
+    return rows
+
+
+def _audit(db, action: str) -> list[AuditLog]:
+    db.expire_all()
+    rows = list(db.scalars(select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.id)))
+    db.commit()
+    return rows
+
+
+def _planned(client, db, engine, queue, clock, text="Write the FAQ") -> int:
+    rid = client.post("/requests", json={"project_key": "os", "text": text, "review_plan": True}).json()["id"]
+    assert _worker(engine, queue, clock).run_once().action == "completed"  # the Director plans it
+    db.expire_all()
+    assert db.get(Task, rid).status == "plan_review"
+    db.commit()
+    return rid
+
+
+def _start_jobs(db, rid) -> list[JobRow]:
+    return [j for j in _jobs(db) if j.idempotency_key.startswith(f"request.run:{rid}:start:")]
+
+
+def test_start_saves_its_job_with_the_decision(client, db, engine, queue, clock, queue_mode):
+    rid = _planned(client, db, engine, queue, clock)
+    r = client.post(f"/tasks/{rid}/start", json={"plan_revision": 1})
+    assert r.status_code == 200, r.text
+    [job] = _start_jobs(db, rid)
+    assert job.idempotency_key == f"request.run:{rid}:start:1" and job.state == "queued"
+    assert job.payload == {"root_id": rid}
+    assert _audit(db, "plan.started")[-1].details["job_key"] == job.idempotency_key
+
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 409
+    assert len(_start_jobs(db, rid)) == 1  # a repeated Start adds no job
+
+    assert _worker(engine, queue, clock).run_once().outcome == "finished"
+    db.expire_all()
+    assert db.get(Task, rid).status == "review"
+
+
+def test_a_refused_start_leaves_no_job(client, db, engine, queue, clock, queue_mode):
+    rid = _planned(client, db, engine, queue, clock)
+    now = utcnow()
+    db.add(Approval(task_id=rid, requested_by="director", action_type="plan.start", risk="low", details={},
+                    status="approved", decided_by="founder", decided_at=now, expires_at=now,
+                    dedupe_key=f"plan.start:{rid}:1"))  # another Start won the race
+    db.commit()
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 409
+    assert _start_jobs(db, rid) == []  # rolled back with the losing decision
+    db.expire_all()
+    assert db.get(Task, rid).status == "plan_review"
+
+
+def _lost(client, db, engine, queue, clock, queue_mode_unused=None) -> int:
+    """A started request whose job is gone (cancelled before any worker took it)."""
+    rid = _planned(client, db, engine, queue, clock)
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 200
+    [job] = _start_jobs(db, rid)
+    queue.cancel(job.id, "lost in a test")
+    return rid
+
+
+def _sweep(db, engine, queue, clock, minutes=10):
+    out = sweep_lost_launches(db, queue, RootLock(sessions(engine), clock=clock),
+                              now=utcnow() + timedelta(minutes=minutes))
+    db.commit()
+    return out
+
+
+def test_lost_launch_is_relaunched_after_the_grace_period(client, db, engine, queue, clock, queue_mode):
+    rid = _lost(client, db, engine, queue, clock)
+    assert _sweep(db, engine, queue, clock, minutes=0) is None  # just started: left alone
+    assert _sweep(db, engine, queue, clock) == {"relaunched": [rid], "blocked": []}
+    queued = [j for j in _jobs(db) if j.state == "queued" and j.payload == {"root_id": rid}]
+    assert len(queued) == 1
+    assert [e.details for e in _audit(db, "request.relaunched")] == [{"attempt": 1}]
+    assert _sweep(db, engine, queue, clock) is None  # it has a job now
+
+    assert _worker(engine, queue, clock).run_once().outcome == "finished"
+    db.expire_all()
+    assert db.get(Task, rid).status == "review"
+
+
+def test_relaunch_gives_up_after_two_tries_and_blocks_for_the_founder(client, db, engine, queue, clock, queue_mode):
+    rid = _lost(client, db, engine, queue, clock)
+    for attempt in (1, 2):
+        assert _sweep(db, engine, queue, clock) == {"relaunched": [rid], "blocked": []}
+        for j in _jobs(db):
+            if j.state == "queued":
+                queue.cancel(j.id, "lost again")
+    assert _sweep(db, engine, queue, clock) == {"relaunched": [], "blocked": [rid]}
+    db.expire_all()
+    assert db.get(Task, rid).status == "blocked"
+    esc = db.scalar(select(Approval).where(Approval.task_id == rid, Approval.action_type == "escalation"))
+    assert esc is not None and esc.status == "pending"
+    db.commit()
+    assert _sweep(db, engine, queue, clock) is None  # blocked requests are the founder's
+
+
+def test_no_relaunch_while_paused_or_waiting_for_an_approval(client, db, engine, queue, clock, queue_mode):
+    rid = _lost(client, db, engine, queue, clock)
+    control.set_pause(db, True, reason="test", actor="founder")
+    db.commit()
+    assert _sweep(db, engine, queue, clock) is None
+    control.set_pause(db, False, reason="test", actor="founder")
+    db.commit()
+
+    gated = client.post("/requests", json={"project_key": "os", "text": "Build and deploy the page"}).json()["id"]
+    assert _worker(engine, queue, clock).run_once().action == "completed"
+    db.expire_all()
+    assert any(t.status == "awaiting_approval" for t in db.scalars(select(Task).where(Task.root_id == gated)))
+    db.commit()
+    out = _sweep(db, engine, queue, clock)
+    assert out == {"relaunched": [rid], "blocked": []}  # only the lost one, not the one waiting for approval
