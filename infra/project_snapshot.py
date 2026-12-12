@@ -17,15 +17,29 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = Path.home() / "AI Company OS encrypted backups"
-DRIVE = Path(r"G:\My Drive\AI Company OS project and Claude backups")
+# Machine-specific settings live in infra/backup.local.json (git-ignored), for example:
+#   {"drive_folder": "<synced folder for the encrypted copy>",
+#    "extra_project_folders": ["Documents/<other project>"]}
+# extra_project_folders are relative to the home folder; this project's own folder is always included.
+LOCAL_CONFIG = ROOT / "infra" / "backup.local.json"
+
+
+def local_config(path=LOCAL_CONFIG):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+CONFIG = local_config()
+DRIVE = Path(CONFIG["drive_folder"]) if CONFIG.get("drive_folder") else None
 def claude_project_name(path):
     """Claude Code names a project's history folder after its path, with ':', '\\', '/' and ' ' as '-'."""
     return "".join("-" if character in ':\\/ ' else character for character in str(path))
 
 
-PROJECT_PREFIXES = tuple(
-    claude_project_name(Path.home() / folder)
-    for folder in ("Desktop/MY AI Company", "Documents/CEO-Tressair", "Desktop/avorexo-carrer-ecosystem")
+PROJECT_PREFIXES = (claude_project_name(ROOT),) + tuple(
+    claude_project_name(Path.home() / folder) for folder in CONFIG.get("extra_project_folders", [])
 )
 SOURCE_EXTENSIONS = {
     ".md", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".py", ".ts",
@@ -169,7 +183,7 @@ def main():
                         format="%(asctime)s %(levelname)s %(message)s")
     stage = "configuration"
     try:
-        if os.name != "nt" or not DRIVE.is_dir():
+        if os.name != "nt" or DRIVE is None or not DRIVE.is_dir():
             raise OSError("Business snapshot destination unavailable")
         sys.path.insert(0, str(ROOT / "services" / "api"))
         from app.config import settings

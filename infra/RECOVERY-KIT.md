@@ -6,9 +6,5 @@
 4. For extraction, use a fresh local directory outside cloud sync and add `--out "<new local ZIP or dump path>"`. Extract only into the recovery workspace. For Git, verify the extracted bundle, clone it into a new checkout, and apply reviewed worktree patches against their recorded base commits. For PostgreSQL, restore the dump to a disposable database first. Keep plaintext output out of synced folders and remove disposable plaintext after validation.
 5. Record the archive filename, the ciphertext digest, and whether authentication succeeded using the independently retrieved key. Never record the key in this log.
 
-Known verified ciphertext digests from December 11, 2026:
-
-| Archive | SHA-256 |
-|---|---|
-| `aico_2026-12-11_125949.dump.enc` | `121945180a387f778ad5d72f23a8b55ce5131cfe6d271c12281fdb3bc1770f53` |
-| `aico-project-claude-20261211-171918-fba35439.zip.enc` | `74eae17b3035633258688c76bd09c6e2e50dec431fb4160e077ea5840b2a7000` |
+Keep the list of known verified ciphertext digests (archive name and SHA-256) in a local log outside this
+repository, for example next to the encrypted backups, and compare against it in step 3.
