@@ -374,3 +374,46 @@ def test_lease_check_before_commit_is_read_only_and_sees_a_lost_lease(db, engine
     queue.recover_expired()
     assert queue.claim("w2", lease_seconds=30) is not None
     assert queue.lease_held(lease) is False
+
+
+def test_daily_report_catches_up_once_after_the_pc_was_off(db, engine, queue, clock):
+    """The 9-11 December 2026 case, end to end: the founder's daily report (07:30 Rome), the PC off at 07:30 for
+    three days, then the scheduler restarts. With the shipped run_once policy exactly one catch-up report is
+    queued, the worker runs it, and a second scheduler instance in the same minute adds nothing."""
+    from app.job_scheduler.wiring import audit_events
+
+    sf = sessions(engine)
+    ensure_default_schedules(sf)
+    store = ScheduleStore(sf)
+    shipped = store.get("daily-report")
+    assert (shipped.cron, shipped.tz, shipped.missed_run_policy) == ("30 7 * * *", "Europe/Rome", "run_once")
+    store.enable("daily-report")  # the founder switched it on from Operations
+    assert store.get("daily-report").enabled is True
+
+    def scheduler():  # a fresh process: nothing kept in memory, the cursor lives in the database
+        return Scheduler(SqlJobQueue(sf, now=clock), build_schedule_source(sf), SettingsCursorStore(sf),
+                         lambda: False, events=audit_events(sf))
+
+    def daily(result):
+        return [j for j in result.enqueued if j.kind == "report.daily"]
+
+    utc = timezone.utc
+    first = scheduler()
+    assert daily(first.tick(datetime(2026, 12, 8, 6, 0, tzinfo=utc))) == []  # first tick only sets the cursor
+    on_time = daily(first.tick(datetime(2026, 12, 8, 6, 31, tzinfo=utc)))
+    assert len(on_time) == 1 and on_time[0].payload["catch_up"] is False
+    assert worker(engine, queue, clock).run_once().action == "completed"
+
+    # the PC is off over 07:30 on 9, 10 and 11 December; the scheduler comes back on 11 December at 12:56 Rome
+    restarted = scheduler()
+    caught_up = daily(restarted.tick(datetime(2026, 12, 11, 11, 56, tzinfo=utc)))
+    assert len(caught_up) == 1
+    assert caught_up[0].payload["catch_up"] is True and caught_up[0].payload["missed_occurrences"] == 3
+    assert caught_up[0].payload["occurrence"] == "2026-12-11T06:30:00+00:00"
+    assert len(events(db, "schedule.catch_up")) >= 1
+    assert scheduler().tick(datetime(2026, 12, 11, 11, 56, tzinfo=utc)).enqueued == []  # no double report
+
+    assert worker(engine, queue, clock).run_once().action == "completed"
+    reports = [j for j in jobs(db) if j.kind == "report.daily"]
+    assert [j.state for j in reports] == ["succeeded", "succeeded"]
+    assert store.last_run_at("daily-report") == datetime(2026, 12, 11, 6, 30, tzinfo=utc)
