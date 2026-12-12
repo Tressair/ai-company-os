@@ -1,0 +1,82 @@
+"""The recovery kit in infra/ reads what app.offsite writes, without the production checkout."""
+import hashlib
+import importlib.util
+import io
+import json
+import zipfile
+from pathlib import Path, PureWindowsPath
+
+import pytest
+
+from app import offsite
+
+INFRA = Path(__file__).resolve().parents[3] / "infra"
+KEY = offsite.make_key()
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, INFRA / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+recovery = load("recover_encrypted_backup")
+snapshot = load("project_snapshot")
+
+
+def project_zip(members):
+    manifest = {name: hashlib.sha256(data).hexdigest() for name, data in members.items()}
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.writestr("manifest-sha256.json", json.dumps(manifest, sort_keys=True))
+    return stream.getvalue(), manifest
+
+
+def test_recover_reads_an_offsite_database_copy():
+    name = "aico_2026-12-12_010000.dump.enc"
+    assert recovery.recover(offsite.encrypt(b"dump bytes", KEY, name), name, KEY) == b"dump bytes"
+
+
+def test_recover_checks_every_project_zip_member():
+    name = "aico-project-claude-20261212-010000-abcd1234.zip.enc"
+    plain, manifest = project_zip({"claude/projects/x/a.jsonl": b"{}", "project/infra/b.py": b"pass"})
+    assert recovery.recover(offsite.encrypt(plain, KEY, name), name, KEY) == plain
+    snapshot.verify_zip(plain, manifest)
+
+    bad = dict(manifest, **{"project/infra/b.py": "0" * 64})
+    with pytest.raises(ValueError):
+        snapshot.verify_zip(plain, bad)
+
+
+def test_recover_refuses_a_renamed_copy_a_wrong_key_and_a_bad_key():
+    name = "aico_2026-12-12_010000.dump.enc"
+    ciphertext = offsite.encrypt(b"dump bytes", KEY, name)
+    with pytest.raises(Exception):
+        recovery.recover(ciphertext, "aico_2026-12-11_010000.dump.enc", KEY)
+    with pytest.raises(Exception):
+        recovery.recover(ciphertext, name, offsite.make_key())
+    with pytest.raises(ValueError):
+        recovery.recover(ciphertext, name, "not-a-key")
+
+
+def test_publish_writes_and_verifies(tmp_path):
+    data = b"ciphertext"
+    snapshot.publish(tmp_path, "a.zip.enc", data, hashlib.sha256(data).hexdigest())
+    assert (tmp_path / "a.zip.enc").read_bytes() == data
+    assert not (tmp_path / "a.zip.enc.partial").exists()
+    with pytest.raises(ValueError):
+        snapshot.publish(tmp_path, "b.zip.enc", data, "0" * 64)
+    assert not (tmp_path / "b.zip.enc").exists()
+
+
+def test_claude_project_name_matches_claude_code():
+    path = PureWindowsPath(r"C:\Users\someone\Desktop\MY AI Company")
+    assert snapshot.claude_project_name(path) == "C--Users-someone-Desktop-MY-AI-Company"
+
+
+@pytest.mark.parametrize("name", [".env", ".env.local", "credentials.json", "api_token.txt", "my-secret.md"])
+def test_snapshot_skips_secret_looking_files(name):
+    assert not snapshot.allowed(name)
