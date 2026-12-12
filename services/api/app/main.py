@@ -522,7 +522,7 @@ def edit_plan(task_id: int, body: schemas.PlanIn, db: Session = Depends(get_db),
 
 
 @app.post("/tasks/{task_id}/start", response_model=schemas.TaskDetail)
-def start_task(task_id: int, body: schemas.AcceptIn, db: Session = Depends(get_db),
+def start_task(task_id: int, body: schemas.StartIn, db: Session = Depends(get_db),
                actor: str = Depends(require_founder)):
     """Founder reviewed the plan: the request starts running. With `plan_revision`, only that revision
     starts: 409 if the plan changed since the founder looked."""
