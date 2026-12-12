@@ -21,7 +21,7 @@ from .. import control
 from ..audit import record
 from ..job_contract import JobQueue, JobState
 from ..job_queue.models import JobRow
-from ..models import AuditLog, Task, as_utc, utcnow
+from ..models import Approval, AuditLog, Task, as_utc, utcnow
 from .launcher import request_job
 from .root_lock import RootLock
 from .worker import REQUEST_RUN
@@ -43,6 +43,18 @@ def runnable(db: Session, root_id: int, paused_agents: dict) -> bool:
     return all(c.status == "done" for c in children)  # only the final report is left
 
 
+def _authorized(db: Session, root: Task) -> bool:
+    """A request that went through plan review is relaunched only under an approved plan.start of its
+    current revision. (Requests without plan review have no such decision yet; see the spec's single
+    approval pathway.)"""
+    starts = list(db.scalars(select(Approval).where(Approval.task_id == root.id,
+                                                    Approval.action_type == "plan.start")))
+    if not starts and root.plan_revision in (None, 1):
+        return True
+    rev = root.plan_revision or 1
+    return any(a.status == "approved" and (a.details or {}).get("plan_revision") == rev for a in starts)
+
+
 def sweep_lost_launches(db: Session, queue: JobQueue, lock: RootLock, now: datetime | None = None,
                         grace_s: int = GRACE_S, cap: int = CAP) -> dict[str, Any] | None:
     now = now or utcnow()
@@ -60,6 +72,8 @@ def sweep_lost_launches(db: Session, queue: JobQueue, lock: RootLock, now: datet
             continue
         if lock.held_by_other(root.id) or not runnable(db, root.id, paused_agents):
             continue
+        if not _authorized(db, root):
+            continue  # a reviewed request whose current revision was never started: the founder's call
         tries = db.scalar(select(func.count()).select_from(AuditLog).where(
             AuditLog.action == "request.relaunched", AuditLog.target == f"task:{root.id}")) or 0
         if tries >= cap:
@@ -70,7 +84,7 @@ def sweep_lost_launches(db: Session, queue: JobQueue, lock: RootLock, now: datet
             db.commit()
             blocked.append(root.id)
             continue
-        queue.enqueue(request_job(root.id))
+        queue.enqueue(request_job(root.id, plan_revision=root.plan_revision or 1))
         record(db, "system:scheduler", "request.relaunched", f"task:{root.id}", {"attempt": tries + 1})
         db.commit()
         relaunched.append(root.id)

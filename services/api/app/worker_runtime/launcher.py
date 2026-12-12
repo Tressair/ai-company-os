@@ -22,22 +22,30 @@ from .worker import REQUEST_RUN
 DEFAULT_MAX_ATTEMPTS = 5  # crashes, pauses (policy "requeue") and "busy" retries each use one
 
 
-def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSpec:
+def request_job(root_id: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS, plan_revision: int | None = None) -> JobSpec:
+    payload = {"root_id": int(root_id)}
+    if plan_revision is not None:
+        payload["plan_revision"] = int(plan_revision)
     return JobSpec(kind=REQUEST_RUN, idempotency_key=f"{REQUEST_RUN}:{root_id}:{uuid.uuid4().hex}",
-                   payload={"root_id": int(root_id)}, max_attempts=max_attempts)
+                   payload=payload, max_attempts=max_attempts)
 
 
-def start_job(root_id: int, plan_revision: int, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSpec:
-    """The job of the founder's Start of one plan revision: one per (request, revision)."""
+def start_job(root_id: int, plan_revision: int, approval_id: int | None = None,
+              max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> JobSpec:
+    """The job of the founder's Start of one plan revision: one per (request, revision). It carries the
+    revision and the approval it runs under; the worker checks both before it runs anything."""
+    payload = {"root_id": int(root_id), "plan_revision": int(plan_revision)}
+    if approval_id is not None:
+        payload["approval_id"] = int(approval_id)
     return JobSpec(kind=REQUEST_RUN, idempotency_key=f"{REQUEST_RUN}:{root_id}:start:{int(plan_revision)}",
-                   payload={"root_id": int(root_id)}, max_attempts=max_attempts)
+                   payload=payload, max_attempts=max_attempts)
 
 
 def make_launcher(queue: JobQueue, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> Callable[[int], None]:
     def launch(root_id: int) -> None:
         queue.enqueue(request_job(root_id, max_attempts))
     if hasattr(queue, "enqueue_in"):
-        def enqueue_in(session, root_id: int, plan_revision: int) -> None:
-            queue.enqueue_in(session, start_job(root_id, plan_revision, max_attempts))
+        def enqueue_in(session, root_id: int, plan_revision: int, approval_id: int | None = None) -> None:
+            queue.enqueue_in(session, start_job(root_id, plan_revision, approval_id, max_attempts))
         launch.enqueue_in = enqueue_in  # type: ignore[attr-defined]
     return launch

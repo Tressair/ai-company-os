@@ -151,7 +151,7 @@ class DecisionIn(BaseModel):
 
 class AcceptIn(BaseModel):
     note: str = Field(default="", max_length=2000)
-    plan_revision: int | None = Field(default=None, ge=1)  # the revision the founder reviewed
+    plan_revision: int = Field(ge=1)  # the revision the founder reviewed: required, Start fails closed without it
 
 
 class ResumeIn(BaseModel):

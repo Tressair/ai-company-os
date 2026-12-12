@@ -56,7 +56,7 @@ def test_changed_plan_needs_a_fresh_review(client, db):
     assert db.get(Task, root_id).status == "plan_review"
     assert _starts(db, root_id) == [] and _audit(db, "plan.started") == []
     rejected = _audit(db, "plan.start_rejected")
-    assert len(rejected) == 1 and rejected[0].details == {"asked_revision": 1, "plan_revision": 2}
+    assert len(rejected) == 1 and rejected[0].details == {"asked_revision": 1, "plan_revision": 2, "reason": "stale"}
 
     ok = client.post(f"/tasks/{root_id}/start", json={"plan_revision": 2, "note": "go"})
     assert ok.status_code == 200, ok.text
@@ -66,7 +66,6 @@ def test_changed_plan_needs_a_fresh_review(client, db):
     assert approval.dedupe_key == f"plan.start:{root_id}:2"
     started = _audit(db, "plan.started")
     assert len(started) == 1 and started[0].details["plan_digest"] == edited["plan_digest"]
-    assert _audit(db, "plan.started_unbound") == []
 
 
 def test_double_start_records_one_decision(client, db):
@@ -93,12 +92,48 @@ def test_a_start_that_loses_the_race_changes_nothing(client, db):
     assert len(_starts(db, root_id)) == 1 and _audit(db, "plan.started") == []
 
 
-def test_start_without_a_revision_still_works_and_is_marked_unbound(client, db):
+def test_start_without_a_revision_is_refused(client, db):
+    """Fails closed: a Start that does not say which revision it approves starts nothing."""
     root_id, _ = _waiting(client)
-    assert client.post(f"/tasks/{root_id}/start", json={}).status_code == 200
-    [unbound] = _audit(db, "plan.started_unbound")
-    assert unbound.details == {"plan_revision": 1}
-    assert _starts(db, root_id)[0].details["plan_revision"] == 1
+    assert client.post(f"/tasks/{root_id}/start", json={}).status_code == 422
+    assert db.get(Task, root_id).status == "plan_review" and _starts(db, root_id) == []
+
+
+def test_every_refused_start_is_audited(client, db):
+    root_id, _ = _waiting(client)
+    assert client.post(f"/tasks/{root_id}/start", json={"plan_revision": 5}).status_code == 409  # stale
+    assert client.post(f"/tasks/{root_id}/start", json={"plan_revision": 1}).status_code == 200
+    assert client.post(f"/tasks/{root_id}/start", json={"plan_revision": 1}).status_code == 409  # not waiting
+    from app.main import _request_lock
+    lock = _request_lock(db)
+    other = client.post("/requests", json={"text": "Write the FAQ", "review_plan": True}).json()["id"]
+    assert lock.acquire(other, "worker-a/job-1", 300)
+    assert client.post(f"/tasks/{other}/start", json={"plan_revision": 1}).status_code == 409  # busy
+    lock.release(other, "worker-a/job-1")
+    reasons = [e.details["reason"] for e in _audit(db, "plan.start_rejected")]
+    assert reasons == ["stale", "not_waiting", "busy"]
+
+
+def test_digest_covers_business_unit_and_spending_cap(client, db):
+    root_id, plan = _waiting(client)
+    assert client.put("/budget", json={"per_request_usd": 0.5}).status_code in (200, 204)
+    assert client.get(f"/tasks/{root_id}/plan").json()["plan_digest"] != plan["plan_digest"]
+
+
+def test_editing_a_running_plan_needs_a_fresh_start(client, db):
+    root = client.post("/requests", json={"text": "Build and deploy the page"}).json()  # waits at the deploy gate
+    plan = client.get(f"/tasks/{root['id']}/plan").json()
+    steps = _steps(plan) + [{"key": "announce", "agent": "strategy", "title": "Announce", "description": "",
+                             "depends_on": ["release"], "kind": "work", "reviews": None}]
+    out = client.put(f"/tasks/{root['id']}/plan", json={"steps": steps}).json()
+    assert out["status"] == "plan_review" and out["plan_revision"] == 2
+    approval = client.get("/approvals").json()[0]
+    client.post(f"/approvals/{approval['id']}/decision", json={"decision": "approve"})
+    detail = client.get(f"/tasks/{root['id']}").json()
+    assert {t["step_key"]: t["status"] for t in detail["subtasks"]}["announce"] == "todo"  # nothing ran
+    assert detail["status"] == "plan_review"
+    assert client.post(f"/tasks/{root['id']}/start", json={"plan_revision": 2}).status_code == 200
+    assert client.get(f"/tasks/{root['id']}").json()["status"] == "review"
 
 
 def test_revision_must_be_positive(client):

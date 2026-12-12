@@ -80,7 +80,8 @@ def test_start_saves_its_job_with_the_decision(client, db, engine, queue, clock,
     assert r.status_code == 200, r.text
     [job] = _start_jobs(db, rid)
     assert job.idempotency_key == f"request.run:{rid}:start:1" and job.state == "queued"
-    assert job.payload == {"root_id": rid}
+    approval_id = _audit(db, "plan.started")[-1].details["approval_id"]
+    assert job.payload == {"root_id": rid, "plan_revision": 1, "approval_id": approval_id}
     assert _audit(db, "plan.started")[-1].details["job_key"] == job.idempotency_key
 
     assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 409
@@ -124,7 +125,7 @@ def test_lost_launch_is_relaunched_after_the_grace_period(client, db, engine, qu
     rid = _lost(client, db, engine, queue, clock)
     assert _sweep(db, engine, queue, clock, minutes=0) is None  # just started: left alone
     assert _sweep(db, engine, queue, clock) == {"relaunched": [rid], "blocked": []}
-    queued = [j for j in _jobs(db) if j.state == "queued" and j.payload == {"root_id": rid}]
+    queued = [j for j in _jobs(db) if j.state == "queued" and j.payload == {"root_id": rid, "plan_revision": 1}]
     assert len(queued) == 1
     assert [e.details for e in _audit(db, "request.relaunched")] == [{"attempt": 1}]
     assert _sweep(db, engine, queue, clock) is None  # it has a job now
@@ -165,3 +166,39 @@ def test_no_relaunch_while_paused_or_waiting_for_an_approval(client, db, engine,
     db.commit()
     out = _sweep(db, engine, queue, clock)
     assert out == {"relaunched": [rid], "blocked": []}  # only the lost one, not the one waiting for approval
+
+
+def test_a_job_for_an_old_revision_runs_nothing(client, db, engine, queue, clock, queue_mode):
+    """The job carries the revision and approval it was started under; if the plan changed after that,
+    the worker runs nothing and records job.superseded. The founder's next Start brings its own job."""
+    rid = _planned(client, db, engine, queue, clock)
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 200
+    db.expire_all()
+    db.execute(Task.__table__.update().where(Task.id == rid).values(plan_revision=2, status="in_progress"))
+    db.commit()  # stands in for an edit that landed after the job was queued
+    report = _worker(engine, queue, clock).run_once()
+    assert report.action == "completed"
+    [sup] = _audit(db, "job.superseded")
+    assert "revision 2" in sup.details["reason"]
+    db.expire_all()
+    assert all(t.status == "todo" for t in db.scalars(select(Task).where(Task.root_id == rid, Task.id != rid)))
+    db.commit()
+
+
+def test_a_job_whose_approval_is_gone_runs_nothing(client, db, engine, queue, clock, queue_mode):
+    rid = _planned(client, db, engine, queue, clock)
+    assert client.post(f"/tasks/{rid}/start", json={"plan_revision": 1}).status_code == 200
+    db.expire_all()
+    a = db.scalar(select(Approval).where(Approval.task_id == rid, Approval.action_type == "plan.start"))
+    a.status = "rejected"  # revoked
+    db.commit()
+    assert _worker(engine, queue, clock).run_once().action == "completed"
+    assert "no longer approved" in _audit(db, "job.superseded")[0].details["reason"]
+
+
+def test_sweep_does_not_revive_an_unstarted_revision(client, db, engine, queue, clock, queue_mode):
+    rid = _lost(client, db, engine, queue, clock)
+    db.expire_all()
+    db.execute(Task.__table__.update().where(Task.id == rid).values(plan_revision=2))
+    db.commit()  # revision 2 was never started by the founder
+    assert _sweep(db, engine, queue, clock) is None
