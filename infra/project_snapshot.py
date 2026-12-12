@@ -48,6 +48,7 @@ SOURCE_EXTENSIONS = {
 SKIP = {".git", ".trash", ".venv", "node_modules", "__pycache__", "cache", "credentials", "session-env"}
 MAX_INPUT_BYTES = 640 * 1024 * 1024
 MAX_ZIP_BYTES = 512 * 1024 * 1024
+CHUNK = 1024 * 1024
 
 
 def trusted_file(path):
@@ -73,23 +74,49 @@ def sha256(data):
 
 
 def build_zip():
+    """Return the plaintext ZIP as a read-only view of its in-memory buffer (no copy), and the manifest.
+
+    The plaintext never touches the disk. Files and the git bundle are streamed into the ZIP in 1 MiB chunks
+    and hashed on the way, so no member is held whole next to the archive (on 12 Dec 2026 the snapshot ran the
+    PC out of memory and PostgreSQL stopped answering for 25 minutes).
+    """
     stream = io.BytesIO()
     manifest = {}
     total = 0
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-        def include(name, data):
+        def stream_in(name, reader):
             nonlocal total
-            total += len(data)
-            if total > MAX_INPUT_BYTES:
-                raise ValueError("Snapshot input limit exceeded")
-            archive.writestr(name, data)
-            manifest[name] = sha256(data)
+            digest = hashlib.sha256()
+            with archive.open(name, "w") as member:
+                while chunk := reader.read(CHUNK):
+                    total += len(chunk)
+                    if total > MAX_INPUT_BYTES:
+                        raise ValueError("Snapshot input limit exceeded")
+                    digest.update(chunk)
+                    member.write(chunk)
+            manifest[name] = digest.hexdigest()
+
+        def include(name, data):
+            stream_in(name, io.BytesIO(data))
 
         def add(source, name):
             if source.is_file() and trusted_file(source):
                 if source.stat().st_size > MAX_INPUT_BYTES - total:
                     raise ValueError("Snapshot input limit exceeded")
-                include(name, source.read_bytes())
+                with source.open("rb") as reader:
+                    stream_in(name, reader)
+
+        def include_git_output(name, directory, *args):
+            process = subprocess.Popen(["git", "-C", str(directory), *args], stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL)
+            try:
+                stream_in(name, process.stdout)
+                if process.wait(timeout=180):
+                    raise subprocess.CalledProcessError(process.returncode, args)
+            finally:
+                process.stdout.close()
+                if process.poll() is None:
+                    process.kill()
 
         def tree(source, prefix, extensions=SOURCE_EXTENSIONS):
             if not source.is_dir() or not trusted_file(source):
@@ -132,17 +159,49 @@ def build_zip():
                 relative = Path(name)
                 if relative.suffix.lower() in SOURCE_EXTENSIONS and all(map(allowed, relative.parts)):
                     add(checkout / relative, f"{prefix}/untracked/{relative.as_posix()}")
-        include("project/repository.bundle", git(ROOT, "bundle", "create", "-", "--all"))
+        include_git_output("project/repository.bundle", ROOT, "bundle", "create", "-", "--all")
         if not any(name.startswith("claude/projects/") for name in manifest):
             raise ValueError("Snapshot contains no Claude project history")
         archive.writestr("manifest-sha256.json", json.dumps(manifest, sort_keys=True))
     if stream.tell() > MAX_ZIP_BYTES:
         raise ValueError("Snapshot ZIP limit exceeded")
-    return stream.getvalue(), manifest
+    return stream.getbuffer().toreadonly(), manifest
+
+
+class BufferReader(io.RawIOBase):
+    """Read-only, seekable file over a buffer without copying it (io.BytesIO copies a bytearray)."""
+
+    def __init__(self, buffer):
+        self.view = memoryview(buffer).cast("B")
+        self.position = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self.position, io.SEEK_END: len(self.view)}[whence]
+        self.position = max(0, base + offset)
+        return self.position
+
+    def readinto(self, target):
+        chunk = self.view[self.position:self.position + len(target)]
+        target[:len(chunk)] = chunk
+        self.position += len(chunk)
+        return len(chunk)
+
+    def close(self):
+        self.view.release()
+        super().close()
 
 
 def verify_zip(plain, manifest):
-    with zipfile.ZipFile(io.BytesIO(plain)) as archive:
+    with zipfile.ZipFile(BufferReader(plain)) as archive:
         names = archive.namelist()
         if len(names) != len(manifest) + 1 or set(names) != set(manifest) | {"manifest-sha256.json"}:
             raise ValueError("Manifest member list mismatch")
@@ -215,6 +274,7 @@ def run_snapshot():
         plain, manifest = build_zip()
         stage = "authenticate and verify"
         encrypted = encrypt(plain, key, name)
+        plain.release()
         del plain
         verify_zip(decrypt(encrypted, key, name), manifest)
         digest = sha256(encrypted)

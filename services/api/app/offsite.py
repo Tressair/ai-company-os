@@ -54,20 +54,28 @@ def _key(raw: str) -> bytes:
     return k
 
 
-def encrypt(data: bytes, key: str, name: str) -> bytes:
+def encrypt(data: bytes | bytearray | memoryview, key: str, name: str) -> bytearray:
+    """Encrypt into one buffer: no second copy of the ciphertext (the project snapshot is ~140 MB)."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     nonce = os.urandom(NONCE)
-    return MAGIC + nonce + AESGCM(_key(key)).encrypt(nonce, data, MAGIC + name.encode("utf-8"))
+    head = len(MAGIC) + NONCE
+    out = bytearray(head + len(data) + 16)
+    out[:len(MAGIC)], out[len(MAGIC):head] = MAGIC, nonce
+    AESGCM(_key(key)).encrypt_into(nonce, data, MAGIC + name.encode("utf-8"), memoryview(out)[head:])
+    return out
 
 
-def decrypt(blob: bytes, key: str, name: str) -> bytes:
+def decrypt(blob: bytes | bytearray, key: str, name: str) -> bytearray:
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     if not blob.startswith(MAGIC) or len(blob) < len(MAGIC) + NONCE + 16:
         raise OffsiteError(f"{name}: not an AI Company OS encrypted backup")
-    nonce = blob[len(MAGIC):len(MAGIC) + NONCE]
+    nonce = bytes(blob[len(MAGIC):len(MAGIC) + NONCE])
+    body = memoryview(blob)[len(MAGIC) + NONCE:]  # a view, not a copy of the ciphertext
+    out = bytearray(len(body) - 16)
     try:
-        return AESGCM(_key(key)).decrypt(nonce, blob[len(MAGIC) + NONCE:], MAGIC + name.encode("utf-8"))
+        AESGCM(_key(key)).decrypt_into(nonce, body, MAGIC + name.encode("utf-8"), out)
+        return out
     except InvalidTag as e:
         raise OffsiteError(f"{name}: wrong key, or the file was changed or damaged") from e
 
