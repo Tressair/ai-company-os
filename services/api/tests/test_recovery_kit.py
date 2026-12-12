@@ -212,3 +212,29 @@ def test_offsite_format_unchanged_both_ways():
     new_style = offsite.encrypt(data, KEY, name)
     assert AESGCM(raw).decrypt(bytes(new_style[8:20]), bytes(new_style[20:]), offsite.MAGIC + name.encode()) == data
     assert len(new_style) == len(old_style)
+
+
+def test_a_stalled_git_bundle_is_killed_at_the_deadline(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import time
+
+    snapshot_sandbox(tmp_path, monkeypatch)
+    real_popen = subprocess.Popen
+    stalled = []
+
+    def popen(cmd, *args, **kwargs):
+        if "bundle" in cmd:  # writes a little, then hangs like a stuck git
+            cmd = [sys.executable, "-c", "import sys, time; sys.stdout.write('x'); sys.stdout.flush(); time.sleep(60)"]
+            process = real_popen(cmd, *args, **kwargs)
+            stalled.append(process)
+            return process
+        return real_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(snapshot.subprocess, "Popen", popen)
+    monkeypatch.setattr(snapshot, "GIT_TIMEOUT_S", 1)
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        snapshot.build_zip()
+    assert time.monotonic() - started < 30
+    assert stalled and stalled[0].poll() is not None  # killed and reaped

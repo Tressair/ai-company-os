@@ -8,6 +8,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import zipfile
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -49,6 +50,7 @@ SKIP = {".git", ".trash", ".venv", "node_modules", "__pycache__", "cache", "cred
 MAX_INPUT_BYTES = 640 * 1024 * 1024
 MAX_ZIP_BYTES = 512 * 1024 * 1024
 CHUNK = 1024 * 1024
+GIT_TIMEOUT_S = 180
 
 
 def trusted_file(path):
@@ -106,17 +108,25 @@ def build_zip():
                 with source.open("rb") as reader:
                     stream_in(name, reader)
 
-        def include_git_output(name, directory, *args):
+        def include_git_output(name, directory, *args, timeout=GIT_TIMEOUT_S):
             process = subprocess.Popen(["git", "-C", str(directory), *args], stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL)
+            # The deadline covers the streaming too: killing git ends its stdout, so a stalled read returns.
+            deadline = threading.Timer(timeout, process.kill)
+            deadline.start()
             try:
                 stream_in(name, process.stdout)
-                if process.wait(timeout=180):
-                    raise subprocess.CalledProcessError(process.returncode, args)
+                code = process.wait(timeout=timeout)
+                if deadline.finished.is_set():  # the timer fired (it is cancelled only below)
+                    raise subprocess.TimeoutExpired(args, timeout)
+                if code:
+                    raise subprocess.CalledProcessError(code, args)
             finally:
+                deadline.cancel()
                 process.stdout.close()
                 if process.poll() is None:
                     process.kill()
+                    process.wait()
 
         def tree(source, prefix, extensions=SOURCE_EXTENSIONS):
             if not source.is_dir() or not trusted_file(source):
