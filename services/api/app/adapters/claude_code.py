@@ -173,6 +173,7 @@ class ClaudeCodeRunner:
                     mcp_file = f.name
                     json.dump(mcp_config, f)
                 cmd += ["--mcp-config", mcp_file]
+                env["MCP_TIMEOUT"] = str(settings.n8n_docs_mcp_timeout_ms)  # slow first start (sql.js)
             proc = self._run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                              cwd=str(cwd), env=env, timeout=settings.claude_code_timeout_s)
         except FileNotFoundError:

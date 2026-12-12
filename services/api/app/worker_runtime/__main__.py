@@ -41,6 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"invalid worker settings: {e}", file=sys.stderr)
         return 2
+    from ..db import wait_for_database
+    if not wait_for_database(log=logging.getLogger("aico.worker")):
+        print("worker not started: the database did not answer within 300 s", file=sys.stderr)
+        return 1
     queue = load_queue(cfg.queue_factory)
     problem = getattr(queue, "schema_problem", lambda: None)()
     if problem:  # not migrated yet: a clear message and exit 2, instead of failing on every loop

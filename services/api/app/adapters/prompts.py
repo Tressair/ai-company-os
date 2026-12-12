@@ -82,14 +82,21 @@ COMMON = (
 )
 
 
+# Shown on the roster line of an agent whose own runs carry the n8n docs tools (n8n-mcp, documentation only).
+N8N_DOCS_NOTE = (" Has read-only n8n documentation tools (search_nodes, get_node, validate_node, validate_workflow):"
+                 " give every step that checks, validates or looks up n8n nodes or workflows to this agent, with"
+                 " action_type ''. No other agent has these tools.")
+
+
 def plan_system(agents: list[dict]) -> str:
     roster = "\n".join(
         f"- {a['key']}: {a.get('role', '')}" + (" [SIMULATED: produces only a placeholder right now]"
                                                  if a.get("simulated") else "")
         + (" Workflows it may run (workflow key: name): "
            + "; ".join(f"{k}: {v}" for k, v in a["workflows"].items()) if a.get("workflows") else "")
+        + (N8N_DOCS_NOTE if "n8n_docs" in (a.get("tools") or ()) else "")
         for a in agents)
-    actions = ", ".join(sorted(policy.ACTION_RISK))
+    actions = ", ".join(policy.PLANNABLE_ACTIONS)
     return (
         f"{COMMON}\n\nYou are the Central AI Director. Turn the founder's request into a short plan "
         f"of steps for these agents:\n{roster}\n\n"
@@ -126,7 +133,7 @@ def to_steps(data: dict) -> list[dict]:
         }
         if step["kind"] == "review" and s.get("reviews"):
             step["reviews"] = s["reviews"]
-        if s.get("action_type"):
+        if s.get("action_type") and s["action_type"] not in policy.TOOL_PERMISSIONS:  # tools are not step actions
             step["action"] = {"type": s["action_type"]}
             if s["action_type"] == "trigger_workflow" and s.get("workflow"):
                 step["action"]["workflow"] = s["workflow"]

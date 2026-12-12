@@ -670,7 +670,10 @@ class Orchestrator:
         flows = n8n_actions.for_agent(self.db)
         agents = [{"key": a.key, "name": a.name, "role": a.role, "model_provider": a.model_provider,
                    "model_id": a.model_id,
-                   **({"workflows": {k: v["name"] for k, v in flows.items()}} if a.model_provider == "n8n" else {})}
+                   **({"workflows": {k: v["name"] for k, v in flows.items()}} if a.model_provider == "n8n" else {}),
+                   # tool permissions its own runs carry (the Director must route that work to this agent)
+                   **({"tools": sorted(policy.TOOL_PERMISSIONS & set(policy.allowed_actions(a)))}
+                      if a.model_provider == "claude-code" else {})}
                   for a in self.db.scalars(select(Agent).where(Agent.status == "active"))]
         director = next((a for a in agents if a["key"] == "director"), None)
         if director is not None:  # privacy and cost only: planning is never routed for being "simple"

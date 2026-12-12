@@ -40,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"BAD  {s.key}: {e}")
         return 1 if bad else 0
 
+    from ..db import wait_for_database
+    if not wait_for_database(log=log):
+        print("scheduler not started: the database did not answer within 300 s", file=sys.stderr)
+        return 1
     from .scheduler import Scheduler
     from .wiring import QueueNotAvailable, audit_events, load_runtime
     try:
