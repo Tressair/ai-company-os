@@ -92,6 +92,11 @@ Agents never write verified memory themselves. When a step reveals something wor
 | Vault folder missing, a note unreadable (for example not valid UTF-8, or locked), or the vault suddenly empty while the index has notes | **Nothing changes.** The whole vault is read before the database is touched. The last valid index is kept, `brain.sync_failed` is written to the audit log, the API answers 409 and the CLI exits with 1. Fix the file and run the sync again. To really empty the index, use `brain-sync --allow-empty` (API: `?allow_empty=true`). |
 | Embedding model crashes half-way | Everything from that sync is undone (one database transaction). The last valid index stays. |
 | A note looks like it contains a credential | Refused (listed under `refused`); it is not indexed. |
+| A note that was indexed later gets a credential pasted in | Refused and removed from the index on the next sync. |
+
+**Refused notes and the vault watcher (2026-12-11, #96).** The `brain.synced` audit row lists the refused paths (`refused_paths`, paths only). The watcher (`vault.changed` rule) treats a refused note as changed again only once it is edited after that sync, so a refused note no longer restarts the sync every minute. Known limits (technical debt, not urgent):
+- `refused_paths` passes through the audit redaction. A note whose *file name* looks like a key (for example `sk-…`) is stored masked, isn't recognised, and would re-trigger the sync on every tick. Fix: store a hash of each path instead.
+- The list is capped at 200 paths. Past 200 refused notes, the extra ones re-trigger the sync on every tick.
 
 ### Back up the vault and rebuild the index
 The vault (Markdown) is the source; the database index can always be rebuilt from it.

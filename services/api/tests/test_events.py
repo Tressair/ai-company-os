@@ -165,3 +165,27 @@ def test_a_refused_note_does_not_restart_the_sync_every_minute(db):
     _note(root / "leak.md", "# Fixed\nthe value was removed", edited)
     out = events.watch_vault(db, queue, edited + events.QUIET_S + 1)
     assert out and out["job_kind"] == "brain.sync"
+
+
+def test_an_indexed_note_that_gains_a_key_leaves_the_index_and_stays_quiet(db):
+    """Follow-up to #96: a note that was indexed and later gets a credential pasted in is refused by the next
+    sync and removed from the index. After that sync the watcher must stay quiet until the note is edited again.
+    (The audit log is append-only on PostgreSQL, so the timing is real: the edit lands between the two syncs.)"""
+    queue = events.queue_for(db)
+    root = brain.vault()
+    old = time.time() - 3600
+    _note(root / "ok.md", "# OK\nfine", old)
+    _note(root / "later.md", "# Later\nclean for now", old)
+    events.set_rule(db, events.VAULT_CHANGED, True, "founder")
+    first = time.time()
+    brain.sync_vault(db, "founder")
+
+    edited = first + 2.5  # newer than the index (needs > +2 s), and at most 2 s after the next sync
+    _note(root / "later.md", "TEST_API_KEY=sk-ant-abcdefgh12345678\n", edited)
+    out = events.watch_vault(db, queue, edited + events.QUIET_S + 1)
+    assert out and out["job_kind"] == "brain.sync"
+
+    time.sleep(1)
+    res = brain.sync_vault(db, "founder")
+    assert res["refused"] == ["later.md"] and res["removed"] == ["later.md"]
+    assert events.watch_vault(db, queue, edited + events.QUIET_S + 700) is None
